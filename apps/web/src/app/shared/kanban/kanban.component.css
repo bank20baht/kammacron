@@ -32,8 +32,8 @@
   border-radius: var(--baht-radius-lg);
   background: var(--baht-color-bg-sunken);
   transition:
-    border-color 150ms ease,
-    background-color 150ms ease;
+    border-color var(--baht-dur-fast, 120ms) ease,
+    background-color var(--baht-dur-fast, 120ms) ease;
 }
 /* the column a dragged tile would land in */
 .column.over {
@@ -62,16 +62,16 @@
   cursor: grab;
   /* a tile chosen or moved with the keyboard shows at once; only the press and the drag fade */
   transition:
-    opacity 150ms ease,
-    transform 160ms var(--app-ease-out);
+    opacity var(--baht-dur-fast, 120ms) ease,
+    transform var(--baht-dur-fast, 120ms) var(--app-ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .tile:hover {
     border-color: var(--baht-color-border-strong);
     transition:
-      border-color 150ms ease,
-      opacity 150ms ease,
-      transform 160ms var(--app-ease-out);
+      border-color var(--baht-dur-fast, 120ms) ease,
+      opacity var(--baht-dur-fast, 120ms) ease,
+      transform var(--baht-dur-fast, 120ms) var(--app-ease-out);
   }
 }
 /* pressed: the board heard the click (or the start of a drag) */

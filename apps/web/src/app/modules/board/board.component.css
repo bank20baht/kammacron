@@ -2,6 +2,28 @@
   display: flex;
   align-items: flex-start;
   min-height: 100%;
+  background: var(--baht-color-surface);
+}
+.board-page > baht-page-header {
+  min-height: 8rem;
+  background-image: url('/illustrations/header-board-day-v2.webp');
+  background-position: right bottom;
+  background-size: auto 100%;
+  background-repeat: no-repeat;
+}
+:host-context(html[data-baht-theme='dark']) .board-page > baht-page-header {
+  background-color: var(--baht-color-surface);
+  background-image: url('/illustrations/header-board-night.webp');
+  background-size: auto 100%;
+  background-blend-mode: lighten;
+}
+@media (max-width: 700px) {
+  .board-page > baht-page-header {
+    background-image: none;
+  }
+  :host-context(html[data-baht-theme='dark']) .board-page > baht-page-header {
+    background-image: none;
+  }
 }
 .layout > .app-page {
   flex: 1;

@@ -70,6 +70,11 @@ html:is([data-baht-theme], :not([data-baht-theme])) {
 /* The shell: a header band on the surface colour, with a hairline under it; the current link
    tinted with the primary, links with rounded corners (konmek's frame). */
 html {
+  --app-lane-todo-wash: rgba(239, 243, 251, 0.65);
+  --app-lane-doing-wash: rgba(82, 151, 255, 0.35);
+  --app-lane-review-wash: rgba(255, 166, 101, 0.55);
+  --app-lane-done-wash: rgba(92, 220, 155, 0.5);
+  --app-lane-dark-wash: rgba(24, 29, 40, 0.72);
   /* a strong ease-out for the app's own small interactions (press, state changes) */
   --app-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --baht-shell-header-bg: var(--baht-color-surface);
@@ -102,6 +107,188 @@ html {
   gap: var(--baht-space-5);
   box-sizing: border-box;
   padding: var(--baht-space-5);
+}
+
+/* The board fills the main area; its own page padding provides the inset. */
+.baht-shell-main:has(web-board) {
+  padding: 0;
+}
+web-board .baht-page-header {
+  border-bottom: 0;
+  margin-bottom: 0;
+}
+
+/* Each workspace page has its own crayon scene, behind the header's real controls. */
+.baht-shell-main:has(
+  :is(
+    web-review,
+    web-cron,
+    web-runs,
+    web-run,
+    web-sessions,
+    web-calendar,
+    web-stats,
+    web-settings,
+    web-project-settings
+  )
+) {
+  padding: 0;
+  background: var(--baht-color-surface);
+}
+:is(
+    web-review,
+    web-cron,
+    web-runs,
+    web-run,
+    web-sessions,
+    web-calendar,
+    web-stats,
+    web-settings,
+    web-project-settings
+  )
+  baht-page-header {
+  min-height: 8rem;
+  background: var(--baht-color-surface) var(--page-scene) right bottom / auto 100% no-repeat;
+}
+:is(
+    web-review,
+    web-cron,
+    web-runs,
+    web-run,
+    web-sessions,
+    web-calendar,
+    web-stats,
+    web-settings,
+    web-project-settings
+  )
+  baht-page-header
+  .baht-page-header {
+  border-bottom: 0;
+  margin-bottom: 0;
+}
+:is(web-review, web-cron, web-run, web-calendar, web-settings, web-project-settings)
+  baht-page-header
+  app-illustration[data-slot='art'] {
+  display: none;
+}
+web-review {
+  --page-scene: url('/illustrations/header-review-crayon.webp');
+}
+web-cron {
+  --page-scene: url('/illustrations/header-cron-crayon.webp');
+}
+web-runs,
+web-run {
+  --page-scene: url('/illustrations/header-runs-crayon.webp');
+}
+web-calendar {
+  --page-scene: url('/illustrations/header-calendar-crayon.webp');
+}
+web-stats {
+  --page-scene: url('/illustrations/header-stats-crayon.webp');
+}
+web-settings,
+web-project-settings {
+  --page-scene: url('/illustrations/header-settings-crayon.webp');
+}
+/* Give controls a quiet patch of the page colour when a scene passes behind them. */
+:is(
+    web-board,
+    web-review,
+    web-cron,
+    web-runs,
+    web-run,
+    web-sessions,
+    web-calendar,
+    web-stats,
+    web-settings,
+    web-project-settings
+  )
+  .baht-page-header-actions:not(:empty) {
+  background: var(--baht-color-surface);
+  border-radius: var(--baht-radius-md);
+  box-shadow: 0 0 0 0.5rem var(--baht-color-surface);
+}
+@media (max-width: 600px) {
+  :is(
+      web-review,
+      web-cron,
+      web-runs,
+      web-run,
+      web-sessions,
+      web-calendar,
+      web-stats,
+      web-settings,
+      web-project-settings
+    )
+    baht-page-header {
+    background-size: auto 65%;
+  }
+  :is(
+      web-review,
+      web-cron,
+      web-runs,
+      web-run,
+      web-sessions,
+      web-calendar,
+      web-stats,
+      web-settings,
+      web-project-settings
+    )
+    baht-page-header:has(.baht-page-header-actions :is(baht-button, baht-split-button, button, a)) {
+    background-image: none;
+  }
+}
+html[data-baht-theme='dark']
+  :is(
+    web-review,
+    web-cron,
+    web-runs,
+    web-run,
+    web-sessions,
+    web-calendar,
+    web-stats,
+    web-settings,
+    web-project-settings
+  )
+  baht-page-header {
+  background-image: var(--page-scene-night);
+  background-blend-mode: lighten;
+}
+html[data-baht-theme='dark'] web-review {
+  --page-scene-night: url('/illustrations/header-review-night.webp');
+}
+html[data-baht-theme='dark'] web-cron {
+  --page-scene-night: url('/illustrations/header-cron-night.webp');
+}
+html[data-baht-theme='dark'] :is(web-runs, web-run) {
+  --page-scene-night: url('/illustrations/header-runs-night.webp');
+}
+html[data-baht-theme='dark'] web-calendar {
+  --page-scene-night: url('/illustrations/header-calendar-night.webp');
+}
+html[data-baht-theme='dark'] web-stats {
+  --page-scene-night: url('/illustrations/header-stats-night.webp');
+}
+html[data-baht-theme='dark'] :is(web-settings, web-project-settings) {
+  --page-scene-night: url('/illustrations/header-settings-night.webp');
+}
+@media (max-width: 600px) {
+  html[data-baht-theme='dark']
+    :is(
+      web-review,
+      web-cron,
+      web-runs,
+      web-run,
+      web-sessions,
+      web-calendar,
+      web-stats,
+      web-settings,
+      web-project-settings
+    )
+    baht-page-header:has(.baht-page-header-actions :is(baht-button, baht-split-button, button, a)) {
+    background-image: none;
+  }
 }
 
 /* Public PageHeader art sizing API; compact on technical pages, roomier for onboarding. */

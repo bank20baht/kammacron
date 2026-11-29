@@ -2,7 +2,6 @@
   <div class="app-page board-page">
     @if (project(); as p) {
       <baht-page-header [heading]="t('board.headingProject', { name: p.name })">
-        <app-illustration data-slot="art" [art]="p.paused_reason ? 'mug' : 'cloud'" />
         <baht-button variant="secondary" icon="play" [disabled]="!p.repo_path" (click)="runNow()">{{
           t('board.runNow')
         }}</baht-button>

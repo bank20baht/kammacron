@@ -30,7 +30,11 @@
   border: 1px solid var(--baht-color-border);
   border-top: 3px solid var(--app-kanban-accent, var(--baht-color-border-strong));
   border-radius: var(--baht-radius-lg);
-  background: var(--baht-color-bg-sunken);
+  background: color-mix(
+    in srgb,
+    var(--app-kanban-accent, var(--baht-color-border)) 10%,
+    var(--baht-color-surface)
+  );
   transition:
     border-color var(--baht-dur-fast, 120ms) ease,
     background-color var(--baht-dur-fast, 120ms) ease;
@@ -45,10 +49,46 @@
   );
 }
 .column header {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   font-weight: var(--baht-font-weight-label);
+  min-height: 2.75rem;
+  margin: calc(-1 * var(--baht-space-3));
+  margin-bottom: 0;
+  padding: 0 var(--baht-space-3);
+  border-radius: var(--baht-radius-lg) var(--baht-radius-lg) 0 0;
+  background-color: color-mix(
+    in srgb,
+    var(--app-kanban-accent, var(--baht-color-border)) 25%,
+    var(--baht-color-surface)
+  );
+  background-image:
+    linear-gradient(var(--lane-wash), var(--lane-wash)),
+    url('/illustrations/board-clouds-crayon.webp');
+  background-position:
+    center,
+    center bottom;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+.column {
+  --lane-wash: var(--app-lane-todo-wash);
+}
+.column[data-column='doing'] {
+  --lane-wash: var(--app-lane-doing-wash);
+}
+.column[data-column='review'] {
+  --lane-wash: var(--app-lane-review-wash);
+}
+.column[data-column='done'] {
+  --lane-wash: var(--app-lane-done-wash);
+}
+:host-context(html[data-baht-theme='dark']) .column header {
+  background-image:
+    linear-gradient(var(--app-lane-dark-wash), var(--app-lane-dark-wash)),
+    url('/illustrations/board-clouds-crayon.webp');
 }
 .tile {
   min-width: 0;

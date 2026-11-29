@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # publish.yml runs all of this before a release goes to npm
+  workflow_call:
 
 permissions:
   contents: read
@@ -107,6 +109,8 @@ jobs:
 
   gitleaks:
     name: gitleaks
+    # the action refuses a release event; the tagged commit was scanned when it was pushed
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

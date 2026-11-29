@@ -1,0 +1,78 @@
+name: Publish
+
+# Publishing a GitHub release tagged vX.Y.Z puts kammacron X.Y.Z on npm: the tag is the version.
+# A pre-release (v1.2.0-rc.1) goes to the `next` dist-tag, so `latest` stays on the last release.
+#
+# npm sign-in, either one:
+#   - Trusted Publishing: on npmjs.com name this repo and publish.yml, and allow `npm publish`
+#   - or a granular token in the repository secret NPM_TOKEN
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  npm:
+    name: publish to npm
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # Trusted Publishing and the provenance statement
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version from the tag
+        id: version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          if ! [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
+            echo "::error::the release tag must look like v1.2.3 or v1.2.3-rc.1, not '$TAG'"
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          dist_tag=latest
+          if [[ "$PRERELEASE" == true || "$version" == *-* ]]; then dist_tag=next; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "dist_tag=$dist_tag" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/setup
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - run: bun run pack
+        env:
+          KAMMACRON_VERSION: ${{ steps.version.outputs.version }}
+
+      - name: Install the package as a user would and run it
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          tarball="$(cd dist/package && npm pack --silent --pack-destination "$RUNNER_TEMP")"
+          mkdir "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
+          echo '{}' > package.json
+          bun add "$RUNNER_TEMP/$tarball"
+          got="$(bun node_modules/.bin/kammacron version)"
+          echo "$got"
+          [[ "$got" == *"$VERSION"* ]]
+
+      # ./ or npm reads dist/package as a GitHub repository
+      - run: npm publish ./dist/package --access public --provenance --tag "$DIST_TAG"
+        env:
+          DIST_TAG: ${{ steps.version.outputs.dist_tag }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

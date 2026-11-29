@@ -1,12 +1,8 @@
 import { Elysia } from 'elysia'
 
 import type { AppContext } from '../context'
-import { getCard, moveCard, updateCard } from '../services/cards'
-import { conflict } from '../services/errors'
-import { getProject, updateProject } from '../services/projects'
-import { approveCard } from '../worker/approve'
-import { childEnv } from '../worker/env'
-import { checkDir } from '../worker/git'
+import { runService } from '../effect/run'
+import { workerService } from '../services/worker'
 import { idParams } from './params'
 
 const Id = idParams()
@@ -17,27 +13,13 @@ const Id = idParams()
  */
 export const workerRoutes = (ctx: AppContext) =>
   new Elysia()
-    .post(
-      '/runs/:id/stop',
-      ({ params }) => {
-        if (!ctx.scheduler?.stopRun(Number(params.id)))
-          throw conflict('NOT_RUNNING', `run ${params.id} is not running`)
-        return { ok: true as const }
-      },
-      {
-        params: Id,
-        detail: { operationId: 'stop_run', summary: 'Stop a run; its card returns to todo' },
-      },
-    )
+    .post('/runs/:id/stop', ({ params }) => runService(workerService.stop(ctx, params.id)), {
+      params: Id,
+      detail: { operationId: 'stop_run', summary: 'Stop a run; its card returns to todo' },
+    })
     .post(
       '/projects/:id/run-now',
-      async ({ params }) => {
-        const project = await getProject(ctx.db, Number(params.id))
-        if (!project.repo_path) throw conflict('NO_REPO', 'link a repo first')
-        if (!ctx.scheduler) throw conflict('NO_WORKER', 'the worker is not running in this process')
-        ctx.scheduler.runNow(project.id)
-        return { ok: true as const }
-      },
+      ({ params }) => runService(workerService.runNow(ctx, Number(params.id))),
       {
         params: Id,
         detail: { operationId: 'run_project_now', summary: 'Run a round of this project now' },
@@ -45,7 +27,7 @@ export const workerRoutes = (ctx: AppContext) =>
     )
     .post(
       '/projects/:id/resume',
-      ({ params }) => updateProject(ctx.db, Number(params.id), { paused_reason: null }),
+      ({ params }) => runService(workerService.resume(ctx, Number(params.id))),
       {
         params: Id,
         detail: {
@@ -56,11 +38,7 @@ export const workerRoutes = (ctx: AppContext) =>
     )
     .post(
       '/projects/:id/check-repo',
-      async ({ params }) => {
-        const project = await getProject(ctx.db, Number(params.id))
-        if (!project.repo_path) throw conflict('NO_REPO', 'no directory set')
-        return checkDir(project.repo_path, await childEnv(ctx.worker))
-      },
+      ({ params }) => runService(workerService.checkRepo(ctx, Number(params.id))),
       {
         params: Id,
         detail: {
@@ -69,19 +47,20 @@ export const workerRoutes = (ctx: AppContext) =>
         },
       },
     )
-    .post('/cards/:id/approve', ({ params }) => approveCard(ctx.db, Number(params.id)), {
-      params: Id,
-      detail: {
-        operationId: 'approve_card',
-        summary: 'Agree with what a card in review left: it is done',
+    .post(
+      '/cards/:id/approve',
+      ({ params }) => runService(workerService.approve(ctx, Number(params.id))),
+      {
+        params: Id,
+        detail: {
+          operationId: 'approve_card',
+          summary: 'Agree with what a card in review left: it is done',
+        },
       },
-    })
+    )
     .post(
       '/cards/:id/take',
-      async ({ params }) => {
-        await getCard(ctx.db, Number(params.id))
-        return updateCard(ctx.db, Number(params.id), { human: true })
-      },
+      ({ params }) => runService(workerService.take(ctx, Number(params.id))),
       {
         params: Id,
         detail: { operationId: 'take_card', summary: 'Take a card yourself (sets human)' },
@@ -89,7 +68,7 @@ export const workerRoutes = (ctx: AppContext) =>
     )
     .post(
       '/cards/:id/return',
-      ({ params }) => moveCard(ctx.db, Number(params.id), { status: 'todo' }),
+      ({ params }) => runService(workerService.returnCard(ctx, Number(params.id))),
       {
         params: Id,
         detail: { operationId: 'return_card', summary: 'Put a card back in todo' },

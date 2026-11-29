@@ -1,8 +1,8 @@
 import { Elysia, t } from 'elysia'
 
 import type { AppContext } from '../context'
-import { conflict, notFound } from '../services/errors'
-import { localSessions, stopProcess, type LocalSession } from '../services/local-sessions'
+import { runService } from '../effect/run'
+import { localSessionService } from '../services/local-sessions'
 import { oneOf } from './params'
 
 /**
@@ -15,17 +15,10 @@ export const localSessionRoutes = (ctx: AppContext) => {
     for (const [runId, handle] of ctx.worker.handles) if (handle.pid === pid) return runId
     return null
   }
-  const list = () => localSessions(runOf)
-
-  /** A run of kammacron's own stops through its run (the card goes back); any other, by signal. */
-  const stop = async (session: LocalSession) => {
-    if (session.run_id !== null && ctx.scheduler?.stopRun(session.run_id)) return true
-    if (!session.stoppable || session.pid === null) return false
-    return stopProcess(session.pid)
-  }
+  const stopRun = (id: number) => ctx.scheduler?.stopRun(id) ?? false
 
   return new Elysia()
-    .get('/local-sessions', () => list(), {
+    .get('/local-sessions', () => runService(localSessionService.list(runOf)), {
       detail: {
         operationId: 'list_local_sessions',
         summary:
@@ -34,13 +27,7 @@ export const localSessionRoutes = (ctx: AppContext) => {
     })
     .post(
       '/local-sessions/stop',
-      async ({ body }) => {
-        const session = (await list()).find((s) => s.agent === body.agent && s.id === body.id)
-        if (!session) throw notFound('session', body.id)
-        if (!session.stoppable && session.run_id === null)
-          throw conflict('NOT_STOPPABLE', 'this session has no process of its own to end')
-        return { stopped: await stop(session) }
-      },
+      ({ body }) => runService(localSessionService.stop(runOf, stopRun, body)),
       {
         body: t.Object({
           agent: oneOf(['claude', 'codex'] as const),
@@ -54,14 +41,7 @@ export const localSessionRoutes = (ctx: AppContext) => {
     )
     .post(
       '/local-sessions/stop-working',
-      async () => {
-        const going = (await list()).filter((s) => s.status !== 'idle')
-        const results = await Promise.all(going.map(async (s) => ({ s, stopped: await stop(s) })))
-        return {
-          stopped: results.filter((r) => r.stopped).map((r) => r.s.id),
-          left: results.filter((r) => !r.stopped).map((r) => r.s.id),
-        }
-      },
+      () => runService(localSessionService.stopWorking(runOf, stopRun)),
       {
         detail: {
           operationId: 'stop_working_local_sessions',

@@ -27,6 +27,7 @@ export type TestApp = {
 
 export const testApp = async (
   options: {
+    worker?: boolean
     claudeBin?: string
     codexBin?: string
     serverUrl?: () => string
@@ -41,7 +42,7 @@ export const testApp = async (
   const ctx = await buildContext({
     database,
     dataDir,
-    worker: false,
+    worker: options.worker ?? false,
     serverUrl: () => options.serverUrl?.() ?? 'http://127.0.0.1:0',
     claudeBin: options.claudeBin,
     codexBin: options.codexBin,
@@ -80,6 +81,7 @@ export const testApp = async (
     call,
     json,
     close: async () => {
+      await ctx.scheduler?.stop()
       ctx.live.close()
       await database.close()
       await rm(dataDir, { recursive: true, force: true })

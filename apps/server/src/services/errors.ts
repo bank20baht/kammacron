@@ -1,18 +1,25 @@
-/** A refusal a service means: the route answers it as `httpStatus` with `{ code, message }` (not `status`: Elysia answers an error with a `status` field itself, as plain text). */
-export class ServiceError extends Error {
-  constructor(
-    readonly httpStatus: 400 | 403 | 404 | 409 | 422,
-    readonly code: string,
-    message: string,
-  ) {
-    super(message)
-    this.name = 'ServiceError'
-  }
-}
+import { Data } from 'effect'
+
+/** A service refusal mapped by the HTTP boundary to `httpStatus` and `{ code, message }`. */
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- Code narrows the tagged error payload.
+export class ServiceError<Code extends string = string> extends Data.TaggedError('ServiceError')<{
+  readonly httpStatus: 400 | 403 | 404 | 409 | 422
+  readonly code: Code
+  readonly message: string
+}> {}
 
 export const notFound = (what: string, id: number | string) =>
-  new ServiceError(404, 'NOT_FOUND', `${what} ${String(id)} not found`)
+  new ServiceError({
+    httpStatus: 404,
+    code: 'NOT_FOUND',
+    message: `${what} ${String(id)} not found`,
+  })
 
-export const invalid = (code: string, message: string) => new ServiceError(422, code, message)
+export const invalid = <const Code extends string>(code: Code, message: string) =>
+  new ServiceError({ httpStatus: 422, code, message })
 
-export const conflict = (code: string, message: string) => new ServiceError(409, code, message)
+export const conflict = <const Code extends string>(code: Code, message: string) =>
+  new ServiceError({ httpStatus: 409, code, message })
+
+export const badRequest = <const Code extends string>(code: Code, message: string) =>
+  new ServiceError({ httpStatus: 400, code, message })

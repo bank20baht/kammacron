@@ -214,7 +214,7 @@ Untick **Use the Kanban board**: that hands the job cards to _take_, and this on
 <Scene title="When it runs" bar="127.0.0.1:7420/cron" image={huntWhen} alt="New cron job, step 3: weekdays at 09:00">
 
 Like an alarm clock: weekdays at 09:00 (`0 9 * * 1-5`). To see it work now, set **Cron** to
-`* * * * *`, wait for the first run to start (the next whole minute, plus up to 30 seconds), then put
+`* * * * *`, wait for the first run to start (at the next whole minute, when worker capacity is available), then put
 the time back.
 
 </Scene>

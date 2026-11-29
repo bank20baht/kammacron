@@ -2,6 +2,7 @@ import { readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { and, eq, inArray, isNotNull, lt, or, sql, type SQL } from 'drizzle-orm'
+import { Effect } from 'effect'
 
 import type { Executor } from '../db'
 import { purgeOrphans } from './attachments'
@@ -78,7 +79,7 @@ const dueFile = (f: LogFile, days: number | null) =>
   days !== null && f.mtime < Date.now() - days * 86_400_000
 
 /** The lengths in force. */
-export const retentionOf = async (db: Executor): Promise<Retention> => {
+const retentionOf = async (db: Executor): Promise<Retention> => {
   const [row] = await db.select().from(settings).where(eq(settings.id, 1))
   return Object.fromEntries(RETENTION_KEYS.map((k) => [k, row?.[k] ?? null])) as Retention
 }
@@ -101,11 +102,7 @@ const runDue = (days: number) =>
   and(isNotNull(runs.ended_at), sql`${runs.status} <> 'running'`, older(runs.started_at, days))
 
 /** How much of each kind there is, and how much `r` (the lengths in force by default) lets go now. */
-export const dataSummary = async (
-  db: Executor,
-  dataDir: string,
-  r: Retention,
-): Promise<DataKind[]> => {
+const dataSummary = async (db: Executor, dataDir: string, r: Retention): Promise<DataKind[]> => {
   const files = await logFiles(dataDir)
   /** How many rows `all` holds, and how many of them `due` lets go: one pass over the table. */
   const counts = async (
@@ -379,4 +376,18 @@ const vacuum = async (db: Executor) => {
   } catch {
     // inside a transaction, or a role that may not: the next clean-up tries again
   }
+}
+
+export const retentionService = {
+  preview: (db: Executor, dataDir: string, query: Partial<Record<RetentionKey, string>>) =>
+    Effect.gen(function* () {
+      const r = yield* Effect.promise(() => retentionOf(db))
+      // a length being chosen (not saved yet): what it would let go
+      for (const k of RETENTION_KEYS) {
+        const v = query[k]
+        if (v !== undefined) r[k] = v === 'never' ? null : Number(v)
+      }
+      return { retention: r, kinds: yield* Effect.promise(() => dataSummary(db, dataDir, r)) }
+    }),
+  clean: (db: Executor, dataDir: string) => Effect.promise(() => cleanUp(db, dataDir)),
 }

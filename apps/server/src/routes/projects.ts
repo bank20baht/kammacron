@@ -2,16 +2,11 @@ import { liveMacro, liveRoute } from '@20baht/live/elysia'
 import { Elysia, t } from 'elysia'
 
 import type { AppContext } from '../context'
-import { idParams, oneOf } from './params'
-import { and, eq } from 'drizzle-orm'
 
-import { runs } from '../db/schema'
-import { conflict, invalid } from '../services/errors'
-import { createProject, getProject, listProjects, updateProject } from '../services/projects'
-import { removeProject } from '../services/retention'
+import { runService } from '../effect/run'
+import { projectService } from '../services/projects'
 import { childEnv } from '../worker/env'
-import { approveMcpServers } from '../worker/mcp-approvals'
-import { gitIn, localGit } from '../worker/git'
+import { idParams, oneOf } from './params'
 
 const Id = idParams()
 
@@ -76,22 +71,13 @@ const ProjectFields = {
 }
 
 export const projectRoutes = (ctx: AppContext) => {
-  /** Saving the MCP server choice approves what those names mean now. */
-  const approved = async <T extends Parameters<typeof approveMcpServers>[1]>(
-    saved: Promise<T>,
-    chose: boolean,
-  ) => {
-    const project = await saved
-    if (chose) await approveMcpServers(ctx.worker.dataDir, project)
-    return project
-  }
-
   return (
     new Elysia()
       .use(liveMacro(ctx.live))
       .get(
         '/projects',
-        ({ query }) => listProjects(ctx.db, { archived: query.archived ?? false }),
+        ({ query }) =>
+          runService(projectService.list(ctx.db, { archived: query.archived ?? false })),
         {
           query: t.Object({
             archived: t.Optional(
@@ -106,20 +92,18 @@ export const projectRoutes = (ctx: AppContext) => {
           },
         },
       )
-      .get('/projects/:id', ({ params }) => getProject(ctx.db, Number(params.id)), {
-        params: Id,
-        detail: { operationId: 'get_project', summary: 'One project' },
-      })
+      .get(
+        '/projects/:id',
+        ({ params }) => runService(projectService.get(ctx.db, Number(params.id))),
+        {
+          params: Id,
+          detail: { operationId: 'get_project', summary: 'One project' },
+        },
+      )
       .get(
         '/projects/:id/git',
-        async ({ params }) => {
-          const project = await getProject(ctx.db, Number(params.id))
-          const none = { repo: false, branch: null, dirty: false, ahead: null, behind: null }
-          const local = project.repo_path
-            ? await localGit(gitIn(project.repo_path, await childEnv(ctx.worker)))
-            : none
-          return local
-        },
+        ({ params }) =>
+          runService(projectService.git(ctx.db, Number(params.id), () => childEnv(ctx.worker))),
         {
           params: Id,
           detail: {
@@ -132,7 +116,7 @@ export const projectRoutes = (ctx: AppContext) => {
       // Project settings steer the worker (its tools, its prompt): never tools.
       .post(
         '/projects',
-        ({ body }) => approved(createProject(ctx.db, body), body.enabled_mcp_servers !== undefined),
+        ({ body }) => runService(projectService.create(ctx.db, body, ctx.worker.dataDir)),
         {
           body: t.Object({ slug: t.String(), ...ProjectFields }),
           detail: { operationId: 'create_project', summary: 'Create a project' },
@@ -141,10 +125,7 @@ export const projectRoutes = (ctx: AppContext) => {
       .patch(
         '/projects/:id',
         ({ params, body }) =>
-          approved(
-            updateProject(ctx.db, Number(params.id), body),
-            body.enabled_mcp_servers !== undefined,
-          ),
+          runService(projectService.update(ctx.db, Number(params.id), body, ctx.worker.dataDir)),
         {
           params: Id,
           body: t.Partial(t.Object({ slug: t.String(), archived: t.Boolean(), ...ProjectFields })),
@@ -154,19 +135,10 @@ export const projectRoutes = (ctx: AppContext) => {
       // a person's to do, never an agent's (not an MCP tool), and only when they name it
       .delete(
         '/projects/:id',
-        async ({ params, query }) => {
-          const project = await getProject(ctx.db, Number(params.id))
-          if (query.confirm !== project.name && query.confirm !== project.slug)
-            throw invalid('CONFIRM_NAME', "type the project's name to remove it")
-          const [running] = await ctx.db
-            .select({ id: runs.id })
-            .from(runs)
-            .where(and(eq(runs.project_id, project.id), eq(runs.status, 'running')))
-          if (running)
-            throw conflict('RUN_GOING', `run ${String(running.id)} is going: stop it first`)
-          await removeProject(ctx.db, ctx.worker.dataDir, project.id)
-          return { ok: true as const }
-        },
+        ({ params, query }) =>
+          runService(
+            projectService.remove(ctx.db, Number(params.id), query.confirm, ctx.worker.dataDir),
+          ),
         {
           params: Id,
           query: t.Object({ confirm: t.String() }),

@@ -1,7 +1,9 @@
 import { and, asc, eq, gte, lt } from 'drizzle-orm'
+import { Effect } from 'effect'
 
 import type { Db } from '../db'
 import { cards, projects, runs, schedules } from '../db/schema'
+import { CalendarRangeError } from './calendar-errors'
 import { cronTimes } from './cron'
 import { getSettings } from './settings'
 
@@ -142,7 +144,7 @@ const schedulesOff = (project: ProjectRow, allPaused: boolean, hasWorker: boolea
  * Every job that runs on a timer, with its interval (or cron expression) and its next and last
  * time; with a range, the times each cron schedule runs in it.
  */
-export const listCronJobs = async (
+const listCronJobs = async (
   db: Db,
   status: LoopStatus,
   range: Range | null = null,
@@ -165,7 +167,7 @@ export const listCronJobs = async (
 }
 
 /** The runs that started between two instants (from included, to excluded), oldest first. */
-export const runsBetween = (db: Db, from: Date, to: Date) =>
+const runsBetween = (db: Db, from: Date, to: Date) =>
   db
     .select({
       id: runs.id,
@@ -183,3 +185,24 @@ export const runsBetween = (db: Db, from: Date, to: Date) =>
     .where(and(gte(runs.started_at, from), lt(runs.started_at, to)))
     .orderBy(asc(runs.started_at))
     .limit(1000)
+
+const MAX_RANGE_MS = 62 * 86_400_000
+
+export const calendarService = {
+  read: (db: Db, loopStatus: () => Promise<LoopStatus>, query: { from: string; to: string }) =>
+    Effect.gen(function* () {
+      const from = new Date(query.from)
+      const to = new Date(query.to)
+      if (!(from < to) || to.getTime() - from.getTime() > MAX_RANGE_MS) {
+        return yield* new CalendarRangeError({
+          code: 'BAD_RANGE',
+          message: 'from must come before to, at most 62 days apart',
+        })
+      }
+
+      const loop = yield* Effect.promise(loopStatus)
+      const jobs = yield* Effect.promise(() => listCronJobs(db, loop, { from, to }))
+      const history = yield* Effect.promise(async () => runsBetween(db, from, to))
+      return { jobs, runs: history }
+    }),
+}

@@ -1,0 +1,66 @@
+import { and, count, eq, isNotNull } from 'drizzle-orm'
+import { Effect } from 'effect'
+
+import type { AppContext } from '../context'
+import type { Executor } from '../db'
+import { cards, projects, runs, schedules } from '../db/schema'
+import { childEnv } from '../worker/env'
+import { hasCli } from './agents'
+import { alertService } from './alerts'
+import { claudeLimits, codexLimits } from './limits'
+import { runLabels } from './runs'
+import { getSettings } from './settings'
+
+export const statusService = {
+  overview: (db: Executor) =>
+    Effect.gen(function* () {
+      const settings = yield* Effect.promise(() => getSettings(db))
+      const [review] = yield* Effect.promise(async () =>
+        db
+          .select({ n: count() })
+          .from(cards)
+          .where(and(eq(cards.status, 'review'), eq(cards.archived, false))),
+      )
+      const running = yield* Effect.promise(async () =>
+        db
+          .select({
+            run_id: runs.id,
+            card_id: runs.card_id,
+            project_id: runs.project_id,
+            status: runs.status,
+            started_at: runs.started_at,
+            ...runLabels,
+          })
+          .from(runs)
+          .leftJoin(cards, eq(cards.id, runs.card_id))
+          .leftJoin(schedules, eq(schedules.id, runs.schedule_id))
+          .where(eq(runs.status, 'running')),
+      )
+      const paused = yield* Effect.promise(async () =>
+        db
+          .select({ id: projects.id, name: projects.name, reason: projects.paused_reason })
+          .from(projects)
+          .where(and(eq(projects.archived, false), isNotNull(projects.paused_reason))),
+      )
+      const unread = yield* alertService.unreadCount(db)
+      return {
+        paused: settings.paused,
+        running,
+        review: review?.n ?? 0,
+        paused_projects: paused,
+        unread_alerts: unread,
+      }
+    }),
+  limits: (ctx: Pick<AppContext, 'db' | 'worker'>) =>
+    Effect.gen(function* () {
+      const path = (yield* Effect.promise(() => childEnv(ctx.worker)))['PATH'] ?? ''
+      return {
+        claude: hasCli(ctx.worker.claudeBin, path)
+          ? yield* Effect.promise(() => claudeLimits(ctx.db))
+          : null,
+        codex: hasCli(ctx.worker.codexBin, path)
+          ? yield* Effect.promise(() => codexLimits())
+          : null,
+      }
+    }),
+}

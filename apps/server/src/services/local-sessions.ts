@@ -2,7 +2,10 @@ import { readFile, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import { Effect } from 'effect'
+
 import { exec } from '../worker/git'
+import { conflict, notFound } from './errors'
 import { recentSessions, tail } from './limits'
 
 /**
@@ -512,4 +515,40 @@ export const stopProcess = async (pid: number, wait = (ms: number) => Bun.sleep(
     }
   }
   return !(await alive(pid))
+}
+
+export const localSessionService = {
+  list: (runOf: (pid: number) => number | null) => Effect.promise(() => localSessions(runOf)),
+  stop: (
+    runOf: (pid: number) => number | null,
+    stopRun: (id: number) => boolean,
+    target: Pick<LocalSession, 'agent' | 'id'>,
+  ) =>
+    Effect.gen(function* () {
+      const sessions = yield* localSessionService.list(runOf)
+      const session = sessions.find((s) => s.agent === target.agent && s.id === target.id)
+      if (!session) return yield* notFound('session', target.id)
+      if (!session.stoppable && session.run_id === null)
+        return yield* conflict('NOT_STOPPABLE', 'this session has no process of its own to end')
+      return { stopped: yield* Effect.promise(() => stopSession(session, stopRun)) }
+    }),
+  stopWorking: (runOf: (pid: number) => number | null, stopRun: (id: number) => boolean) =>
+    Effect.gen(function* () {
+      const sessions = yield* localSessionService.list(runOf)
+      const going = sessions.filter((s) => s.status !== 'idle')
+      const results = yield* Effect.promise(() =>
+        Promise.all(going.map(async (s) => ({ id: s.id, stopped: await stopSession(s, stopRun) }))),
+      )
+      return {
+        stopped: results.filter((r) => r.stopped).map((r) => r.id),
+        left: results.filter((r) => !r.stopped).map((r) => r.id),
+      }
+    }),
+}
+
+/** Kammacron's own sessions stop through their run so the card goes back. */
+const stopSession = async (session: LocalSession, stopRun: (id: number) => boolean) => {
+  if (session.run_id !== null && stopRun(session.run_id)) return true
+  if (!session.stoppable || session.pid === null) return false
+  return stopProcess(session.pid)
 }

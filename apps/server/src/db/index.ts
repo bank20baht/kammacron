@@ -25,6 +25,7 @@ import {
   schema,
   settings,
 } from './schema'
+import { schedulerTriggers } from './scheduler-events'
 
 /** Either driver: PGlite in the data dir (the default) or Postgres at DATABASE_URL. */
 export type Db = PgDatabase<PgQueryResultHKT, typeof schema>
@@ -101,7 +102,7 @@ export const openDatabase = async (
   const client = new PGlite(dataDir, { ...pgliteAssets, postgresqlconf: PGLITE_CONF })
   const db = drizzlePglite(client, { schema })
   await migratePglite(db, { migrationsFolder })
-  await client.exec(liveTriggers(LIVE_TABLES))
+  await client.exec(liveTriggers(LIVE_TABLES) + schedulerTriggers)
   return { kind: 'pglite', db, listener: pgliteListener(client), close: () => client.close() }
 }
 
@@ -117,7 +118,7 @@ export const openPostgres = async (
   const listen = postgres(url, { max: 1, onnotice: () => undefined })
   const db = drizzlePostgres(pool, { schema })
   await migratePostgres(db, { migrationsFolder })
-  await pool.unsafe(liveTriggers(LIVE_TABLES))
+  await pool.unsafe(liveTriggers(LIVE_TABLES) + schedulerTriggers)
   return {
     kind: 'postgres',
     db,

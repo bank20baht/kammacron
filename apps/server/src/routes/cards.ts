@@ -2,30 +2,16 @@ import { idempotency } from '@20baht/elysia-idempotency'
 import { pgStore } from '@20baht/elysia-idempotency/pg'
 import { isToolCall } from '@20baht/elysia-openapi-mcp'
 import { liveMacro, liveRoute } from '@20baht/live/elysia'
-import { eq } from 'drizzle-orm'
+import { Effect } from 'effect'
 import { Elysia, t } from 'elysia'
 
 import { runScopeOf, type AuthState } from '../auth'
 import type { AppContext } from '../context'
-import { idParams, oneOf } from './params'
-import {
-  AUTOPILOT_TAG,
-  CARD_STATUSES,
-  cards,
-  idempotencyKeys,
-  type CommentAuthor,
-} from '../db/schema'
+import { AUTOPILOT_TAG, CARD_STATUSES, idempotencyKeys, type CommentAuthor } from '../db/schema'
+import { runService } from '../effect/run'
+import { cardService } from '../services/cards'
 import { invalid } from '../services/errors'
-import {
-  addComment,
-  archiveCard,
-  createCards,
-  getCard,
-  listCards,
-  moveCard,
-  sendBack,
-  updateCard,
-} from '../services/cards'
+import { idParams, oneOf } from './params'
 
 /** Rules for making cards, shared by the MCP server's instructions and the worker's prompt. */
 export const CARD_RULES = `A card tagged "${AUTOPILOT_TAG}" is open to agents: the project's worker runs its playbook on it, and an agent schedule may take it.
@@ -61,27 +47,29 @@ const authorOf = (
  * A worker round's run writes to the card it holds, and to no other card that exists; an agent
  * schedule's run, to the cards of its own project.
  */
-const onlyItsCard = async (ctx: AppContext, request: Request, id: number) => {
-  const run = isToolCall(request) ? runScopeOf(request, ctx.auth) : undefined
-  if (!run) return
-  if ('cardId' in run) {
-    if (run.cardId !== id)
-      throw invalid(
-        'NOT_YOUR_CARD',
-        `this run works on card #${String(run.cardId)} only, not #${String(id)}`,
-      )
-    return
-  }
-  const card = await getCard(ctx.db, id)
-  if (card.project_id !== run.projectId)
-    throw invalid('NOT_YOUR_CARD', `card #${String(id)} is not in this run's project`)
-}
+const onlyItsCard = (ctx: AppContext, request: Request, id: number) =>
+  Effect.gen(function* () {
+    const run = isToolCall(request) ? runScopeOf(request, ctx.auth) : undefined
+    if (!run) return
+    if ('cardId' in run) {
+      if (run.cardId !== id)
+        return yield* invalid(
+          'NOT_YOUR_CARD',
+          `this run works on card #${String(run.cardId)} only, not #${String(id)}`,
+        )
+      return
+    }
+    const card = yield* cardService.get(ctx.db, id)
+    if (card.project_id !== run.projectId)
+      return yield* invalid('NOT_YOUR_CARD', `card #${String(id)} is not in this run's project`)
+  })
 
 /** An agent schedule's run that moves a card to doing holds it, as a worker round's run does. */
-const holdIfAgent = async (ctx: AppContext, request: Request, id: number, status: string) => {
+const holdIfAgent = (ctx: AppContext, request: Request, id: number, status: string) => {
   const run = isToolCall(request) ? runScopeOf(request, ctx.auth) : undefined
-  if (status === 'doing' && run && !('cardId' in run))
-    await ctx.db.update(cards).set({ claimed_by_run: run.runId }).where(eq(cards.id, id))
+  return status === 'doing' && run && !('cardId' in run)
+    ? cardService.hold(ctx.db, id, run.runId)
+    : Effect.void
 }
 
 const NewCard = t.Object({
@@ -110,19 +98,26 @@ export const cardRoutes = (ctx: AppContext) => {
    * What a tool call may not do to a card, whoever makes it: end a review (the person's decision,
    * so Claude cannot pass its own work) or take back a card a person holds.
    */
-  const toolWrite = async (
+  const toolWrite = (
     request: Request,
     id: number,
     change: { leavesReview?: boolean; human?: boolean | undefined },
-  ) => {
-    if (!isToolCall(request)) return
-    await onlyItsCard(ctx, request, id)
-    const card = await getCard(ctx.db, id)
-    if (change.leavesReview && card.status === 'review')
-      throw invalid('REVIEW_IS_THE_PERSONS', `card #${String(id)} is in review; the owner decides`)
-    if (change.human === false && card.human)
-      throw invalid('HELD_BY_A_PERSON', `card #${String(id)} is a person's; only they hand it back`)
-  }
+  ) =>
+    Effect.gen(function* () {
+      if (!isToolCall(request)) return
+      yield* onlyItsCard(ctx, request, id)
+      const card = yield* cardService.get(ctx.db, id)
+      if (change.leavesReview && card.status === 'review')
+        return yield* invalid(
+          'REVIEW_IS_THE_PERSONS',
+          `card #${String(id)} is in review; the owner decides`,
+        )
+      if (change.human === false && card.human)
+        return yield* invalid(
+          'HELD_BY_A_PERSON',
+          `card #${String(id)} is a person's; only they hand it back`,
+        )
+    })
 
   return (
     new Elysia()
@@ -141,11 +136,13 @@ export const cardRoutes = (ctx: AppContext) => {
           // are megabytes of it. A tool gets titles, and at most TOOL_CARDS of them, unless it
           // asks for more; get_card has one card in full.
           const tool = isToolCall(request)
-          return listCards(ctx.db, {
-            ...query,
-            lean: query.lean ?? tool,
-            limit: query.limit ?? (tool ? TOOL_CARDS : undefined),
-          })
+          return runService(
+            cardService.list(ctx.db, {
+              ...query,
+              lean: query.lean ?? tool,
+              limit: query.limit ?? (tool ? TOOL_CARDS : undefined),
+            }),
+          )
         },
         {
           query: t.Object({
@@ -182,7 +179,7 @@ export const cardRoutes = (ctx: AppContext) => {
           },
         },
       )
-      .get('/cards/:id', ({ params }) => getCard(ctx.db, Number(params.id)), {
+      .get('/cards/:id', ({ params }) => runService(cardService.get(ctx.db, Number(params.id))), {
         params: Id,
         live: liveRoute(ctx.live, {
           topics: ({ params }) => {
@@ -203,7 +200,7 @@ export const cardRoutes = (ctx: AppContext) => {
           mcp: true,
         },
       })
-      .post('/cards/batch', ({ body }) => createCards(ctx.db, body.cards), {
+      .post('/cards/batch', ({ body }) => runService(cardService.create(ctx.db, body.cards)), {
         body: t.Object({
           cards: t.Array(NewCard, {
             minItems: 1,
@@ -222,10 +219,13 @@ export const cardRoutes = (ctx: AppContext) => {
       })
       .patch(
         '/cards/:id',
-        async ({ params, body, request }) => {
-          await toolWrite(request, Number(params.id), { human: body.human })
-          return updateCard(ctx.db, Number(params.id), body)
-        },
+        ({ params, body, request }) =>
+          runService(
+            Effect.gen(function* () {
+              yield* toolWrite(request, Number(params.id), { human: body.human })
+              return yield* cardService.update(ctx.db, Number(params.id), body)
+            }),
+          ),
         {
           params: Id,
           body: t.Object({
@@ -247,12 +247,15 @@ export const cardRoutes = (ctx: AppContext) => {
       )
       .post(
         '/cards/:id/move',
-        async ({ params, body, request }) => {
-          await toolWrite(request, Number(params.id), { leavesReview: true })
-          const moved = await moveCard(ctx.db, Number(params.id), body)
-          await holdIfAgent(ctx, request, Number(params.id), body.status)
-          return moved
-        },
+        ({ params, body, request }) =>
+          runService(
+            Effect.gen(function* () {
+              yield* toolWrite(request, Number(params.id), { leavesReview: true })
+              const moved = yield* cardService.move(ctx.db, Number(params.id), body)
+              yield* holdIfAgent(ctx, request, Number(params.id), body.status)
+              return moved
+            }),
+          ),
         {
           params: Id,
           body: t.Object({
@@ -275,13 +278,16 @@ export const cardRoutes = (ctx: AppContext) => {
       )
       .post(
         '/cards/:id/comments',
-        async ({ params, body, request }) => {
-          await onlyItsCard(ctx, request, Number(params.id))
-          return addComment(ctx.db, Number(params.id), {
-            ...authorOf(request, ctx.auth),
-            body: body.body,
-          })
-        },
+        ({ params, body, request }) =>
+          runService(
+            Effect.gen(function* () {
+              yield* onlyItsCard(ctx, request, Number(params.id))
+              return yield* cardService.comment(ctx.db, Number(params.id), {
+                ...authorOf(request, ctx.auth),
+                body: body.body,
+              })
+            }),
+          ),
         {
           params: Id,
           body: t.Object({ body: t.String({ minLength: 1, description: 'Markdown' }) }),
@@ -292,10 +298,13 @@ export const cardRoutes = (ctx: AppContext) => {
       )
       .post(
         '/cards/:id/archive',
-        async ({ params, request }) => {
-          await toolWrite(request, Number(params.id), { leavesReview: true })
-          return archiveCard(ctx.db, Number(params.id))
-        },
+        ({ params, request }) =>
+          runService(
+            Effect.gen(function* () {
+              yield* toolWrite(request, Number(params.id), { leavesReview: true })
+              return yield* cardService.archive(ctx.db, Number(params.id))
+            }),
+          ),
         {
           params: Id,
           detail: {
@@ -305,14 +314,19 @@ export const cardRoutes = (ctx: AppContext) => {
           },
         },
       )
-      .post('/cards/:id/unarchive', ({ params }) => archiveCard(ctx.db, Number(params.id), false), {
-        params: Id,
-        detail: { operationId: 'unarchive_card', summary: 'Bring an archived card back' },
-      })
+      .post(
+        '/cards/:id/unarchive',
+        ({ params }) => runService(cardService.archive(ctx.db, Number(params.id), false)),
+        {
+          params: Id,
+          detail: { operationId: 'unarchive_card', summary: 'Bring an archived card back' },
+        },
+      )
       // Review decisions are the person's: never tools, so Claude cannot pass its own work.
       .post(
         '/cards/:id/send-back',
-        ({ params, body }) => sendBack(ctx.db, Number(params.id), body.comment),
+        ({ params, body }) =>
+          runService(cardService.sendBack(ctx.db, Number(params.id), body.comment)),
         {
           params: Id,
           body: t.Object({ comment: t.String({ minLength: 1 }) }),

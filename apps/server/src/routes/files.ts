@@ -2,12 +2,8 @@ import { isToolCall } from '@20baht/elysia-openapi-mcp'
 import { Elysia, t } from 'elysia'
 
 import type { AppContext } from '../context'
-import {
-  attachmentPath,
-  getAttachment,
-  MAX_ATTACHMENT_BYTES,
-  storeAttachment,
-} from '../services/attachments'
+import { runService } from '../effect/run'
+import { attachmentPath, attachmentService, MAX_ATTACHMENT_BYTES } from '../services/attachments'
 
 const view = (row: { id: string; filename: string; mime: string; size: number }) => ({
   id: row.id,
@@ -25,11 +21,13 @@ export const fileApiRoutes = (ctx: AppContext) =>
       '/files',
       async ({ body }) =>
         view(
-          await storeAttachment(ctx.db, ctx.filesDir, {
-            bytes: new Uint8Array(await body.file.arrayBuffer()),
-            filename: body.file.name,
-            uploaded_by: 'user',
-          }),
+          await runService(
+            attachmentService.store(ctx.db, ctx.filesDir, {
+              bytes: new Uint8Array(await body.file.arrayBuffer()),
+              filename: body.file.name,
+              uploaded_by: 'user',
+            }),
+          ),
         ),
       {
         body: t.Object({ file: t.File({ maxSize: MAX_ATTACHMENT_BYTES }) }),
@@ -44,11 +42,13 @@ export const fileApiRoutes = (ctx: AppContext) =>
       async ({ body, request }) => {
         const bytes = Buffer.from(body.data, 'base64')
         return view(
-          await storeAttachment(ctx.db, ctx.filesDir, {
-            bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-            filename: body.filename,
-            uploaded_by: isToolCall(request) ? 'mcp' : 'user',
-          }),
+          await runService(
+            attachmentService.store(ctx.db, ctx.filesDir, {
+              bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+              filename: body.filename,
+              uploaded_by: isToolCall(request) ? 'mcp' : 'user',
+            }),
+          ),
         )
       },
       {
@@ -73,7 +73,7 @@ export const fileRoutes = (ctx: AppContext) =>
   new Elysia().get(
     '/files/:id',
     async ({ params }) => {
-      const row = await getAttachment(ctx.db, params.id)
+      const row = await runService(attachmentService.get(ctx.db, params.id))
       const file = Bun.file(attachmentPath(ctx.filesDir, row))
       if (!(await file.exists()))
         return Response.json({ code: 'NOT_FOUND', message: 'file is gone' }, { status: 404 })

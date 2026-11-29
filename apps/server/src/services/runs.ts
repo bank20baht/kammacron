@@ -1,8 +1,11 @@
-import { and, asc, count, desc, eq, gt, inArray, lt, type SQL } from 'drizzle-orm'
+import { parseTableQuery, tableQuery } from '@20baht/table-query'
+import { and, asc, count, desc, eq, gt, inArray, lt, sql, type SQL } from 'drizzle-orm'
+import { Effect } from 'effect'
 
 import { firstRow, type Executor } from '../db'
 import {
   cards,
+  projects,
   runEvents,
   runSteps,
   runs,
@@ -12,7 +15,8 @@ import {
   type RunStatus,
   type StepStatus,
 } from '../db/schema'
-import { notFound } from './errors'
+import { runService } from '../effect/run'
+import { badRequest, notFound } from './errors'
 
 export type Run = typeof runs.$inferSelect
 
@@ -25,7 +29,7 @@ export type RunQuery = {
   before?: number | undefined
 }
 
-export const listRuns = (db: Executor, query: RunQuery = {}) => {
+const queryRuns = (db: Executor, query: RunQuery = {}) => {
   const where: SQL[] = []
   if (query.project_id !== undefined) where.push(eq(runs.project_id, query.project_id))
   if (query.card_id !== undefined) where.push(eq(runs.card_id, query.card_id))
@@ -48,17 +52,18 @@ export const listRuns = (db: Executor, query: RunQuery = {}) => {
  */
 export const runLabels = { card_title: cards.title, schedule_name: schedules.name }
 
-export const withLabels = (r: {
-  run: Run
-  card_title: string | null
-  schedule_name: string | null
-}) => ({ ...r.run, card_title: r.card_title, schedule_name: r.schedule_name })
+const withLabels = (r: { run: Run; card_title: string | null; schedule_name: string | null }) => ({
+  ...r.run,
+  card_title: r.card_title,
+  schedule_name: r.schedule_name,
+})
 
-const getRun = async (db: Executor, id: number) => {
-  const [row] = await db.select().from(runs).where(eq(runs.id, id))
-  if (!row) throw notFound('run', id)
-  return row
-}
+const getRun = (db: Executor, id: number) =>
+  Effect.gen(function* () {
+    const [row] = yield* Effect.promise(async () => db.select().from(runs).where(eq(runs.id, id)))
+    if (!row) return yield* notFound('run', id)
+    return row
+  })
 
 /** How many events one answer holds: the page shows the newest, and asks for earlier ones by page. */
 const RUN_EVENTS_PAGE = 200
@@ -68,33 +73,44 @@ const RUN_EVENTS_PAGE = 200
  * the newest page by default, the page `before` a seq (the one the page holds is its oldest),
  * or the events `after` a seq (for a reader that already has the earlier ones).
  */
-export const getRunWithEvents = async (
+const readRunWithEvents = (
   db: Executor,
   id: number,
   page: { after?: number | undefined; before?: number | undefined } = {},
   limit = RUN_EVENTS_PAGE,
-) => {
-  const run = await getRun(db, id)
-  const ofRun = eq(runEvents.run_id, id)
-  const events =
-    page.after === undefined
-      ? (
-          await db
-            .select()
-            .from(runEvents)
-            .where(page.before === undefined ? ofRun : and(ofRun, lt(runEvents.seq, page.before)))
-            .orderBy(desc(runEvents.seq))
-            .limit(limit)
-        ).reverse()
-      : await db
-          .select()
-          .from(runEvents)
-          .where(and(ofRun, gt(runEvents.seq, page.after)))
-          .orderBy(asc(runEvents.seq))
-          .limit(limit)
-  const [total] = await db.select({ n: count() }).from(runEvents).where(ofRun)
-  return { ...run, steps: await runStepsOf(db, id), events, events_total: total?.n ?? 0 }
-}
+) =>
+  Effect.gen(function* () {
+    const run = yield* getRun(db, id)
+    const ofRun = eq(runEvents.run_id, id)
+    const { after, before } = page
+    const events =
+      after === undefined
+        ? (yield* Effect.promise(async () =>
+            db
+              .select()
+              .from(runEvents)
+              .where(before === undefined ? ofRun : and(ofRun, lt(runEvents.seq, before)))
+              .orderBy(desc(runEvents.seq))
+              .limit(limit),
+          )).reverse()
+        : yield* Effect.promise(async () =>
+            db
+              .select()
+              .from(runEvents)
+              .where(and(ofRun, gt(runEvents.seq, after)))
+              .orderBy(asc(runEvents.seq))
+              .limit(limit),
+          )
+    const [total] = yield* Effect.promise(async () =>
+      db.select({ n: count() }).from(runEvents).where(ofRun),
+    )
+    return {
+      ...run,
+      steps: yield* Effect.promise(async () => runStepsOf(db, id)),
+      events,
+      events_total: total?.n ?? 0,
+    }
+  })
 
 const runStepsOf = (db: Executor, runId: number) =>
   db.select().from(runSteps).where(eq(runSteps.run_id, runId)).orderBy(asc(runSteps.position))
@@ -212,3 +228,75 @@ export const stopRunningSteps = (db: Executor, runIds: readonly number[]) =>
         .set({ status: 'stopped', ended_at: new Date() })
         .where(and(inArray(runSteps.run_id, [...runIds]), eq(runSteps.status, 'running')))
         .then(() => undefined)
+
+/** The Runs table's columns, as SQL text the query can search, filter and sort (@20baht/table-query). */
+const runsTable = tableQuery(sql, {
+  key: sql`${runs.id}`,
+  columns: {
+    id: sql`${runs.id}::text`,
+    card: sql`coalesce('#' || ${runs.card_id}::text || ' ' || ${cards.title}, ${schedules.name}, '')`,
+    status: sql`${runs.status}`,
+    project: sql`${projects.id}::text`,
+    started: sql`to_char(${runs.started_at}, 'YYYY-MM-DD HH24:MI')`,
+    error: sql`coalesce(${runs.error_kind}, '')`,
+    took: sql`coalesce((${runs.ended_at} - ${runs.started_at})::text, '')`,
+    turns: sql`coalesce(${runs.num_turns}::text, '')`,
+    cost: sql`coalesce(${runs.cost_usd}::text, '')`,
+  },
+  term: [
+    sql`coalesce(${cards.title}, ${schedules.name}, '')`,
+    sql`coalesce(${runs.summary}, '')`,
+    sql`coalesce(${runs.error}, '')`,
+  ],
+  sortAs: {
+    id: sql`${runs.id}`,
+    started: sql`${runs.started_at}`,
+    turns: sql`${runs.num_turns}`,
+    cost: sql`${runs.cost_usd}`,
+  },
+})
+
+export const runsService = {
+  list: (db: Executor, query?: RunQuery) => Effect.promise(() => queryRuns(db, query)),
+  get: readRunWithEvents,
+  search: (db: Executor, body: Record<string, unknown>) =>
+    Effect.gen(function* () {
+      const parsed = parseTableQuery(body)
+      if (!parsed.ok) return yield* badRequest('BAD_QUERY', parsed.message)
+      const unknown = runsTable.unknownColumn(parsed.query)
+      if (unknown) return yield* badRequest('UNKNOWN_COLUMN', `unknown column ${unknown}`)
+      const where = runsTable.where(parsed.query)
+      const { limit, offset } = runsTable.page(parsed.query)
+      const sorted = runsTable.orderBy(parsed.query)
+      const rows = yield* Effect.promise(async () =>
+        db
+          .select({ run: runs, ...runLabels, project_name: projects.name })
+          .from(runs)
+          .leftJoin(cards, eq(cards.id, runs.card_id))
+          .leftJoin(schedules, eq(schedules.id, runs.schedule_id))
+          .innerJoin(projects, eq(projects.id, runs.project_id))
+          .where(where)
+          .orderBy(...(sorted.length ? sorted : [sql`${runs.id} desc`]))
+          .limit(limit)
+          .offset(offset),
+      )
+      const [total] = yield* Effect.promise(async () =>
+        db
+          .select({ n: count() })
+          .from(runs)
+          .leftJoin(cards, eq(cards.id, runs.card_id))
+          .leftJoin(schedules, eq(schedules.id, runs.schedule_id))
+          .innerJoin(projects, eq(projects.id, runs.project_id))
+          .where(where),
+      )
+      return {
+        rows: rows.map(withLabels),
+        total: total?.n ?? 0,
+      }
+    }),
+}
+
+export const listRuns = (...args: Parameters<typeof queryRuns>) =>
+  runService(runsService.list(...args))
+export const getRunWithEvents = (...args: Parameters<typeof readRunWithEvents>) =>
+  runService(readRunWithEvents(...args))

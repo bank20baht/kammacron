@@ -368,6 +368,11 @@ describe('calendar', () => {
     const later = new Date(Date.now() + 2 * 86_400_000).toISOString()
     const none = await t.json<{ runs: unknown[] }>('GET', `/api/calendar?from=${to}&to=${later}`)
     expect(none.runs).toEqual([])
-    expect((await t.call('GET', `/api/calendar?from=${to}&to=${from}`)).status).toBe(400)
+    const invalid = await t.call('GET', `/api/calendar?from=${to}&to=${from}`)
+    expect(invalid.status).toBe(400)
+    expect(await invalid.json()).toEqual({
+      code: 'BAD_RANGE',
+      message: 'from must come before to, at most 62 days apart',
+    })
   })
 })

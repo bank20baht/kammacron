@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull, lte, or } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm'
 
 import { cards, PLAYBOOK_TAG, projects, runs, schedules } from '../db/schema'
 
@@ -17,7 +17,9 @@ import { exec } from './git'
 import { runAgentSchedule } from './agent'
 import { needsClaude, runCard } from './runner'
 
-const TICK_MS = 30_000
+const RECONCILE_MS = 5 * 60_000
+const RETRY_MS = 30_000
+const EVENT_BATCH_MS = 25
 
 export type SchedulerStatus = {
   running: { run_id: number; project_id: number; card_id: number | null }[]
@@ -28,15 +30,24 @@ export type SchedulerStatus = {
 }
 
 /**
- * The loop of one process: every 30 s it looks for projects whose `next_run_at` has come, and
- * runs their round in a queue (one project at a time each, `settings.concurrency` at most).
+ * Wake when the database changes or the next job is due. Queue at most one round per project,
+ * with `settings.concurrency` projects running at once.
  */
-export const createScheduler = (env: WorkerEnv) => {
+export const createScheduler = (
+  env: WorkerEnv,
+  listenForChanges?: (wake: () => void) => () => Promise<void>,
+) => {
   const queue: number[] = []
   const active = new Map<number, Promise<void>>()
-  let timer: ReturnType<typeof setInterval> | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let wakeAt = Infinity
+  let pendingWake = false
+  let scanInFlight: Promise<void> | undefined
+  let scannedWhileBusy: Set<number> | undefined
+  let unlisten: (() => Promise<void>) | undefined
+  let started = false
   let lastTick: Date | null = null
-  let ticking = false
+  const retryAfter = new Map<number, number>()
   /** Shutting down: nothing new starts. */
   let stopping = false
 
@@ -314,8 +325,10 @@ export const createScheduler = (env: WorkerEnv) => {
     console.error(`kammacron: ${what} failed:`, error)
   }
 
+  let pumping: Promise<void> | undefined
   const pump = () => {
-    void (async () => {
+    if (pumping || queue.length === 0) return
+    pumping = (async () => {
       const settings = await getSettings(env.db)
       while (!stopping && queue.length > 0 && active.size < Math.max(1, settings.concurrency)) {
         const index = queue.findIndex((id) => !active.has(id))
@@ -323,49 +336,92 @@ export const createScheduler = (env: WorkerEnv) => {
         const [projectId] = queue.splice(index, 1)
         if (projectId === undefined) return
         const full = fullRound.delete(projectId)
+        scannedWhileBusy?.add(projectId)
         const job = (full ? round(projectId) : scheduleRound(projectId))
-          .catch((error: unknown) => roundFailed(projectId, full, error).catch(() => undefined))
+          .catch(async (error: unknown) => {
+            if (started) retryAfter.set(projectId, Date.now() + RETRY_MS)
+            await roundFailed(projectId, full, error).catch(() => undefined)
+          })
           .finally(() => {
             active.delete(projectId)
             pump()
+            wake()
           })
         active.set(projectId, job)
       }
-    })().catch(loopError('starting a round'))
+    })()
+      .catch((error: unknown) => {
+        loopError('starting a round')(error)
+        arm(Date.now() + RETRY_MS)
+      })
+      .finally(() => {
+        pumping = undefined
+      })
   }
 
   /** Projects queued for a whole round; the others in the queue run only their due schedules. */
   const fullRound = new Set<number>()
 
   const enqueue = (projectId: number, full = true) => {
-    if (active.has(projectId)) return
+    if (stopping || active.has(projectId)) return
     if (full) fullRound.add(projectId)
     if (!queue.includes(projectId)) queue.push(projectId)
-    pump()
   }
 
-  const tick = async () => {
-    if (ticking) return
-    ticking = true
-    try {
-      lastTick = new Date()
-      const settings = await getSettings(env.db)
-      if (settings.paused) return
-      const due = await env.db
-        .select({ id: projects.id })
+  const clearTimer = () => {
+    if (timer) clearTimeout(timer)
+    timer = undefined
+    wakeAt = Infinity
+  }
+
+  const arm = (at: number) => {
+    if (!started || stopping || at >= wakeAt) return
+    clearTimer()
+    wakeAt = at
+    timer = setTimeout(
+      () => {
+        clearTimer()
+        void tick().catch(loopError('the scheduler scan'))
+      },
+      Math.max(0, at - Date.now()),
+    )
+  }
+
+  const wake = () => {
+    if (!started || stopping) return
+    if (scanInFlight) pendingWake = true
+    else arm(Date.now() + EVENT_BATCH_MS)
+  }
+
+  const scan = async () => {
+    lastTick = new Date()
+    const fallbackAt = lastTick.getTime() + RECONCILE_MS
+    const settings = await getSettings(env.db)
+    if (settings.paused || stopping) return fallbackAt
+
+    // If a round completes during these reads, its finally block requests a fresh scan. A
+    // deadline read while the project was still active must not requeue the completed round.
+    const busy = new Set(active.keys())
+    scannedWhileBusy = busy
+    const [workerTimes, scheduleTimes] = await Promise.all([
+      env.db
+        .select({ id: projects.id, nextAt: projects.next_run_at })
         .from(projects)
         .where(
           and(
             eq(projects.worker_enabled, true),
             eq(projects.archived, false),
             isNull(projects.paused_reason),
-            or(isNull(projects.next_run_at), lte(projects.next_run_at, new Date())),
+            isNotNull(projects.repo_path),
           ),
-        )
-      for (const p of due) enqueue(p.id)
-      // schedules come on their own time, not only with their project's round
-      const dueSchedules = await env.db
-        .selectDistinct({ id: schedules.project_id })
+        ),
+      env.db
+        .select({
+          id: schedules.project_id,
+          // A null next run means due now, even if the project also has future schedules.
+          nextAt: sql<Date | null>`case when bool_or(${schedules.next_run_at} is null)
+            then null else min(${schedules.next_run_at}) end`.mapWith(schedules.next_run_at),
+        })
         .from(schedules)
         .innerJoin(projects, eq(projects.id, schedules.project_id))
         .where(
@@ -373,14 +429,47 @@ export const createScheduler = (env: WorkerEnv) => {
             eq(schedules.enabled, true),
             eq(projects.archived, false),
             isNull(projects.paused_reason),
-            isNotNull(projects.repo_path),
-            or(isNull(schedules.next_run_at), lte(schedules.next_run_at, new Date())),
+            ne(projects.repo_path, ''),
           ),
         )
-      for (const p of dueSchedules) enqueue(p.id, false)
-    } finally {
-      ticking = false
+        .groupBy(schedules.project_id),
+    ])
+
+    const now = Date.now()
+    let nextWake = fallbackAt
+    for (const [id, at] of retryAfter) {
+      if (at <= now) retryAfter.delete(id)
     }
+    // Consider whole rounds before schedule-only rounds so both due at once share one round.
+    const consider = ({ id, nextAt }: { id: number; nextAt: Date | null }, full: boolean) => {
+      if (busy.has(id)) return
+      const at = Math.max(nextAt?.getTime() ?? now, retryAfter.get(id) ?? now)
+      if (at <= now) enqueue(id, full)
+      // Work queued for capacity is woken by pump() when a running project finishes.
+      else if (at > now && !queue.includes(id)) nextWake = Math.min(nextWake, at)
+    }
+    for (const row of workerTimes) consider(row, true)
+    for (const row of scheduleTimes) consider(row, false)
+    pump()
+    return nextWake
+  }
+
+  const tick = () => {
+    if (scanInFlight) return scanInFlight
+    if (stopping) return Promise.resolve()
+    clearTimer()
+    let nextWake = Date.now() + RETRY_MS
+    scanInFlight = scan()
+      .then((at) => {
+        nextWake = at
+      })
+      .finally(() => {
+        scannedWhileBusy = undefined
+        scanInFlight = undefined
+        arm(pendingWake ? Math.min(nextWake, Date.now() + EVENT_BATCH_MS) : nextWake)
+        pendingWake = false
+      })
+    return scanInFlight
   }
 
   /** Once a day: what the retention lengths have passed goes, and orphan files. */
@@ -390,10 +479,20 @@ export const createScheduler = (env: WorkerEnv) => {
     await cleanUp(env.db, env.dataDir)
   }
   let housekeepingTimer: ReturnType<typeof setInterval> | undefined
+  let housekeepingInFlight: Promise<void> | undefined
+  const runHousekeeping = () => {
+    if (stopping || housekeepingInFlight) return
+    housekeepingInFlight = housekeeping()
+      .catch(() => undefined)
+      .finally(() => {
+        housekeepingInFlight = undefined
+      })
+  }
 
   return {
     /** On boot: runs that died with the last process go stale and their cards back to todo. */
     start: async () => {
+      if (started) return
       stopping = false
       for (const gone of await markInterruptedRuns(env.db)) {
         if (gone.card_id === null) continue
@@ -401,27 +500,36 @@ export const createScheduler = (env: WorkerEnv) => {
         if (card?.status === 'doing' && card.claimed_by_run === gone.id)
           await moveCard(env.db, card.id, { status: 'todo' })
       }
-      timer = setInterval(() => void tick().catch(loopError('the tick')), TICK_MS)
-      housekeepingTimer = setInterval(
-        () => void housekeeping().catch(() => undefined),
-        HOUSEKEEPING_MINUTES * 60_000,
-      )
-      void tick().catch(loopError('the tick'))
-      void housekeeping().catch(() => undefined)
+      started = true
+      unlisten = listenForChanges?.(wake)
+      housekeepingTimer = setInterval(runHousekeeping, HOUSEKEEPING_MINUTES * 60_000)
+      void tick().catch(loopError('the scheduler scan'))
+      runHousekeeping()
     },
     stop: async () => {
       stopping = true
-      if (timer) clearInterval(timer)
+      started = false
+      const unsubscribe = unlisten?.()
+      unlisten = undefined
+      clearTimer()
       if (housekeepingTimer) clearInterval(housekeepingTimer)
       queue.length = 0
       fullRound.clear()
       for (const handle of env.handles.values()) handle.stop()
-      await Promise.allSettled([...active.values()])
+      await Promise.allSettled([
+        unsubscribe,
+        scanInFlight,
+        pumping,
+        housekeepingInFlight,
+        ...active.values(),
+      ])
+      retryAfter.clear()
     },
     /** "Run now": a round for this project whatever its next_run_at says (still not when paused). */
     runNow: (projectId: number) => {
       env.claude.hold = null // the person asks: try Claude again too
       enqueue(projectId)
+      pump()
     },
     /** Stop: SIGTERM, then SIGKILL after 10 s; the card goes back to todo. */
     stopRun: (runId: number) => {

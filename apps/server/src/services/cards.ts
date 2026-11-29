@@ -13,6 +13,7 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm'
+import { Effect } from 'effect'
 
 import { firstRow, type Executor } from '../db'
 import {
@@ -27,6 +28,7 @@ import {
   type CardStatus,
   type CommentAuthor,
 } from '../db/schema'
+import { fromServicePromise, runService } from '../effect/run'
 import { linkAttachments } from './attachments'
 import { invalid, notFound } from './errors'
 
@@ -45,7 +47,7 @@ export type CardQuery = {
   limit?: number | undefined
 }
 
-export const listCards = (db: Executor, query: CardQuery = {}) => {
+const queryCards = (db: Executor, query: CardQuery = {}) => {
   const where: SQL[] = [eq(cards.archived, query.archived ?? false)]
   if (query.project_id !== undefined) where.push(eq(cards.project_id, query.project_id))
   if (query.status !== undefined) where.push(eq(cards.status, query.status))
@@ -65,43 +67,51 @@ export const listCards = (db: Executor, query: CardQuery = {}) => {
   return query.limit === undefined ? found : found.limit(query.limit)
 }
 
-const cardRow = async (db: Executor, id: number): Promise<Card> => {
-  const [row] = await db.select().from(cards).where(eq(cards.id, id))
-  if (!row) throw notFound('card', id)
-  return row
-}
+const readCardRow = (db: Executor, id: number) =>
+  Effect.gen(function* () {
+    const [row] = yield* Effect.promise(async () => db.select().from(cards).where(eq(cards.id, id)))
+    if (!row) return yield* notFound('card', id)
+    return row
+  })
+
+const cardRow = (db: Executor, id: number): Promise<Card> => runService(readCardRow(db, id))
 
 /** A card with what a reader needs beside it: comments, what it waits on, its last run, files. */
-export const getCard = async (db: Executor, id: number) => {
-  const card = await cardRow(db, id)
-  const [cardComments, waitsOn, lastRun, files] = await Promise.all([
-    db.select().from(comments).where(eq(comments.card_id, id)).orderBy(asc(comments.id)),
-    db
-      .select({ id: cards.id, title: cards.title, status: cards.status })
-      .from(cardWaitsOn)
-      .innerJoin(cards, eq(cards.id, cardWaitsOn.waits_on_id))
-      .where(eq(cardWaitsOn.card_id, id))
-      .orderBy(asc(cards.id)),
-    db.select().from(runs).where(eq(runs.card_id, id)).orderBy(desc(runs.id)).limit(1),
-    db
-      .select({
-        id: attachments.id,
-        filename: attachments.filename,
-        mime: attachments.mime,
-        size: attachments.size,
-      })
-      .from(attachments)
-      .where(eq(attachments.card_id, id))
-      .orderBy(asc(attachments.created_at)),
-  ])
-  return {
-    ...card,
-    comments: cardComments,
-    waits_on: waitsOn,
-    last_run: lastRun[0] ?? null,
-    attachments: files,
-  }
-}
+const readCard = (db: Executor, id: number) =>
+  Effect.gen(function* () {
+    const card = yield* readCardRow(db, id)
+    const [cardComments, waitsOn, lastRun, files] = yield* Effect.promise(() =>
+      Promise.all([
+        db.select().from(comments).where(eq(comments.card_id, id)).orderBy(asc(comments.id)),
+        db
+          .select({ id: cards.id, title: cards.title, status: cards.status })
+          .from(cardWaitsOn)
+          .innerJoin(cards, eq(cards.id, cardWaitsOn.waits_on_id))
+          .where(eq(cardWaitsOn.card_id, id))
+          .orderBy(asc(cards.id)),
+        db.select().from(runs).where(eq(runs.card_id, id)).orderBy(desc(runs.id)).limit(1),
+        db
+          .select({
+            id: attachments.id,
+            filename: attachments.filename,
+            mime: attachments.mime,
+            size: attachments.size,
+          })
+          .from(attachments)
+          .where(eq(attachments.card_id, id))
+          .orderBy(asc(attachments.created_at)),
+      ]),
+    )
+    return {
+      ...card,
+      comments: cardComments,
+      waits_on: waitsOn,
+      last_run: lastRun[0] ?? null,
+      attachments: files,
+    }
+  })
+
+export const getCard = (db: Executor, id: number) => runService(readCard(db, id))
 
 /** Would `cardId` waiting on `targets` close a loop? Walks what the targets already wait on. */
 const closesCycle = async (db: Executor, cardId: number, targets: readonly number[]) => {
@@ -297,37 +307,46 @@ export const moveCard = (db: Executor, id: number, move: Move) =>
     return moved
   })
 
-export const archiveCard = async (db: Executor, id: number, archived = true) => {
-  await cardRow(db, id)
-  return firstRow(
-    await db
-      .update(cards)
-      .set({ archived, archived_at: archived ? new Date() : null })
-      .where(eq(cards.id, id))
-      .returning(),
-  )
-}
+const archiveCard = (db: Executor, id: number, archived = true) =>
+  Effect.gen(function* () {
+    yield* readCardRow(db, id)
+    return firstRow(
+      yield* Effect.promise(async () =>
+        db
+          .update(cards)
+          .set({ archived, archived_at: archived ? new Date() : null })
+          .where(eq(cards.id, id))
+          .returning(),
+      ),
+    )
+  })
 
-export const addComment = async (
+const commentOnCard = (
   db: Executor,
   cardId: number,
   input: { author: CommentAuthor; body: string; run_id?: number | null | undefined },
-) => {
-  if (!input.body.trim()) throw invalid('EMPTY_COMMENT', 'a comment needs a body')
-  await cardRow(db, cardId)
-  await linkAttachments(db, cardId, input.body)
-  return firstRow(
-    await db
-      .insert(comments)
-      .values({
-        card_id: cardId,
-        author: input.author,
-        body: input.body,
-        run_id: input.run_id ?? null,
-      })
-      .returning(),
-  )
-}
+) =>
+  Effect.gen(function* () {
+    if (!input.body.trim()) return yield* invalid('EMPTY_COMMENT', 'a comment needs a body')
+    yield* readCardRow(db, cardId)
+    yield* Effect.promise(() => linkAttachments(db, cardId, input.body))
+    return firstRow(
+      yield* Effect.promise(async () =>
+        db
+          .insert(comments)
+          .values({
+            card_id: cardId,
+            author: input.author,
+            body: input.body,
+            run_id: input.run_id ?? null,
+          })
+          .returning(),
+      ),
+    )
+  })
+
+export const addComment = (...args: Parameters<typeof commentOnCard>) =>
+  runService(commentOnCard(...args))
 
 /** "Send back": a review card returns to `todo` with the comment the worker will read next run. */
 export const sendBack = (db: Executor, id: number, comment: string) =>
@@ -401,4 +420,22 @@ export const claimCard = async (db: Executor, id: number, runId: number) => {
     .where(and(eq(cards.id, id), eq(cards.status, 'todo')))
     .returning()
   return row ?? null
+}
+
+export const cardService = {
+  list: (db: Executor, query?: CardQuery) => Effect.promise(async () => queryCards(db, query)),
+  get: readCard,
+  create: (...args: Parameters<typeof createCards>) =>
+    fromServicePromise(() => createCards(...args)),
+  update: (...args: Parameters<typeof updateCard>) => fromServicePromise(() => updateCard(...args)),
+  move: (...args: Parameters<typeof moveCard>) => fromServicePromise(() => moveCard(...args)),
+  hold: (db: Executor, id: number, runId: number) =>
+    Effect.asVoid(
+      Effect.promise(async () =>
+        db.update(cards).set({ claimed_by_run: runId }).where(eq(cards.id, id)),
+      ),
+    ),
+  comment: commentOnCard,
+  archive: archiveCard,
+  sendBack: (...args: Parameters<typeof sendBack>) => fromServicePromise(() => sendBack(...args)),
 }

@@ -69,12 +69,13 @@ export const buildApp = (ctx: AppContext) => {
     // global, and by `instanceof`: the route modules are plugins, where neither a local hook nor
     // a code registered with `.error()` on this instance would reach
     .onError({ as: 'global' }, ({ error }) => {
-      if (error instanceof ServiceError)
-        return Response.json(
-          { code: error.code, message: error.message },
-          { status: error.httpStatus },
-        )
-      return undefined
+      if (!(error instanceof ServiceError)) return undefined
+      // `instanceof` leaves the class's `Code` as `any`
+      const refusal = error as ServiceError
+      return Response.json(
+        { code: refusal.code, message: refusal.message },
+        { status: refusal.httpStatus },
+      )
     })
     .use(ctx.oauth?.plugin ?? new Elysia({ name: 'kammacron-no-oauth' }))
     .use(

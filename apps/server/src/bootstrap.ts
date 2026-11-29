@@ -2,6 +2,7 @@ import { join } from 'node:path'
 
 import type { AppContext } from './context'
 import type { Database } from './db'
+import { schedulerEvents } from './db/scheduler-events'
 import { isOwner, type AuthState, type RunScope } from './auth'
 import { createLiveHub } from './live'
 import { createOAuth } from './oauth'
@@ -73,7 +74,8 @@ export const buildContext = async (options: ContextOptions): Promise<AppContext>
     filesDir: join(dataDir, 'files'),
     webDir: options.webDir ?? null,
     worker,
-    scheduler: options.worker === false ? null : createScheduler(worker),
+    scheduler:
+      options.worker === false ? null : createScheduler(worker, schedulerEvents(database.listener)),
     oauth,
   }
 }

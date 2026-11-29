@@ -9,7 +9,9 @@ import { identityProof, newLoginCode } from './auth'
 import { banner } from './banner'
 import { newToken, readSecrets, sameSecret, secretsPath } from './secrets'
 import { clientHost, DEFAULT_PORT, readLock, resolveDataDir, startServer } from './server'
-import { installService, uninstallService } from './service'
+import { installService, restartService, uninstallService } from './service'
+import { installOf, UPDATE_BY_HAND, updateStatus } from './update-check'
+import { installedVersion } from './version'
 import { exec } from './worker/git'
 
 const HELP = `kammacron: a scheduler with a board, on this machine
@@ -90,13 +92,34 @@ const api = async (method: string, path: string, body?: unknown) => {
   return response.json() as Promise<unknown>
 }
 
-const version = async () => {
-  const given = process.env['KAMMACRON_VERSION'] // the compiled binary
-  if (given) return given
-  // the npm package keeps package.json beside the bundle
-  const pkg = Bun.file(join(import.meta.dir, 'package.json'))
-  if (await pkg.exists()) return ((await pkg.json()) as { version?: string }).version ?? '0.0.0'
-  return '0.0.0-dev'
+/** One line when npm has a newer release; nothing when it has not, or cannot be asked. */
+const sayIfNewer = async () => {
+  const { current, latest, available } = await updateStatus({
+    dataDir,
+    current: await installedVersion(),
+  })
+  if (available)
+    console.log(`kammacron ${latest ?? ''} is out (this is ${current}). Run: kammacron update`)
+}
+
+const update = async () => {
+  const install = installOf(Bun.main.startsWith('/$bunfs/') ? Bun.main : realpathSync(Bun.main))
+  const { current, latest, available } = await updateStatus({
+    dataDir,
+    current: await installedVersion(),
+    force: true,
+  })
+  if (latest !== null && !available) {
+    console.log(`kammacron ${current} is the latest`)
+    return
+  }
+  if (install !== 'bun-global') die(UPDATE_BY_HAND[install])
+  const r = await exec(['bun', 'add', '-g', 'kammacron@latest'], { cwd: '/' })
+  if (r.code !== 0) die(r.stderr)
+  console.log(`updated: ${current} → ${latest ?? 'the latest'}`)
+  if (await restartService()) console.log('The service is restarted on the new version.')
+  else if (await readLock(dataDir))
+    console.log('kammacron is still running the old version: stop it and `kammacron start` again.')
 }
 
 /** How long the sign-in link `start` prints works: long enough to switch to the browser. */
@@ -118,7 +141,7 @@ switch (command) {
       dataDir,
       worker: !values['no-worker'],
     }).catch((error: unknown) => die(error instanceof Error ? error.message : String(error)))
-    const v = await version()
+    const v = await installedVersion()
     const top = banner(v)
     if (top) console.log(top)
     console.log(`kammacron ${v} on ${handle.url} (data: ${dataDir})`)
@@ -140,6 +163,7 @@ switch (command) {
     }
     process.on('SIGTERM', stop)
     process.on('SIGINT', stop)
+    sayIfNewer().catch(() => undefined) // not awaited: npm is never in the way of starting
     break
   }
   case 'open': {
@@ -192,6 +216,7 @@ switch (command) {
       )
     for (const p of status.paused_projects) console.log(`  project ${p.name} paused: ${p.reason}`)
     console.log(`review: ${String(status.review)} card${status.review === 1 ? '' : 's'}`)
+    await sayIfNewer()
     break
   }
   case 'pause':
@@ -226,6 +251,7 @@ switch (command) {
       dataDir,
       port,
       path: process.env['PATH'] ?? '',
+      noUpdateCheck: Boolean(process.env['KAMMACRON_NO_UPDATE_CHECK']),
     })
     for (const line of lines) console.log(line)
     const missing = []
@@ -239,18 +265,14 @@ switch (command) {
   case 'uninstall-service':
     for (const line of await uninstallService()) console.log(line)
     break
-  case 'update': {
-    const r = await exec(['bun', 'add', '-g', 'kammacron@latest'], { cwd: '/' })
-    if (r.code !== 0) die(r.stderr)
-    console.log(r.stdout.trim())
-    console.log('Run `kammacron install-service` again to restart the service on the new version.')
+  case 'update':
+    await update()
     break
-  }
   case 'version':
-    console.log(await version())
+    console.log(await installedVersion())
     break
   default: {
-    const top = banner(await version())
+    const top = banner(await installedVersion())
     if (top) console.log(top)
     console.log(HELP)
   }

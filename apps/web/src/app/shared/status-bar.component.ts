@@ -1,8 +1,9 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core'
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core'
 import { RouterLink } from '@angular/router'
 // by module (see app.ts): the band is in the first script
 import { BahtBadgeDirective } from '@20baht/angular/elements/badge'
 import { BahtButtonDirective } from '@20baht/angular/elements/button'
+import { BahtCopyButtonDirective } from '@20baht/angular/elements/copy-button'
 import { BahtNotificationBellDirective } from '@20baht/angular/elements/notification-bell'
 import { liveSignal } from '@20baht/angular/live'
 import type { NotificationItem } from '@20baht/ui'
@@ -17,7 +18,13 @@ import { runLabel } from './schedule'
 /** The band on every page: working or paused, the run going, cards in review, alerts. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [BahtBadgeDirective, BahtButtonDirective, BahtNotificationBellDirective, RouterLink],
+  imports: [
+    BahtBadgeDirective,
+    BahtButtonDirective,
+    BahtCopyButtonDirective,
+    BahtNotificationBellDirective,
+    RouterLink,
+  ],
   selector: 'app-status-bar',
   styles: `
     :host {
@@ -63,6 +70,13 @@ import { runLabel } from './schedule'
         (click)="setPaused(!s.paused)"
       ></baht-button>
     }
+    @if (newer(); as version) {
+      <baht-copy-button
+        text="kammacron update"
+        [label]="t('statusBar.update', { version })"
+        [title]="t('statusBar.updateHint')"
+      ></baht-copy-button>
+    }
     <baht-notification-bell
       [label]="t('statusBar.alerts')"
       [emptyMessage]="t('statusBar.noAlerts')"
@@ -82,6 +96,22 @@ export class StatusBarComponent {
   private readonly alerts = liveSignal(() =>
     this.live.subscribe('GET', '/api/alerts', { query: {} }),
   )
+
+  /** A newer release on npm, asked once as the frame appears. */
+  protected readonly newer = signal<string | null>(null)
+
+  constructor() {
+    void this.lookForUpdate()
+  }
+
+  private async lookForUpdate(): Promise<void> {
+    try {
+      const update = await firstValueFrom(this.api.update.get())
+      if (update.available) this.newer.set(update.latest)
+    } catch {
+      // not knowing of an update is no error to show
+    }
+  }
 
   protected readonly items = computed<NotificationItem[]>(() =>
     (this.alerts().data ?? []).slice(0, 20).map((alert) => ({

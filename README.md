@@ -111,15 +111,19 @@ project's instructions' business. The board shows the directory's git branch, re
 
 ## CLI
 
-| Command                                 | What it does                                                    |
-| --------------------------------------- | --------------------------------------------------------------- |
-| `start`                                 | foreground (`--port`, `--host`, `--data-dir`, `--no-worker`)    |
-| `open` / `status`                       | the web app / is it running, paused, the run going              |
-| `pause` / `resume`                      | stop or restart the worker everywhere                           |
-| `token`                                 | the `claude mcp add` command                                    |
-| `install-service` / `uninstall-service` | background service with the shell's PATH                        |
-| `update`                                | the latest version (`install-service` again to restart onto it) |
-| `version`                               | the installed version                                           |
+| Command                                 | What it does                                                 |
+| --------------------------------------- | ------------------------------------------------------------ |
+| `start`                                 | foreground (`--port`, `--host`, `--data-dir`, `--no-worker`) |
+| `open` / `status`                       | the web app / is it running, paused, the run going           |
+| `pause` / `resume`                      | stop or restart the worker everywhere                        |
+| `token`                                 | the `claude mcp add` command                                 |
+| `install-service` / `uninstall-service` | background service with the shell's PATH                     |
+| `update`                                | install the latest version and restart the service           |
+| `version`                               | the installed version                                        |
+
+## Updates
+
+kammacron asks `registry.npmjs.org` once a day whether a newer release is out. If one is, `start` and `status` say so, and the web app offers to copy `kammacron update`. Updating is always your command: nothing installs itself. `kammacron update` installs it for a `bun add -g` copy and restarts the service; any other install is told what to do. Set `KAMMACRON_NO_UPDATE_CHECK=1` to stop the asking (before `install-service`, so the service has it too).
 
 ## Reaching it from elsewhere
 

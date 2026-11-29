@@ -8,6 +8,7 @@
 import '@20baht/ui/components/app-shell'
 import '@20baht/ui/components/badge'
 import '@20baht/ui/components/button'
+import '@20baht/ui/components/copy-button'
 import '@20baht/ui/components/notification-bell'
 import '@20baht/ui/components/theme-toggle'
 import '@20baht/ui/components/toast'

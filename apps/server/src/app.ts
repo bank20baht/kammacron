@@ -2,6 +2,7 @@ import { openapi } from '@elysiajs/openapi'
 import { mcpify, verifyWithOAuthProvider } from '@20baht/elysia-openapi-mcp'
 import { bindLive, livePlugin } from '@20baht/live/elysia'
 import { Elysia } from 'elysia'
+import { dirname } from 'node:path'
 
 import { authGuard, isOwner, runScopeOf } from './auth'
 import type { AppContext } from './context'
@@ -16,6 +17,7 @@ import { runRoutes } from './routes/runs'
 import { scheduleRoutes } from './routes/schedules'
 import { statusRoutes } from './routes/status'
 import { systemRoutes } from './routes/system'
+import { updateRoutes } from './routes/update'
 import { workerRoutes } from './routes/worker'
 import { staticRoutes } from './static'
 import { ServiceError } from './services/errors'
@@ -101,18 +103,21 @@ export const buildApp = (ctx: AppContext) => {
         },
       }),
     )
-    .group('/api', (api) =>
-      api
-        .use(projectRoutes(ctx))
-        .use(cardRoutes(ctx))
-        .use(fileApiRoutes(ctx))
-        .use(runRoutes(ctx))
-        .use(workerRoutes(ctx))
-        .use(statusRoutes(ctx))
-        .use(scheduleRoutes(ctx))
-        .use(localSessionRoutes(ctx))
-        .use(adminRoutes(ctx))
-        .use(systemRoutes(ctx)),
+    .group(
+      '/api',
+      (api) =>
+        api
+          .use(projectRoutes(ctx))
+          .use(cardRoutes(ctx))
+          .use(fileApiRoutes(ctx))
+          .use(runRoutes(ctx))
+          .use(workerRoutes(ctx))
+          .use(statusRoutes(ctx))
+          .use(scheduleRoutes(ctx))
+          .use(localSessionRoutes(ctx))
+          .use(adminRoutes(ctx))
+          .use(systemRoutes(ctx))
+          .use(updateRoutes(dirname(ctx.filesDir))), // `<data>/files`
     )
     .use(fileRoutes(ctx))
     .use(staticRoutes(ctx.webDir)) // last: its `/*` must not shadow a route

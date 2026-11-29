@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -18,6 +18,8 @@ export type ServiceSpec = {
   port: number
   /** The shell's PATH now: what `claude`, `git` and hooks need, which launchd/systemd lack. */
   path: string
+  /** Carried into the service, which does not see the shell's environment. */
+  noUpdateCheck?: boolean
 }
 
 const logFile = (dataDir: string) => join(dataDir, 'logs', 'server.log')
@@ -40,7 +42,7 @@ export const launchdPlist = (spec: ServiceSpec) => `<?xml version="1.0" encoding
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>${xml(spec.path)}</string>
-    <key>HOME</key><string>${xml(homedir())}</string>
+    <key>HOME</key><string>${xml(homedir())}</string>${spec.noUpdateCheck ? '\n    <key>KAMMACRON_NO_UPDATE_CHECK</key><string>1</string>' : ''}
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
@@ -60,7 +62,7 @@ After=network-online.target
 [Service]
 Type=simple
 ExecStart=${systemdQuote(spec.bun)}${spec.entry === null ? '' : ` ${BUN_FLAGS.join(' ')} ${systemdQuote(spec.entry)}`} start --port ${String(spec.port)} --data-dir ${systemdQuote(spec.dataDir)}
-Environment=${systemdQuote(`PATH=${spec.path}`)}
+Environment=${systemdQuote(`PATH=${spec.path}`)}${spec.noUpdateCheck ? '\nEnvironment="KAMMACRON_NO_UPDATE_CHECK=1"' : ''}
 Restart=always
 RestartSec=10
 StandardOutput=append:${logFile(spec.dataDir)}
@@ -107,6 +109,26 @@ export const installService = async (spec: ServiceSpec): Promise<string[]> => {
   throw new Error(
     'install-service supports macOS (launchd) and Linux (systemd --user). On Windows run `kammacron start`, or see the Task Scheduler notes in the README.',
   )
+}
+
+/** Restarts the installed service, as it was installed. False when there is none. */
+export const restartService = async (): Promise<boolean> => {
+  const file =
+    process.platform === 'darwin' ? plistPath() : process.platform === 'linux' ? unitPath() : null
+  const installed =
+    file !== null &&
+    (await access(file).then(
+      () => true,
+      () => false,
+    ))
+  if (!installed) return false
+  const args =
+    process.platform === 'darwin'
+      ? ['launchctl', 'kickstart', '-k', `gui/${String(process.getuid?.() ?? 0)}/${LABEL}`]
+      : ['systemctl', '--user', 'restart', UNIT]
+  const r = await exec(args, { cwd: '/' })
+  if (r.code !== 0) throw new Error(`${args.join(' ')}: ${r.stderr.trim()}`)
+  return true
 }
 
 export const uninstallService = async (): Promise<string[]> => {

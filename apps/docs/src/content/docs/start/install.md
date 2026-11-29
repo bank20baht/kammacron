@@ -46,3 +46,13 @@ bun run compile    # dist/bin/kammacron-<os>-<arch>
 The binary carries the server, the web app and the database migrations.
 
 Next: [first steps](/start/first-steps/).
+
+## Update
+
+When a newer release is out, `kammacron start` and `kammacron status` say so and the web app shows it. Run:
+
+```sh
+kammacron update
+```
+
+It installs the release (for a `bun add -g` copy) and restarts the service. kammacron asks `registry.npmjs.org` once a day for this; `KAMMACRON_NO_UPDATE_CHECK=1` stops it (set it before `install-service`, so the service has it too).

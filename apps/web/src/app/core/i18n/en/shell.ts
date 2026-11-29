@@ -43,6 +43,8 @@ export const statusBar = {
   resume: 'Resume',
   alerts: 'Alerts',
   noAlerts: 'Nothing needs you',
+  update: 'Update to {version}',
+  updateHint: 'Copies `kammacron update`: run it in a terminal on the machine',
   level: { error: 'error', warning: 'warning', info: 'info' },
 } as const
 

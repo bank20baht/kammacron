@@ -71,6 +71,9 @@
             }}</baht-button>
           </baht-card>
         }
+        @if (tab() === 'worker') {
+          <web-usage-pace></web-usage-pace>
+        }
       </div>
 
       <div data-tab="access" class="stack">

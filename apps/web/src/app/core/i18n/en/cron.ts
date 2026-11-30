@@ -62,6 +62,10 @@ export const cron = {
     days: '{n} days',
     minutes: '{n} minutes',
     resets: 'Starts over {when}',
+    pace: 'Pace: {allowed} allowed by today · {used} used',
+    paceWaits: 'Pace: {allowed} allowed by today · {used} used → cards wait',
+    paceMarker: 'Pace allows',
+    holding: 'Waiting until {when}: {reason}',
     asOfRun: 'as of run {run}, {when}',
     asOf: 'as of {when}',
     none: {

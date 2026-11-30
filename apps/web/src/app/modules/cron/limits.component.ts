@@ -7,11 +7,13 @@ import {
   signal,
 } from '@angular/core'
 import { BAHT_UI } from '@20baht/angular'
+import type { MeterMarker } from '@20baht/ui'
 import { Api } from '@kammacron/kit'
 import { firstValueFrom } from 'rxjs'
 
 import { I18n } from '../../core/i18n/i18n.service'
-import { ago } from '../../shared/format'
+import { ago, stamp } from '../../shared/format'
+import { paceAllowance, WEEK_MINUTES } from '../../shared/pace'
 
 // the elements this component's template draws: they arrive with it (see src/elements.ts)
 import '@20baht/ui/components/card'
@@ -25,15 +27,27 @@ type AgentLimits = {
   as_of: string | null
   run_id: number | null
 }
-type Limits = { claude: AgentLimits | null; codex: AgentLimits | null }
+type Quota = { enabled: boolean; weekly_target: number }
+type Limits = {
+  claude: AgentLimits | null
+  codex: AgentLimits | null
+  quota: { claude?: Quota; codex?: Quota }
+  claude_hold: { until: number; reason: string } | null
+}
+/** The weekly pace on a window: how much is allowed by now, and whether the runs wait for it. */
+type Pace = { allowed: number; waits: boolean }
+
+const percent = (n: number) => `${String(Math.round(n * 100))}%`
 
 /** Read again this often while the page is open: Codex's files change as it is used. */
 const REFRESH_MS = 60_000
 
 /**
  * How much of Claude's and Codex's usage windows is spent, above the Cron jobs: a meter a window,
- * with the pace marker where the window's time is, and when it starts over. An agent this machine
- * has not shows nothing; one without numbers yet says where they will come from.
+ * with the pace marker where the window's time is and, on the weekly window, a second where the
+ * weekly pace the person set allows by today, and when it starts over. While Claude is held, until
+ * when. An agent this machine has not shows nothing; one without numbers yet says where they will
+ * come from.
  */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -67,6 +81,8 @@ const REFRESH_MS = 60_000
       margin-top: var(--baht-space-3);
     }
     .resets,
+    .pace,
+    .holding,
     .empty {
       margin: var(--baht-space-1) 0 0;
       color: var(--baht-color-text-muted);
@@ -87,6 +103,11 @@ const REFRESH_MS = 60_000
             <span class="as-of">{{ asOf(a.key, a.limits) }}</span>
           }
         </div>
+        @if (a.hold; as h) {
+          <p class="holding">
+            {{ t('cron.limits.holding', { when: until(h.until), reason: h.reason }) }}
+          </p>
+        }
         @for (w of a.limits.windows; track w.key) {
           <div class="window">
             <baht-meter
@@ -96,7 +117,18 @@ const REFRESH_MS = 60_000
               [value]="w.used"
               [max]="1"
               [expected]="pace(w)"
+              [markers]="markers(a.key, w)"
             ></baht-meter>
+            @if (quotaPace(a.key, w); as p) {
+              <p class="pace">
+                {{
+                  t(p.waits ? 'cron.limits.paceWaits' : 'cron.limits.pace', {
+                    allowed: percent(p.allowed),
+                    used: percent(w.used),
+                  })
+                }}
+              </p>
+            }
             @if (w.resets_at) {
               <p class="resets">{{ t('cron.limits.resets', { when: ago(w.resets_at) }) }}</p>
             }
@@ -112,6 +144,9 @@ export class UsageLimitsComponent {
   private readonly api = inject(Api).client.api
   protected readonly t = inject(I18n).t
   protected readonly ago = ago
+  /** A hold's end (ms) in local time: "2026-11-30 09:05". */
+  protected readonly until = (ms: number) => stamp(new Date(ms))
+  protected readonly percent = percent
   private readonly limits = signal<Limits | null>(null)
 
   /** The agents this machine has, Claude first. */
@@ -126,6 +161,7 @@ export class UsageLimitsComponent {
               key,
               limits,
               name: this.t(`cron.limits.${key}`),
+              hold: key === 'claude' ? l.claude_hold : null,
               none: this.t(`cron.limits.none.${key}`),
             },
           ]
@@ -154,6 +190,32 @@ export class UsageLimitsComponent {
     if (minutes % 1440 === 0) return this.t('cron.limits.days', { n: minutes / 1440 })
     if (minutes % 60 === 0) return this.t('cron.limits.hours', { n: minutes / 60 })
     return this.t('cron.limits.minutes', { n: minutes })
+  }
+
+  /**
+   * The weekly pace on the weekly window, while it is on: the same sum the server holds runs by
+   * (apps/server/src/services/limits.ts). Null on other windows, when off, or once it has reset.
+   */
+  protected quotaPace(agent: 'claude' | 'codex', w: LimitWindow, now = Date.now()): Pace | null {
+    const quota = this.limits()?.quota[agent]
+    if (!quota?.enabled || w.minutes !== WEEK_MINUTES) return null
+    if (!w.resets_at || Date.parse(w.resets_at) <= now) return null
+    const allowed = paceAllowance(w.resets_at, quota.weekly_target, now)
+    return allowed === null ? null : { allowed, waits: w.used >= allowed }
+  }
+
+  /** The weekly pace's allowance as a tick beside the window's time, while it is on. */
+  protected markers(agent: 'claude' | 'codex', w: LimitWindow, now = Date.now()): MeterMarker[] {
+    const p = this.quotaPace(agent, w, now)
+    return p
+      ? [
+          {
+            value: p.allowed,
+            label: this.t('cron.limits.paceMarker'),
+            tone: p.waits ? 'warning' : 'info',
+          },
+        ]
+      : []
   }
 
   /** Where the window's time is now (0 to 1): spending at that pace lasts the window. */

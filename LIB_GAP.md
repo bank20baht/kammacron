@@ -2,7 +2,9 @@
 
 Verified against the published `@20baht/ui`, `@20baht/angular`, `@20baht/engine` and
 `@20baht/strict` **0.3.47** (with `@20baht/dashboard` **0.2.8**), `@20baht/element` **0.1.1**, on
-2026-11-28. No gap is open. The thirty-three below are resolved: one in 0.3.47
+2026-11-28. None is open. The two found on 2026-11-30 against **0.3.52** while adding the weekly
+usage pace (the first two below) were answered in **0.3.53** (`@20baht/dashboard` **0.2.9**), which
+the app is on. The thirty-three after them were resolved before: one in 0.3.47
 (`registered-element`'s `perComponent` no longer passes a component that imports a type of the
 library), two in 0.3.46 (a form loads four field elements only when it has such a field; elements
 checked page by page), one in 0.3.45 (a directive of the Angular adapter is a module of its own),
@@ -17,6 +19,66 @@ reads its field elements from the engine, and fails on a drawn element nothing r
 actions, an app's field type named and framed through `@20baht/ui`, segmented-nav items that keep
 their width), four in 0.3.38 (a `schedule` field type, `baht-cron`, the app shell's fold button,
 `clock` and `bot` icons).
+
+## Resolved (`@20baht/engine`, `@20baht/ui`): a form cannot disable one field from another's value
+
+Affected: `FormDefinition`, `<baht-form>`; owner: `@20baht/engine` / `@20baht/ui`.
+
+**Was.** Rules (`enable`, `disable`, `show`…) live only on a `WorkflowDefinition`; a
+`FormDefinition` has no `rules`. Settings → Worker → Usage pace wants "% of the week" disabled
+until "Limit kammacron's pace" is ticked, in one plain form. The field elements cannot be placed by
+hand instead: `bahtui/no-hand-placed-field` (rightly) refuses `<baht-checkbox>` and
+`<baht-number>` outside a form. The 20baht MCP's `evaluate_rules`, given a form with `rules`,
+answered `ok` with no warning and every field enabled: the key is dropped, not refused.
+
+**Worked around with.** `UsagePaceComponent` (`apps/web/src/app/modules/settings/usage-pace.component.ts`)
+works out the state itself and hands it to the form's `fieldStates` input
+(`{ claude_percent: { enabled: false, … } }`), from the rows it keeps of the form's `bahtChange`.
+
+**Asked for.** `rules` on a `FormDefinition`, with field refs of that form (`claude_enabled`, or
+`<form_name>.claude_enabled` as a workflow writes them), run by `<baht-form>` as a workflow step's
+are. Until then, a form's unknown `rules` key a warning from `parseSchema` and `evaluate_rules`.
+When it ships: the rule goes in `paceForm`, and `fieldStates` / `state()` go.
+
+**Answer (0.3.53, 20baht-ecosystem#196).** Not taken: a form that needs rules is a one-form
+workflow by decision (20baht NOTES, FORM-1..5). Make `paceForm` a workflow (`{ workflow_id,
+forms: [{ ...paceForm, order: 1 }], rules }`, refs `Pace.claude_enabled`), draw it with
+`<baht-workflow chrome="none">`, call its `validate()` from the page's own button, and on the
+server `validateSubmission(workflow, body, registry, locale, { form: 'Pace' })`. What was
+missing is now said: `schemaWarnings` and the MCP's `evaluate_rules` warn on a form's `rules`
+with that way out.
+
+**Here now.** `paceWorkflow()` is that one-form workflow: a rule an agent enables or disables
+`<agent>_percent` from `Pace.<agent>_enabled`, drawn with `<baht-workflow chrome="none">`; Save calls
+its `validate()` first, Discard writes the saved rows back with `setValue()`. `fieldStates` and
+`state()` are gone. The server keeps checking the quota with its own route schema
+(`weekly_target` 0.05 to 1): what it is sent is `{ quota: { claude: … } }`, not the form's data, so
+`validateSubmission` has no body of that form to read.
+
+## Resolved (`@20baht/ui`): a meter has one marker
+
+Affected: `<baht-meter>` (`expected`); owner: `@20baht/ui`.
+
+**Was.** `expected` is one tick. The limits bar above Cron jobs uses it for where a usage window's
+time is (spending at that pace lasts the window); with a weekly pace on, it also wants where the
+pace allows by today. Both cannot show at once.
+
+**Worked around with.** `UsageLimitsComponent` (`apps/web/src/app/modules/cron/limits.component.ts`,
+`marker()`): on the weekly window, while that agent's pace is on, the tick is the pace's allowance
+and the line under the meter says it in words ("Pace: 20% allowed by today · 60% used → cards
+wait"); otherwise it is the window's time, as before.
+
+**Asked for.** More than one marker, each with its own label for the tooltip and
+`aria-valuetext`, e.g. `markers: { value: number; label: string; tone?: Tone }[]` beside
+`expected`. When it ships: the weekly window shows both ticks, and `marker()` goes back to
+`pace()`.
+
+**Published (0.3.53, `@20baht/dashboard` 0.2.9, 20baht-ecosystem#197).** `markers: { value,
+label, tone? }[]` (`MeterMarker`) beside `expected`, Angular `[markers]`: each a tick with its
+words in the line under the meter and in `aria-valuetext`.
+
+**Here now.** `expected` is the window's time again (`pace()`), and `markers()` adds the weekly
+pace's allowance as "Pace allows", `warning` once cards wait, `info` before. `marker()` is gone.
 
 ## Resolved (`@20baht/strict`): `perComponent` passes a component that imports a type of the library
 

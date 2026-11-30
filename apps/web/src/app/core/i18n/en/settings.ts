@@ -110,6 +110,22 @@ export const settings = {
     cleaned: 'Cleaned: {list}',
     nothing: 'Nothing was past its length',
   },
+  pace: {
+    heading: 'Usage pace',
+    description: 'How much of each agent’s weekly usage kammacron may spend, a little each day.',
+    notes: {
+      account:
+        'The percent is of the whole account’s weekly window, your own use of it included, not of kammacron’s alone.',
+      daily:
+        'It is shared out as a seventh of the target a day; what a day leaves unspent carries over to the next.',
+      claude: 'Claude’s numbers are updated each time kammacron runs Claude.',
+    },
+    agents: { claude: 'Claude', codex: 'Codex' },
+    limit: 'Limit kammacron’s pace',
+    percent: '% of the week',
+    save: 'Save',
+    discard: 'Discard changes',
+  },
   messages: {
     saved: 'Saved',
     rotated:

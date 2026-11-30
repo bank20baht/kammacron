@@ -23,6 +23,7 @@ import { attemptWithNotice, type Notice } from '../../shared/attempt'
 import { filled, trimmed, type FormOf } from '../../shared/form-data'
 import { DataSettingsComponent } from './data-settings.component'
 import { ProjectWizardComponent } from './project-wizard.component'
+import { UsagePaceComponent } from './usage-pace.component'
 
 // the elements this component's template draws: they arrive with it (see src/elements.ts)
 import '@20baht/ui/components/alert'
@@ -69,7 +70,13 @@ const languageForm = (t: Translate, locales: readonly AppLocale[]) =>
 /** The install: MCP, pause, hosts, notifications, the tools found; and the projects. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IllustrationComponent, BAHT_UI, DataSettingsComponent, ProjectWizardComponent],
+  imports: [
+    IllustrationComponent,
+    BAHT_UI,
+    DataSettingsComponent,
+    ProjectWizardComponent,
+    UsagePaceComponent,
+  ],
   selector: 'web-settings',
   styleUrl: './settings.component.css',
   templateUrl: './settings.component.html',

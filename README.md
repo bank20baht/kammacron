@@ -52,10 +52,10 @@ bunx kammacron start          # try it: http://127.0.0.1:7420
 ```
 
 ```sh
-bun add -g kammacron          # keep it
-kammacron install-service     # launchd (macOS) or systemd --user (Linux), with your PATH
-kammacron open
+bun add -g kammacron && kammacron setup   # keep it
 ```
+
+`setup` runs it in the background from now on (launchd on macOS, `systemd --user` on Linux, with your shell's `PATH`), waits until it answers and opens it in your browser, signed in. `--port` picks another port; run it again to change the port or the `PATH`.
 
 It installs as an app (a PWA) for the Dock or the taskbar: the install icon in Chrome or Edge's address bar, or Safari's _File → Add to Dock_.
 
@@ -113,6 +113,7 @@ project's instructions' business. The board shows the directory's git branch, re
 
 | Command                                 | What it does                                                 |
 | --------------------------------------- | ------------------------------------------------------------ |
+| `setup`                                 | install the service, wait for it, open the web app           |
 | `start`                                 | foreground (`--port`, `--host`, `--data-dir`, `--no-worker`) |
 | `open` / `status`                       | the web app / is it running, paused, the run going           |
 | `pause` / `resume`                      | stop or restart the worker everywhere                        |
@@ -123,7 +124,7 @@ project's instructions' business. The board shows the directory's git branch, re
 
 ## Updates
 
-kammacron asks `registry.npmjs.org` once a day whether a newer release is out. If one is, `start` and `status` say so, and the web app offers to copy `kammacron update`. Updating is always your command: nothing installs itself. `kammacron update` installs it for a `bun add -g` copy and restarts the service; any other install is told what to do. Set `KAMMACRON_NO_UPDATE_CHECK=1` to stop the asking (before `install-service`, so the service has it too).
+kammacron asks `registry.npmjs.org` once a day whether a newer release is out. If one is, `start` and `status` say so, and the web app offers to copy `kammacron update`. Updating is always your command: nothing installs itself. `kammacron update` installs it for a `bun add -g` copy and restarts the service; any other install is told what to do. Set `KAMMACRON_NO_UPDATE_CHECK=1` to stop the asking (before `setup`, so the service has it too).
 
 ## Reaching it from elsewhere
 

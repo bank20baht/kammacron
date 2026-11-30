@@ -22,7 +22,7 @@ export type ServiceSpec = {
   noUpdateCheck?: boolean
 }
 
-const logFile = (dataDir: string) => join(dataDir, 'logs', 'server.log')
+export const logFile = (dataDir: string) => join(dataDir, 'logs', 'server.log')
 
 const xml = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -75,6 +75,26 @@ WantedBy=default.target
 const plistPath = () => join(homedir(), 'Library', 'LaunchAgents', `${LABEL}.plist`)
 const unitPath = () => join(homedir(), '.config', 'systemd', 'user', UNIT)
 
+type Run = (args: string[], options: { cwd: string }) => Promise<{ code: number; stderr: string }>
+
+/** launchd gives a job 20 s to stop before it kills it. */
+const UNLOAD_MS = 30_000
+
+/**
+ * Takes the running job out of launchd and waits until it is gone: `bootout` returns while the old
+ * process is still stopping, and a `bootstrap` then fails with "5: Input/output error".
+ */
+export const unload = async (domain: string, run: Run = exec, waitMs = UNLOAD_MS) => {
+  const target = `${domain}/${LABEL}`
+  await run(['launchctl', 'bootout', target], { cwd: '/' })
+  const until = Date.now() + waitMs
+  // `print` answers 0 for as long as the job is there
+  while (Date.now() < until) {
+    if ((await run(['launchctl', 'print', target], { cwd: '/' })).code !== 0) return
+    await Bun.sleep(100)
+  }
+}
+
 /** Writes the service file and starts it. Returns lines to show the person. */
 export const installService = async (spec: ServiceSpec): Promise<string[]> => {
   await mkdir(join(spec.dataDir, 'logs'), { recursive: true, mode: 0o700 })
@@ -82,7 +102,7 @@ export const installService = async (spec: ServiceSpec): Promise<string[]> => {
     const path = plistPath()
     await mkdir(join(homedir(), 'Library', 'LaunchAgents'), { recursive: true })
     const domain = `gui/${String(process.getuid?.() ?? 0)}`
-    await exec(['launchctl', 'bootout', `${domain}/${LABEL}`], { cwd: '/' })
+    await unload(domain)
     await writeFile(path, launchdPlist(spec))
     const r = await exec(['launchctl', 'bootstrap', domain, path], { cwd: '/' })
     if (r.code !== 0) throw new Error(`launchctl bootstrap: ${r.stderr.trim()}`)
@@ -111,17 +131,22 @@ export const installService = async (spec: ServiceSpec): Promise<string[]> => {
   )
 }
 
-/** Restarts the installed service, as it was installed. False when there is none. */
-export const restartService = async (): Promise<boolean> => {
+/** Is the service's file there? */
+export const serviceInstalled = async (): Promise<boolean> => {
   const file =
     process.platform === 'darwin' ? plistPath() : process.platform === 'linux' ? unitPath() : null
-  const installed =
+  return (
     file !== null &&
     (await access(file).then(
       () => true,
       () => false,
     ))
-  if (!installed) return false
+  )
+}
+
+/** Restarts the installed service, as it was installed. False when there is none. */
+export const restartService = async (): Promise<boolean> => {
+  if (!(await serviceInstalled())) return false
   const args =
     process.platform === 'darwin'
       ? ['launchctl', 'kickstart', '-k', `gui/${String(process.getuid?.() ?? 0)}/${LABEL}`]

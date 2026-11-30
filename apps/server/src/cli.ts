@@ -8,8 +8,22 @@ import { parseArgs } from 'node:util'
 import { identityProof, newLoginCode } from './auth'
 import { banner } from './banner'
 import { newToken, readSecrets, sameSecret, secretsPath } from './secrets'
-import { clientHost, DEFAULT_PORT, readLock, resolveDataDir, startServer } from './server'
-import { installService, restartService, uninstallService } from './service'
+import {
+  clientHost,
+  DEFAULT_PORT,
+  readLock,
+  resolveDataDir,
+  startServer,
+  type ServerLock,
+} from './server'
+import {
+  installService,
+  logFile,
+  restartService,
+  serviceInstalled,
+  uninstallService,
+} from './service'
+import { setup } from './setup'
 import { installOf, UPDATE_BY_HAND, updateStatus } from './update-check'
 import { installedVersion } from './version'
 import { exec } from './worker/git'
@@ -18,6 +32,7 @@ const HELP = `kammacron: a scheduler with a board, on this machine
 
 Usage: kammacron <command> [options]
 
+  setup               run it in the background from now on and open it (--port, --data-dir)
   start               run in the foreground (--port ${String(DEFAULT_PORT)}, --host 127.0.0.1, --data-dir ~/.kammacron, --no-worker)
   open                open the web app in the browser, signed in
   status              is it running, on which port, paused or not, the run going
@@ -48,30 +63,35 @@ const die = (message: string): never => {
   process.exit(1)
 }
 
+const urlOf = (lock: ServerLock) => `http://${clientHost(lock.host)}:${String(lock.port)}`
+
 /** The running server's base URL and token, or a message saying how to start it. */
 const running = async () => {
   const lock = await readLock(dataDir)
   if (!lock)
     return die(
-      `kammacron is not running (data dir ${dataDir}). Start it: kammacron start, or kammacron install-service`,
+      `kammacron is not running (data dir ${dataDir}). Start it: kammacron setup, or kammacron start`,
     )
   const secrets = await readSecrets(secretsPath(dataDir))
   if (!secrets) return die(`no ${secretsPath(dataDir)}`)
-  const url = `http://${clientHost(lock.host)}:${String(lock.port)}`
-  return { url, token: secrets.api_token, lock }
+  return { url: urlOf(lock), token: secrets.api_token, lock }
 }
 
 /**
  * A lock left by a dead server may point at a port someone else now holds: the listener must prove
  * it knows the token before it is sent one.
  */
-const verified = async () => {
-  const target = await running()
+const proves = async (url: string, token: string) => {
   const nonce = newToken()
-  const proof = await fetch(`${target.url}/api/identity?nonce=${nonce}`)
+  const proof = await fetch(`${url}/api/identity?nonce=${nonce}`)
     .then(async (r) => ((await r.json()) as { proof?: string }).proof)
     .catch(() => undefined)
-  if (!proof || !sameSecret(proof, identityProof(target.token, nonce)))
+  return Boolean(proof) && sameSecret(proof ?? '', identityProof(token, nonce))
+}
+
+const verified = async () => {
+  const target = await running()
+  if (!(await proves(target.url, target.token)))
     die(
       `what answers at ${target.url} is not this kammacron; the token was not sent. Is it running?`,
     )
@@ -90,6 +110,26 @@ const api = async (method: string, path: string, body?: unknown) => {
   })
   if (!response.ok) die(`${method} ${path}: ${String(response.status)} ${await response.text()}`)
   return response.json() as Promise<unknown>
+}
+
+/** Opens the web app in the browser, signed in. */
+const openSignedIn = async () => {
+  const { url } = await running()
+  const { code } = (await api('POST', '/api/session/code')) as { code: string }
+  // through a private file, not the opener's arguments, which other accounts can list
+  const file = join(dataDir, 'open.html')
+  const target = JSON.stringify(`${url}/login#code=${code}`)
+  await writeFile(
+    file,
+    `<!doctype html><title>kammacron</title><script>location.replace(${target})</script>\n`,
+    { mode: 0o600 },
+  )
+  const opener =
+    process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open'
+  await exec([opener, file], { cwd: '/' })
+  console.log(`${url} (not signed in? run \`kammacron token\` and paste the token)`)
+  await Bun.sleep(5000) // the browser reads the file in its own time
+  await rm(file, { force: true })
 }
 
 /** One line when npm has a newer release; nothing when it has not, or cannot be asked. */
@@ -130,6 +170,34 @@ const which = async (name: string) => {
   return r.code === 0 ? r.stdout.trim() : null
 }
 
+/** Installs the service for this copy, with this shell's PATH. */
+const installHere = async () => {
+  const bun = realpathSync(process.execPath)
+  // the compiled binary is its own entry; Bun.main then sits in Bun's embedded filesystem
+  const compiled = Bun.main.startsWith('/$bunfs/') || Bun.main.startsWith('B:\\~BUN\\')
+  const entry = compiled ? null : realpathSync(Bun.main)
+  if (entry !== null && /[/\\](\.bun[/\\]install[/\\]cache|bunx-)/.test(entry))
+    die(
+      'This copy runs from the bunx cache, which can be cleared. Install it first: bun add -g kammacron, then kammacron setup',
+    )
+  const port = values.port ? Number(values.port) : DEFAULT_PORT
+  if (!Number.isInteger(port)) die(`--port must be a number, not ${values.port ?? ''}`)
+  return installService({
+    bun,
+    entry,
+    dataDir,
+    port,
+    path: process.env['PATH'] ?? '',
+    noUpdateCheck: Boolean(process.env['KAMMACRON_NO_UPDATE_CHECK']),
+  })
+}
+
+const missingTools = async () => {
+  const missing = []
+  for (const tool of ['git', 'claude']) if (!(await which(tool))) missing.push(tool)
+  return missing
+}
+
 switch (command) {
   case 'start': {
     const port = values.port ? Number(values.port) : undefined
@@ -166,29 +234,9 @@ switch (command) {
     sayIfNewer().catch(() => undefined) // not awaited: npm is never in the way of starting
     break
   }
-  case 'open': {
-    const { url } = await running()
-    const { code } = (await api('POST', '/api/session/code')) as { code: string }
-    // through a private file, not the opener's arguments, which other accounts can list
-    const file = join(dataDir, 'open.html')
-    const target = JSON.stringify(`${url}/login#code=${code}`)
-    await writeFile(
-      file,
-      `<!doctype html><title>kammacron</title><script>location.replace(${target})</script>\n`,
-      { mode: 0o600 },
-    )
-    const opener =
-      process.platform === 'darwin'
-        ? 'open'
-        : process.platform === 'win32'
-          ? 'explorer'
-          : 'xdg-open'
-    await exec([opener, file], { cwd: '/' })
-    console.log(`${url} (not signed in? run \`kammacron token\` and paste the token)`)
-    await Bun.sleep(5000) // the browser reads the file in its own time
-    await rm(file, { force: true })
+  case 'open':
+    await openSignedIn()
     break
-  }
   case 'status': {
     const lock = await readLock(dataDir)
     if (!lock) {
@@ -235,27 +283,26 @@ switch (command) {
     )
     break
   }
+  case 'setup':
+    await setup({
+      installed: serviceInstalled,
+      lock: () => readLock(dataDir),
+      install: installHere,
+      answers: async (lock) => {
+        const secrets = await readSecrets(secretsPath(dataDir))
+        return secrets !== null && (await proves(urlOf(lock), secrets.api_token))
+      },
+      missing: missingTools,
+      open: process.stdout.isTTY ? openSignedIn : null,
+      say: (line) => {
+        console.log(line)
+      },
+      logFile: logFile(dataDir),
+    }).catch((error: unknown) => die(error instanceof Error ? error.message : String(error)))
+    break
   case 'install-service': {
-    const bun = realpathSync(process.execPath)
-    // the compiled binary is its own entry; Bun.main then sits in Bun's embedded filesystem
-    const compiled = Bun.main.startsWith('/$bunfs/') || Bun.main.startsWith('B:\\~BUN\\')
-    const entry = compiled ? null : realpathSync(Bun.main)
-    if (entry !== null && /[/\\](\.bun[/\\]install[/\\]cache|bunx-)/.test(entry))
-      die(
-        'This copy runs from the bunx cache, which can be cleared. Install it first: bun add -g kammacron, then kammacron install-service',
-      )
-    const port = values.port ? Number(values.port) : DEFAULT_PORT
-    const lines = await installService({
-      bun,
-      entry,
-      dataDir,
-      port,
-      path: process.env['PATH'] ?? '',
-      noUpdateCheck: Boolean(process.env['KAMMACRON_NO_UPDATE_CHECK']),
-    })
-    for (const line of lines) console.log(line)
-    const missing = []
-    for (const tool of ['git', 'claude']) if (!(await which(tool))) missing.push(tool)
+    for (const line of await installHere()) console.log(line)
+    const missing = await missingTools()
     if (missing.length)
       console.log(
         `warning: not on this PATH: ${missing.join(', ')}. The worker will not find them.`,

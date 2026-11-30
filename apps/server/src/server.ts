@@ -117,6 +117,8 @@ export const startServer = async (options: ServerOptions = {}) => {
   const app = buildApp(ctx).listen({
     hostname: host,
     port,
+    // Elysia turns it on: a second kammacron would share the port and get some of the requests
+    reusePort: false,
     maxRequestBodySize: 20 * 1024 * 1024,
   })
   const actualPort = app.server?.port ?? port

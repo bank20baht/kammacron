@@ -60,8 +60,17 @@ export const updateSettings = async (
       | 'webhook_url'
       | 'desktop_notifications'
       | 'public_url'
+      | 'quota'
     >
   >,
 ) => {
-  return firstRow(await db.update(settings).set(patch).where(eq(settings.id, 1)).returning())
+  // a quota names the agents it changes: the other's stays as it was
+  const quota = patch.quota && { ...(await getSettings(db)).quota, ...patch.quota }
+  return firstRow(
+    await db
+      .update(settings)
+      .set({ ...patch, ...(quota ? { quota } : {}) })
+      .where(eq(settings.id, 1))
+      .returning(),
+  )
 }

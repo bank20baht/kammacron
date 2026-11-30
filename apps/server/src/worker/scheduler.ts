@@ -10,6 +10,7 @@ import { addComment, createCards, moveCard, pickableCards } from '../services/ca
 import { getProject, type Project } from '../services/projects'
 import { markInterruptedRuns } from '../services/runs'
 import { cleanUp } from '../services/retention'
+import { quotaHeld } from '../services/limits'
 import { getSettings } from '../services/settings'
 import { redact } from './redact'
 import { childEnv, claudeHeld, passedSecrets, type WorkerEnv } from './env'
@@ -89,9 +90,12 @@ export const createScheduler = (
 
   const nextRunAt = (project: Project) => new Date(Date.now() + project.interval_minutes * 60_000)
 
-  /** The next card to run; while Claude is held, the next one that does without it. */
+  /**
+   * The next card to run; while Claude is held (signed out, a spent window, the weekly pace), the
+   * next one that does without it.
+   */
   const nextCard = async (project: Project) => {
-    const held = claudeHeld(env)
+    const held = claudeHeld(env) ?? (await quotaHeld(env.db, 'claude'))
     const pickable = await pickableCards(env.db, project.id, held ? 10_000 : 1)
     const card = held ? pickable.find((c) => !needsClaude(project, c)) : pickable[0]
     return { card, waiting: card === undefined && pickable.length > 0 ? held : null }

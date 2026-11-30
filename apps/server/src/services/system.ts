@@ -1,6 +1,7 @@
 import { Effect } from 'effect'
 
 import type { AppContext } from '../context'
+import type { QuotaSettings } from '../db/schema'
 import { disconnectOAuth } from './oauth-storage'
 import { RETENTION_KEYS } from './retention'
 import { getSettings, rotateToken, updateSettings } from './settings'
@@ -9,6 +10,7 @@ export const systemService = {
   settings: (ctx: Pick<AppContext, 'db' | 'oauth'>) =>
     Effect.gen(function* () {
       const row = yield* Effect.promise(() => getSettings(ctx.db))
+      const quota: QuotaSettings = row.quota ?? {}
       return {
         paused: row.paused,
         stale_minutes: row.stale_minutes,
@@ -19,6 +21,7 @@ export const systemService = {
         webhook_url: row.webhook_url,
         desktop_notifications: row.desktop_notifications,
         public_url: row.public_url,
+        quota,
         oauth: ctx.oauth !== null,
       }
     }),

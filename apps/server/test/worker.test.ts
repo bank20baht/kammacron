@@ -209,6 +209,41 @@ describe('the default playbook: one Claude step', () => {
     expect(must(t.ctx.worker.claude.hold).until).toBeGreaterThan(Date.now() + 55 * 60_000)
   })
 
+  test('past the weekly pace, Claude cards wait in todo, not counted', async () => {
+    const DAY = 24 * 60 * 60_000
+    await t.ctx.db
+      .update(settings)
+      .set({
+        quota: { claude: { enabled: true, weekly_target: 0.7 } },
+        // a window that began yesterday: two sevenths of 70% allowed by now
+        claude_limits: {
+          windows: [
+            {
+              key: 'seven_day',
+              minutes: 7 * 24 * 60,
+              used: 0.6,
+              resets_at: new Date(Date.now() + 6 * DAY - 60_000).toISOString(),
+            },
+          ],
+          run_id: null,
+          at: new Date().toISOString(),
+        },
+      })
+      .where(eq(settings.id, 1))
+    const card = await newCard()
+    process.env['FAKE_SCENARIO'] = 'push'
+    const scheduler = createScheduler(t.ctx.worker)
+    scheduler.runNow(projectId)
+    await scheduler.idle()
+    const after = await getCard(t.ctx.db, card.id)
+    expect(after.status).toBe('todo')
+    expect(after.stale_count).toBe(0)
+    expect(after.last_run).toBeNull()
+    expect((await getProject(t.ctx.db, projectId)).last_check_result).toContain(
+      'claude weekly pace: 60% used, 20% allowed',
+    )
+  })
+
   test('stop: the process is killed and the card returns to todo, counted', async () => {
     const card = await newCard()
     const scheduler = createScheduler(t.ctx.worker)

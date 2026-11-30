@@ -8,6 +8,7 @@ import { addAlert } from '../services/alerts'
 import { autopilotCards } from '../services/cards'
 import type { Project } from '../services/projects'
 import { addRunEvent, createRun, endStep, startStep, updateRun, type Run } from '../services/runs'
+import { quotaHeld } from '../services/limits'
 import { getSettings } from '../services/settings'
 import { spawnClaude, type AgentSpawn, type ClaudeResult } from './claude'
 import { spawnCodex } from './codex'
@@ -181,7 +182,7 @@ export const runAgentSchedule = async (
   const dir = project.repo_path
   if (!dir) return { run: null, result: 'skipped: no directory' }
   if (!(await isDir(dir))) return { run: null, result: `skipped: ${dir} does not exist` }
-  const held = agent === 'claude' ? claudeHeld(env) : null
+  const held = (agent === 'claude' ? claudeHeld(env) : null) ?? (await quotaHeld(env.db, agent))
   if (held) return { run: null, result: `waits: ${held}` }
 
   const logDir = join(env.dataDir, 'logs', 'runs')

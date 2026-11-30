@@ -376,3 +376,28 @@ describe('calendar', () => {
     })
   })
 })
+
+describe('settings', () => {
+  type Quota = { claude?: { enabled: boolean; weekly_target: number }; codex?: unknown }
+  const quota = async () => (await t.json<{ quota: Quota }>('GET', '/api/settings')).quota
+
+  test('the weekly pace is off until set; one agent changed leaves the other as it was', async () => {
+    expect(await quota()).toEqual({})
+    const codex = { enabled: true, weekly_target: 0.5 }
+    await t.json('PATCH', '/api/settings', { quota: { codex } })
+    await t.json('PATCH', '/api/settings', {
+      quota: { claude: { enabled: true, weekly_target: 0.7 } },
+    })
+    expect(await quota()).toEqual({ claude: { enabled: true, weekly_target: 0.7 }, codex })
+  })
+
+  test('a weekly target is 5% to all of the window', async () => {
+    for (const weekly_target of [0.01, 1.5]) {
+      const r = await t.call('PATCH', '/api/settings', {
+        quota: { claude: { enabled: true, weekly_target } },
+      })
+      expect(r.status).toBe(422)
+    }
+    expect(await quota()).toEqual({})
+  })
+})

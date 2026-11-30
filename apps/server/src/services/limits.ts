@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 
 import type { Executor } from '../db'
-import { settings } from '../db/schema'
+import { settings, type AgentQuota } from '../db/schema'
 
 /**
  * How much of each agent's usage limits is spent: Claude's from the `rate_limit_event` its
@@ -165,4 +165,58 @@ export const codexLimits = async (): Promise<AgentLimits> => {
     }
   }
   return { windows: [], plan: null, as_of: null, run_id: null }
+}
+
+const DAY_MS = 24 * 60 * 60_000
+const WEEK_MINUTES = 7 * 24 * 60
+
+/** A window's reset as ms; null when it has none or it does not read as a time. */
+const resetMs = (w: LimitWindow) => {
+  const at = w.resets_at === null ? NaN : Date.parse(w.resets_at)
+  return Number.isNaN(at) ? null : at
+}
+
+/** The seven-day window: Claude's `seven_day`, Codex's `secondary`. */
+export const weeklyWindow = (windows: readonly LimitWindow[]) =>
+  windows.find((w) => w.minutes === WEEK_MINUTES) ?? null
+
+/**
+ * How much of the weekly window may be spent by now: a seventh of the target for each day begun
+ * since the window started (the first day's at once), so a day left unspent carries to the next.
+ * apps/web keeps the same sum for the limits bar (shared/pace.ts). Null without a reset time.
+ */
+export const paceAllowance = (w: LimitWindow, target: number, now = Date.now()) => {
+  const reset = resetMs(w)
+  if (reset === null) return null
+  const start = reset - 7 * DAY_MS
+  const days = Math.min(7, Math.max(1, Math.floor((now - start) / DAY_MS) + 1))
+  return (target * days) / 7
+}
+
+const percent = (n: number) => `${String(Math.round(n * 100))}%`
+
+/** Why an agent's runs wait for its weekly pace; null while it is off or within it. */
+export const paceHeld = (
+  agent: 'claude' | 'codex',
+  windows: readonly LimitWindow[],
+  quota: AgentQuota | undefined,
+  now = Date.now(),
+) => {
+  if (!quota?.enabled) return null
+  const w = weeklyWindow(windows)
+  const reset = w && resetMs(w)
+  // a window that has reset is a new week: what it said of the last one is no reason to wait
+  if (!w || reset === null || reset <= now) return null
+  const allowed = paceAllowance(w, quota.weekly_target, now)
+  if (allowed === null || w.used < allowed) return null
+  return `${agent} weekly pace: ${percent(w.used)} used, ${percent(allowed)} allowed so far`
+}
+
+/** Why the agent's runs wait for the weekly pace the person set; null when they need not. */
+export const quotaHeld = async (db: Executor, agent: 'claude' | 'codex', now = Date.now()) => {
+  const [row] = await db.select({ quota: settings.quota }).from(settings)
+  const quota = row?.quota?.[agent]
+  if (!quota?.enabled) return null
+  const limits = agent === 'claude' ? await claudeLimits(db) : await codexLimits()
+  return paceHeld(agent, limits.windows, quota, now)
 }

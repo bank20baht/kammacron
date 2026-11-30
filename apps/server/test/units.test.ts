@@ -8,6 +8,7 @@ import { newLoginCode, useLoginCode } from '../src/auth'
 import { banner, bannerText } from '../src/banner'
 import { launchdPlist, systemdUnit } from '../src/service'
 import { linkedIds, sniffImage } from '../src/services/attachments'
+import { paceAllowance, paceHeld, weeklyWindow, type LimitWindow } from '../src/services/limits'
 import { staticRoutes } from '../src/static'
 import type { Project } from '../src/services/projects'
 import { classify, eventsOf, redact, spawnJsonLines } from '../src/worker/claude'
@@ -382,5 +383,49 @@ describe('exec', () => {
     })
     expect(r.stdout.length).toBe(50)
     expect(r.stdout.trim().endsWith('END')).toBe(true)
+  })
+})
+
+describe('weekly pace', () => {
+  const DAY = 24 * 60 * 60_000
+  const start = Date.parse('2026-11-22T00:00:00Z')
+  const week = (used: number, resets = start + 7 * DAY): LimitWindow => ({
+    key: 'seven_day',
+    minutes: 7 * 24 * 60,
+    used,
+    resets_at: new Date(resets).toISOString(),
+  })
+  const on = { enabled: true, weekly_target: 0.7 }
+
+  test('a seventh of the target for each day begun: the first at once, the last whole', () => {
+    expect(paceAllowance(week(0), 0.7, start)).toBeCloseTo(0.1)
+    expect(paceAllowance(week(0), 0.7, start + 2.5 * DAY)).toBeCloseTo(0.3)
+    expect(paceAllowance(week(0), 0.7, start + 6.9 * DAY)).toBeCloseTo(0.7)
+    expect(paceAllowance({ ...week(0), resets_at: null }, 0.7, start)).toBeNull()
+    expect(paceAllowance({ ...week(0), resets_at: 'soon' }, 0.7, start)).toBeNull()
+  })
+
+  test('the weekly window is the seven-day one', () => {
+    const fiveHour = { key: 'five_hour', minutes: 300, used: 1, resets_at: null }
+    expect(weeklyWindow([fiveHour, week(0.2)])?.key).toBe('seven_day')
+    expect(weeklyWindow([fiveHour])).toBeNull()
+  })
+
+  test('days left unspent carry over: nothing on Sunday and Monday, 30% on Tuesday', () => {
+    const tuesday = start + 2 * DAY + 60_000
+    expect(paceHeld('claude', [week(0.29)], on, tuesday)).toBeNull()
+    expect(paceHeld('claude', [week(0.3)], on, tuesday)).toBe(
+      'claude weekly pace: 30% used, 30% allowed so far',
+    )
+    expect(paceHeld('codex', [week(0.6)], on, start + DAY)).toBe(
+      'codex weekly pace: 60% used, 20% allowed so far',
+    )
+  })
+
+  test('off, without a weekly window, or once the window has reset: no reason to wait', () => {
+    expect(paceHeld('claude', [week(0.9)], { ...on, enabled: false }, start)).toBeNull()
+    expect(paceHeld('claude', [week(0.9)], undefined, start)).toBeNull()
+    expect(paceHeld('claude', [], on, start)).toBeNull()
+    expect(paceHeld('claude', [week(0.9)], on, start + 7 * DAY + 1)).toBeNull()
   })
 })

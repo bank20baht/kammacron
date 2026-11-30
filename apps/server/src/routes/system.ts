@@ -11,6 +11,11 @@ import { systemService } from '../services/system'
 const Days = t.Nullable(t.Integer({ minimum: 1, maximum: 3650 }))
 /** A length being chosen, to see what it would let go: days, or `never`. */
 const Length = t.Union([t.Literal('never'), t.String({ pattern: '^[1-9][0-9]{0,3}$' })])
+/** One agent's weekly pace: on or off, and the share of its seven-day window (5% to all of it). */
+const Quota = t.Object({
+  enabled: t.Boolean(),
+  weekly_target: t.Number({ minimum: 0.05, maximum: 1 }),
+})
 
 /** Behind an https tunnel the cookie must never travel in the clear. */
 const isHttps = (request: Request) => request.headers.get('origin')?.startsWith('https://') ?? false
@@ -83,6 +88,7 @@ export const systemRoutes = (ctx: AppContext) =>
           webhook_url: t.Nullable(t.String({ pattern: '^https?://' })),
           desktop_notifications: t.Boolean(),
           public_url: t.Nullable(t.String({ pattern: '^https://[^/]+/?$' })),
+          quota: t.Object({ claude: t.Optional(Quota), codex: t.Optional(Quota) }),
         }),
       ),
       detail: { operationId: 'update_settings', summary: 'Pause, timeouts, allowed hosts' },

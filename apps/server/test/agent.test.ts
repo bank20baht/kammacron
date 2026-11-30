@@ -369,6 +369,42 @@ describe('agent schedules', () => {
     expect(run?.error).toContain('stream disconnected')
   })
 
+  test('past its weekly pace, a Codex schedule waits and makes no run', async () => {
+    const saved = process.env['CODEX_HOME']
+    process.env['CODEX_HOME'] = join(dir, '.codex')
+    try {
+      // a week that began yesterday, 60% spent: two sevenths of 70% allowed by now
+      const resets = Math.floor(Date.now() / 1000) + 6 * 24 * 60 * 60 - 60
+      const now = new Date()
+      const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) =>
+        String(n).padStart(2, '0'),
+      )
+      await Bun.write(
+        join(dir, '.codex', 'sessions', ...day, 'rollout-a.jsonl'),
+        `${JSON.stringify({
+          timestamp: now.toISOString(),
+          payload: {
+            rate_limits: {
+              primary: { used_percent: 5, window_minutes: 300, resets_at: resets },
+              secondary: { used_percent: 60, window_minutes: 10080, resets_at: resets },
+            },
+          },
+        })}\n`,
+      )
+      await t.json('PATCH', '/api/settings', {
+        quota: { codex: { enabled: true, weekly_target: 0.7 } },
+      })
+      const s = await schedule({})
+      await fire('take')
+      expect(await listRuns(t.ctx.db, { project_id: projectId })).toEqual([])
+      const [row] = await t.ctx.db.select().from(schedules).where(eq(schedules.id, s.id))
+      expect(row?.last_result).toBe('waits: codex weekly pace: 60% used, 20% allowed so far')
+    } finally {
+      if (saved === undefined) delete process.env['CODEX_HOME']
+      else process.env['CODEX_HOME'] = saved
+    }
+  })
+
   test('a schedule runs exactly one thing; an agent needs a prompt; a cron must come', async () => {
     const post = (body: Record<string, unknown>) =>
       t.call('POST', `/api/projects/${String(projectId)}/schedules`, { name: 'x', ...body })

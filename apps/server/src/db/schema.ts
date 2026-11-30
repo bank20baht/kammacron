@@ -60,8 +60,21 @@ export const settings = pgTable('settings', {
    * `{ windows, run_id, at }`; null until a run reports them.
    */
   claude_limits: jsonb('claude_limits'),
+  /**
+   * How much of each agent's weekly window kammacron may spend, paced by the day: off until the
+   * person turns it on. services/limits.ts applies it.
+   */
+  quota: jsonb('quota').$type<QuotaSettings>(),
   ...timestamps,
 })
+
+/**
+ * One agent's weekly pace: at most `weekly_target` (0 to 1) of its seven-day window, a seventh of
+ * it each day, what a day leaves unspent carried to the next.
+ */
+export type AgentQuota = { enabled: boolean; weekly_target: number }
+
+export type QuotaSettings = { claude?: AgentQuota; codex?: AgentQuota }
 
 /** A step that runs a shell command in the project's directory (ssh, tests, deploys: anything). */
 export type RunStep = {

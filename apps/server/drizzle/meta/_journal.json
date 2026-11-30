@@ -85,6 +85,13 @@
       "when": 1795786056779,
       "tag": "0011_perf_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795970375488,
+      "tag": "0012_agent_quota",
+      "breakpoints": true
     }
   ]
 }

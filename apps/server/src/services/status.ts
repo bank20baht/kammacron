@@ -3,7 +3,7 @@ import { Effect } from 'effect'
 
 import type { AppContext } from '../context'
 import type { Executor } from '../db'
-import { cards, projects, runs, schedules } from '../db/schema'
+import { cards, projects, runs, schedules, type QuotaSettings } from '../db/schema'
 import { childEnv } from '../worker/env'
 import { hasCli } from './agents'
 import { alertService } from './alerts'
@@ -54,7 +54,11 @@ export const statusService = {
   limits: (ctx: Pick<AppContext, 'db' | 'worker'>) =>
     Effect.gen(function* () {
       const path = (yield* Effect.promise(() => childEnv(ctx.worker)))['PATH'] ?? ''
+      const settings = yield* Effect.promise(() => getSettings(ctx.db))
+      const quota: QuotaSettings = settings.quota ?? {}
       return {
+        /** The weekly pace the person set, for the marker on each weekly window. */
+        quota,
         claude: hasCli(ctx.worker.claudeBin, path)
           ? yield* Effect.promise(() => claudeLimits(ctx.db))
           : null,

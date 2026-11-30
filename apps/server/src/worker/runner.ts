@@ -28,7 +28,7 @@ import {
   updateRun,
   type Run,
 } from '../services/runs'
-import { recordClaudeLimits } from '../services/limits'
+import { claudeWindows, recordClaudeLimits, resumeAt } from '../services/limits'
 import { getSettings } from '../services/settings'
 import { spawnClaude, type ClaudeResult } from './claude'
 import { childEnv, holdClaude, passedSecrets, type RunHandle, type WorkerEnv } from './env'
@@ -314,13 +314,17 @@ const settleInterrupted = async (
     return updateRun(env.db, run.id, { status: 'failed', ended_at: new Date() })
   }
   if (result.errorKind === 'rate_limit') {
-    holdClaude(env, 'Claude usage limit reached')
+    const until = resumeAt(claudeWindows(result.rateLimit))
+    holdClaude(env, 'Claude usage limit reached', until)
     await returnCard(env, card.id, false, '')
+    // local time, as the app shows it ('sv-SE' writes 2026-11-25 23:51)
+    const when =
+      until === null ? 'in an hour' : `at ${new Date(until).toLocaleString('sv-SE').slice(0, 16)}`
     await addAlert(env.db, {
       level: 'info',
       project_id: project.id,
       run_id: run.id,
-      message: `${project.name}: Claude usage limit reached; cards that need it try again in an hour`,
+      message: `${project.name}: Claude usage limit reached; cards that need it try again ${when}`,
     })
     return updateRun(env.db, run.id, { status: 'failed', ended_at: new Date() })
   }

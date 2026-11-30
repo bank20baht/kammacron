@@ -8,7 +8,7 @@ import { addAlert } from '../services/alerts'
 import { autopilotCards } from '../services/cards'
 import type { Project } from '../services/projects'
 import { addRunEvent, createRun, endStep, startStep, updateRun, type Run } from '../services/runs'
-import { quotaHeld } from '../services/limits'
+import { claudeWindows, quotaHeld, resumeAt } from '../services/limits'
 import { getSettings } from '../services/settings'
 import { spawnClaude, type AgentSpawn, type ClaudeResult } from './claude'
 import { spawnCodex } from './codex'
@@ -144,7 +144,10 @@ const codexSpawn = (
     ],
   })
 
-/** Claude's sign-in or usage limit: its schedules wait an hour, as its cards do. */
+/**
+ * Claude's sign-in or usage limit: its schedules wait as its cards do, an hour or until the spent
+ * window resets.
+ */
 const holdIfClaude = async (
   env: WorkerEnv,
   project: Project,
@@ -153,7 +156,8 @@ const holdIfClaude = async (
 ) => {
   if (schedule.agent !== 'claude') return
   if (r.errorKind === 'auth') holdClaude(env, 'Claude is not signed in')
-  if (r.errorKind === 'rate_limit') holdClaude(env, 'Claude usage limit reached')
+  if (r.errorKind === 'rate_limit')
+    holdClaude(env, 'Claude usage limit reached', resumeAt(claudeWindows(r.rateLimit)))
   if (r.errorKind === 'auth' || r.errorKind === 'rate_limit')
     await addAlert(env.db, {
       level: 'warning',

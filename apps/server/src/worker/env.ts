@@ -19,8 +19,9 @@ type ClaudeState = {
 
 const HOLD_MS = 60 * 60_000
 
-export const holdClaude = (env: WorkerEnv, reason: string) => {
-  env.claude.hold = { until: Date.now() + HOLD_MS, reason }
+/** Until the time given (a spent window's reset), else for an hour. */
+export const holdClaude = (env: WorkerEnv, reason: string, until: number | null = null) => {
+  env.claude.hold = { until: until ?? Date.now() + HOLD_MS, reason }
 }
 
 /** The reason, while Claude steps are held. */

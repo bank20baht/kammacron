@@ -142,6 +142,24 @@ switch (scenario) {
     result({ is_error: true, api_error_status: 429, result: 'API Error: 429 rate limit' })
     process.exit(1)
     break
+  case 'rate-spent':
+    // the five-hour window used up, resetting at FAKE_RESETS_AT (unix seconds)
+    out({
+      type: 'rate_limit_event',
+      rate_limit_info: {
+        status: 'rejected',
+        unifiedWindows: {
+          five_hour: {
+            utilization: 1,
+            resetsAt: Number(process.env['FAKE_RESETS_AT']),
+            status: 'rejected',
+          },
+        },
+      },
+    })
+    result({ is_error: true, api_error_status: 429, result: 'API Error: 429 rate limit' })
+    process.exit(1)
+    break
   case 'sleep':
     await Bun.sleep(60_000)
     result()

@@ -212,6 +212,15 @@ export const paceHeld = (
   return `${agent} weekly pace: ${percent(w.used)} used, ${percent(allowed)} allowed so far`
 }
 
+/** When a spent window starts over: the latest reset of those used up; null when none is. */
+export const resumeAt = (windows: readonly LimitWindow[], now = Date.now()) => {
+  const resets = windows.flatMap((w) => {
+    const reset = resetMs(w)
+    return w.used >= 1 && reset !== null && reset > now ? [reset] : []
+  })
+  return resets.length ? Math.max(...resets) : null
+}
+
 /** Why the agent's runs wait for the weekly pace the person set; null when they need not. */
 export const quotaHeld = async (db: Executor, agent: 'claude' | 'codex', now = Date.now()) => {
   const [row] = await db.select({ quota: settings.quota }).from(settings)

@@ -8,7 +8,13 @@ import { newLoginCode, useLoginCode } from '../src/auth'
 import { banner, bannerText } from '../src/banner'
 import { launchdPlist, systemdUnit } from '../src/service'
 import { linkedIds, sniffImage } from '../src/services/attachments'
-import { paceAllowance, paceHeld, weeklyWindow, type LimitWindow } from '../src/services/limits'
+import {
+  paceAllowance,
+  paceHeld,
+  resumeAt,
+  weeklyWindow,
+  type LimitWindow,
+} from '../src/services/limits'
 import { staticRoutes } from '../src/static'
 import type { Project } from '../src/services/projects'
 import { classify, eventsOf, redact, spawnJsonLines } from '../src/worker/claude'
@@ -427,5 +433,19 @@ describe('weekly pace', () => {
     expect(paceHeld('claude', [week(0.9)], undefined, start)).toBeNull()
     expect(paceHeld('claude', [], on, start)).toBeNull()
     expect(paceHeld('claude', [week(0.9)], on, start + 7 * DAY + 1)).toBeNull()
+  })
+
+  test('resumeAt: the latest reset among the windows used up, none while one is left', () => {
+    const now = start
+    const spent = (key: string, resets: number, used = 1): LimitWindow => ({
+      key,
+      minutes: 300,
+      used,
+      resets_at: new Date(resets).toISOString(),
+    })
+    expect(resumeAt([spent('a', now + 1000), spent('b', now + 5000)], now)).toBe(now + 5000)
+    expect(resumeAt([spent('a', now + 1000), spent('b', now + 5000, 0.4)], now)).toBe(now + 1000)
+    expect(resumeAt([spent('a', now - 1000), spent('b', now + 5000, 0.9)], now)).toBeNull()
+    expect(resumeAt([], now)).toBeNull()
   })
 })

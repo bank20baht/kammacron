@@ -50,11 +50,12 @@ const remoteHas = async (ref: string, file: string) =>
     .code === 0
 
 beforeAll(() => {
-  process.env['KAMMACRON_PASS_ENV'] = 'FAKE_SCENARIO'
+  process.env['KAMMACRON_PASS_ENV'] = 'FAKE_SCENARIO,FAKE_RESETS_AT'
 })
 afterAll(() => {
   delete process.env['KAMMACRON_PASS_ENV']
   delete process.env['FAKE_SCENARIO']
+  delete process.env['FAKE_RESETS_AT']
 })
 
 beforeEach(async () => {
@@ -207,6 +208,22 @@ describe('the default playbook: one Claude step', () => {
     await run('rate', card.id)
     expect((await getCard(t.ctx.db, card.id)).status).toBe('todo')
     expect(must(t.ctx.worker.claude.hold).until).toBeGreaterThan(Date.now() + 55 * 60_000)
+  })
+
+  test('a window used up holds Claude until it resets, and the person is told when', async () => {
+    const resetsAt = Math.floor(Date.now() / 1000) + 3 * 60 * 60
+    process.env['FAKE_RESETS_AT'] = String(resetsAt)
+    const card = await newCard()
+    await run('rate-spent', card.id)
+    expect((await getCard(t.ctx.db, card.id)).status).toBe('todo')
+    expect(must(t.ctx.worker.claude.hold).until).toBe(resetsAt * 1000)
+    // the limits bar says until when
+    const limits = await t.json<{ claude_hold: { until: number } | null }>('GET', '/api/limits')
+    expect(limits.claude_hold?.until).toBe(resetsAt * 1000)
+    const when = new Date(resetsAt * 1000).toLocaleString('sv-SE').slice(0, 16)
+    expect((await listAlerts(t.ctx.db)).map((a) => a.message)).toEqual([
+      `Demo: Claude usage limit reached; cards that need it try again at ${when}`,
+    ])
   })
 
   test('past the weekly pace, Claude cards wait in todo, not counted', async () => {
@@ -603,6 +620,39 @@ describe('when kammacron itself breaks', () => {
     expect(gone?.status).toBe('stale')
     expect(gone?.error_kind).toBe('crash')
     expect((await getCard(t.ctx.db, card.id)).status).toBe('todo')
+  })
+
+  test('on boot, a Claude window the last runs used up holds Claude until it resets', async () => {
+    const window = (resets: number) => ({
+      claude_limits: {
+        windows: [
+          { key: 'five_hour', minutes: 300, used: 1, resets_at: new Date(resets).toISOString() },
+        ],
+        run_id: null,
+        at: new Date().toISOString(),
+      },
+    })
+    await t.ctx.db.update(settings).set({ paused: true }).where(eq(settings.id, 1))
+    const resets = Date.now() + 2 * 60 * 60_000
+    await t.ctx.db.update(settings).set(window(resets)).where(eq(settings.id, 1))
+    const scheduler = createScheduler(t.ctx.worker)
+    await scheduler.start()
+    await scheduler.stop()
+    expect(t.ctx.worker.claude.hold).toEqual({
+      until: resets,
+      reason: 'Claude usage limit reached',
+    })
+
+    // one that has reset since holds nothing
+    t.ctx.worker.claude.hold = null
+    await t.ctx.db
+      .update(settings)
+      .set(window(Date.now() - 60_000))
+      .where(eq(settings.id, 1))
+    const again = createScheduler(t.ctx.worker)
+    await again.start()
+    await again.stop()
+    expect(t.ctx.worker.claude.hold).toBeNull()
   })
 
   test('a round sweeps a card stuck in doing: back to todo, and to review the second time', async () => {

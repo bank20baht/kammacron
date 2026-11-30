@@ -55,10 +55,13 @@ export const statusService = {
     Effect.gen(function* () {
       const path = (yield* Effect.promise(() => childEnv(ctx.worker)))['PATH'] ?? ''
       const settings = yield* Effect.promise(() => getSettings(ctx.db))
+      const hold = ctx.worker.claude.hold
       const quota: QuotaSettings = settings.quota ?? {}
       return {
         /** The weekly pace the person set, for the marker on each weekly window. */
         quota,
+        /** While Claude's steps wait (signed out, a spent window): until when, and why. */
+        claude_hold: hold && hold.until > Date.now() ? hold : null,
         claude: hasCli(ctx.worker.claudeBin, path)
           ? yield* Effect.promise(() => claudeLimits(ctx.db))
           : null,

@@ -10,7 +10,7 @@ import { addComment, createCards, moveCard, pickableCards } from '../services/ca
 import { getProject, type Project } from '../services/projects'
 import { markInterruptedRuns } from '../services/runs'
 import { cleanUp } from '../services/retention'
-import { quotaHeld } from '../services/limits'
+import { claudeLimits, quotaHeld, resumeAt } from '../services/limits'
 import { getSettings } from '../services/settings'
 import { redact } from './redact'
 import { childEnv, claudeHeld, passedSecrets, type WorkerEnv } from './env'
@@ -494,10 +494,16 @@ export const createScheduler = (
   }
 
   return {
-    /** On boot: runs that died with the last process go stale and their cards back to todo. */
+    /**
+     * On boot: runs that died with the last process go stale and their cards back to todo, and a
+     * Claude window the last runs spent holds Claude again until it resets. (A sign-in hold is not
+     * kept: a restart often follows signing in again.)
+     */
     start: async () => {
       if (started) return
       stopping = false
+      const until = resumeAt((await claudeLimits(env.db)).windows)
+      if (until !== null) env.claude.hold = { until, reason: 'Claude usage limit reached' }
       for (const gone of await markInterruptedRuns(env.db)) {
         if (gone.card_id === null) continue
         const [card] = await env.db.select().from(cards).where(eq(cards.id, gone.card_id))

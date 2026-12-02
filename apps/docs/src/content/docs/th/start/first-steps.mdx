@@ -1,0 +1,50 @@
+---
+title: ขั้นตอนแรก
+description: 'โปรเจกต์ cron job และ Claude หรือ Codex ที่ทำการ์ดซึ่งคุณติดแท็ก auto pilot'
+sticker: notebook
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components'
+
+<Steps>
+
+1. **โปรเจกต์** **Settings → Projects → Add project** (หรือ **Add a project** ในหน้า welcome) จะถาม **directory** (เช่น `~/ops`) สิ่งที่ agent ทำได้ที่นั่น (watch หรือ autopilot, คำสั่ง Bash เพิ่มเติม, เครื่องมือเว็บ) และ cron job แรกจากเทมเพลต เปิด **Run this project on its schedule** ในการตั้งค่าของโปรเจกต์ เพื่อให้ worker ของโปรเจกต์รับการ์ดเอง cron job รันได้โดยไม่ต้องเปิดตัวนี้
+
+2. **cron job ที่รันคำสั่ง** เปิด **Cron jobs** แล้ว **Add cron job** ตั้งชื่อ เลือก **Command** ใต้ **Who does it** ใส่คำสั่ง และตั้ง **When** (เวลากับวัน, ทุก N นาที, ทุกชั่วโมง หรือ cron)
+
+   ```sh
+   curl -fsS --max-time 10 https://example.com/health
+   ```
+
+   ถ้าล้มเหลว จะได้การ์ดหนึ่งใบและการแจ้งเตือนหนึ่งครั้ง (บนเดสก์ท็อป หรือ webhook ใน **Settings**) ความล้มเหลวครั้งต่อไปจะรวมเข้าการ์ดใบนั้นจนกว่าจะเสร็จ **Run now** รันทันที
+
+3. **มากกว่าหนึ่งคำสั่ง** ตารางเวลารัน **Playbook** ของโปรเจกต์แทนได้ ดู [playbook](/th/guides/playbook/)
+
+</Steps>
+
+## กับ Claude หรือ Codex
+
+รัน `claude` หรือ `codex` หนึ่งครั้งด้วยผู้ใช้ที่ kammacron รันอยู่ แล้วล็อกอิน
+
+<Steps>
+
+1. **การ์ดสำหรับ agent** บนบอร์ด สร้างการ์ดที่ owner เป็น **Auto pilot** (จะเพิ่มแท็ก `auto-pilot`) เลือกงานที่ย้อนกลับได้และมีเงื่อนไขว่าเสร็จชัดเจน
+
+2. **cron job ที่ใช้ agent** **Add cron job** เลือก **Codex** (หรือ Claude) แล้วเขียน prompt:
+
+   ```text
+   Take one auto-pilot card, do it, and write the result on the card.
+   ```
+
+   ติ๊ก **Use the Kanban board** ไว้ agent จะได้การ์ด auto-pilot ที่ยังเปิดอยู่ รับไปหนึ่งใบผ่าน MCP ทำงานในไดเรกทอรีของโปรเจกต์ คอมเมนต์ว่าทำอะไรไป แล้วย้ายการ์ดไป done หรือไป Review พร้อมเหตุผล
+
+</Steps>
+
+เมื่อเปิด worker ของโปรเจกต์ playbook ของโปรเจกต์ (ของโปรเจกต์ใหม่คือ step ของ Claude หนึ่งอัน) ก็ทำการ์ด `auto-pilot` ด้วย ถ้าต้องการให้การ์ดของคำสั่งที่ล้มเหลวถูกแก้แบบนี้ ให้ใส่ `auto-pilot` ใน **Tags of that card** ของ job ดูเพิ่มใน [cron jobs](/th/guides/schedules/)
+
+<Aside>
+  คำสั่งของโปรเจกต์เก็บไว้ในไดเรกทอรีได้ (`CLAUDE.md`, `.claude-worker/prompt.md`) และใน **Extra rules**
+  ในการตั้งค่าของโปรเจกต์
+</Aside>
+
+ถ้าจะเพิ่มการ์ดจาก Claude Code ดู [agent และ MCP](/th/guides/mcp/) ถ้าจะดูการรันเต็มบน repository จริง ดู [โปรเจกต์จริง](/th/start/walkthrough/)

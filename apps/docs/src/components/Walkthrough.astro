@@ -10,7 +10,10 @@
 <div class="walk" data-walk>
   <div class="walk-steps"><slot /></div>
   <div class="walk-stage not-content" aria-hidden="true">
-    <p class="walk-count">Step <span data-now>1</span> of <span data-of>1</span></p>
+    <p class="walk-count">
+      {Astro.currentLocale === 'th' ? 'ขั้นที่' : 'Step'} <span data-now>1</span>
+      {Astro.currentLocale === 'th' ? 'จาก' : 'of'} <span data-of>1</span>
+    </p>
     <div class="walk-frames"></div>
   </div>
 </div>

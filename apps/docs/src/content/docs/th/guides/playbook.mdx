@@ -1,0 +1,72 @@
+---
+title: Playbook
+description: สิ่งที่ run ทำกับการ์ดทีละ step ในไดเรกทอรีของโปรเจกต์
+---
+
+import PlaybookGraph from '../../../../components/PlaybookGraph.astro'
+
+playbook คือรายการ step ที่รันตามลำดับ ในไดเรกทอรีของโปรเจกต์ สำหรับการ์ดแต่ละใบที่ worker หยิบ:
+
+| Step        | ทำอะไร                                                                                        |
+| ----------- | --------------------------------------------------------------------------------------------- |
+| **Claude**  | `claude -p` หนึ่งครั้งกับการ์ด พร้อมกฎของ run และ allowlist ดู[การ์ดถูกทำงานอย่างไร](/th/guides/worker/) |
+| **Command** | `sh -c <command>` ในไดเรกทอรี: การทดสอบ, build, `ssh` ไปอีกเครื่อง, deploy                        |
+
+โปรเจกต์ใหม่มี step Claude หนึ่งอัน แก้ step ได้ที่ **Settings → Projects → (a project) → Playbook** ซึ่ง **Claude step**, **Command** และ **Command over SSH** เพิ่ม step จาก template
+
+## หลาย playbook
+
+โปรเจกต์มี `default` และอื่นๆ ที่ตั้งชื่อด้วยตัวพิมพ์เล็ก ตัวเลข และ `-` เช่น `deploy` การ์ดรัน `default` เว้นแต่ติดแท็ก `playbook:<name>` การ์ดที่มีแท็ก playbook ถูกหยิบโดยไม่ต้องมี `auto-pilot` ดังนั้น playbook ที่เป็นคำสั่งล้วนไม่ต้องใช้ Claude แท็กที่ชี้ไป playbook ที่ไม่มีจะส่งการ์ดไป Review ในตัวแก้ไข แต่ละ playbook เป็นแท็บ **Add playbook** สร้างใหม่ และลบได้ทุกอันยกเว้น `default` MCP client สร้างการ์ดแบบนี้ได้ด้วย `create_cards` และแท็ก `playbook:deploy` [ตารางเวลา](/th/guides/schedules/)รัน playbook ตามเวลาได้
+
+## ตัวอย่าง
+
+Install, Claude แล้ว test, deploy และ migrate ผ่าน SSH:
+
+| #   | Step    | Kind    | Command                                                       |
+| --- | ------- | ------- | ------------------------------------------------------------- |
+| 1   | Install | Command | `bun install`                                                 |
+| 2   | Claude  | Claude  |                                                               |
+| 3   | Test    | Command | `bun test`                                                    |
+| 4   | Deploy  | Command | `ssh deploy@app-1 'cd /srv/shop && git pull && ./restart.sh'` |
+| 5   | Migrate | Command | `ssh db-1 ./migrate.sh`                                       |
+
+<PlaybookGraph />
+
+SSH ใช้กุญแจ, agent (`SSH_AUTH_SOCK`) และ `~/.ssh/config` ของเครื่องนี้ ถ้าจะให้ Claude จัดการ SSH เอง อนุญาต `Bash(ssh app-1:*)` ใน step ของมัน
+
+## step ทำงานอย่างไร
+
+- step Claude ไปต่อเมื่อ Claude ย้ายการ์ดไป **Done** เท่านั้น ถ้ามันย้ายไป **Review** หรือกลับ **To do** พร้อมคำถาม step ที่เหลือจะรอ เพราะการ์ดเป็นของคนแล้ว ถ้าจบโดยการ์ดยังอยู่ใน **Doing** นับว่าล้มเหลว
+- step Command ผ่านเมื่อ exit 0 ถ้าเปิด **Go on when it fails** ความล้มเหลวจะถูกบันทึกใน run และ playbook ไปต่อ
+- ความล้มเหลวอื่นหยุด playbook: การ์ดไป **Review** พร้อมเหตุผล (`step "Test" failed: exit 1`) และท้ายผลลัพธ์เป็น comment และข้าม step ที่เหลือ
+- ถ้าทุก step ผ่านและไม่มีอะไรย้ายการ์ด การ์ดจะย้ายไป **Done**
+- **Stop** บน run หยุด step ปัจจุบันและสิ่งที่มันเริ่ม
+
+## สิ่งที่คำสั่งได้รับ
+
+คำสั่งรันด้วย PATH ของ worker (**Settings → Worker**) และตัวแปรเหล่านี้ การ์ดถึงคำสั่งผ่านตัวแปรเท่านั้น ไม่เคยอยู่ในบรรทัดคำสั่ง
+
+| ตัวแปร                   | ค่า                                        |
+| ----------------------- | ----------------------------------------- |
+| `KAMMACRON_CARD_ID`     | หมายเลขของการ์ด                            |
+| `KAMMACRON_CARD_TITLE`  | ชื่อของการ์ด                                 |
+| `KAMMACRON_CARD_FILE`   | ไฟล์ markdown ของการ์ดและ comment สำหรับ run |
+| `KAMMACRON_RUN_ID`      | id ของ run                                |
+| `KAMMACRON_PROJECT_DIR` | ไดเรกทอรีของโปรเจกต์                        |
+
+## ตัวเลือกของ step
+
+| Step    | ตัวเลือก                     | ทำอะไร                                       |
+| ------- | -------------------------- | -------------------------------------------- |
+| ทั้งคู่     | Name                       | แสดงบน run และในเหตุผลเมื่อล้มเหลว               |
+| Command | Command                    | `sh -c` ในไดเรกทอรีของโปรเจกต์                 |
+| Command | Timeout (minutes)          | เริ่มต้น 15                                     |
+| Command | Go on when it fails        | ความล้มเหลวไม่หยุด playbook                     |
+| Claude  | Words for this step        | ต่อท้ายการ์ด เช่น "only write the changelog"     |
+| Claude  | Model                      | `--model` ของ step นี้ ถ้าว่าง: ใช้ของโปรเจกต์     |
+| Claude  | Max turns                  | `--max-turns` ของ step นี้ ถ้าว่าง: ใช้ของโปรเจกต์ |
+| Claude  | More allowed Bash commands | เพิ่มใน allowlist ของโปรเจกต์เฉพาะ step นี้       |
+
+## Git
+
+kammacron ไม่แตะ git ในไดเรกทอรีเลย branch, commit และ push ทำตามคำสั่งของโปรเจกต์ (`CLAUDE.md`, `.claude-worker/prompt.md`) ถ้าไม่ได้พูดถึง Claude ถูกสั่งไม่ให้ push หรือ deploy บอร์ดแสดง branch, ระยะห่างจาก `origin` และการเปลี่ยนแปลงที่ยังไม่ commit แบบอ่านอย่างเดียว

@@ -19,6 +19,7 @@ interface Props {
 }
 
 const { title, bar, image, images, alt = '', terminal } = Astro.props
+const of = Astro.currentLocale === 'th' ? 'จาก' : 'of'
 const shots = images ?? (image ? [image] : [])
 const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 // typed lines in the terminal's own colour, the output dimmer; set:html keeps <pre>'s whitespace exact
@@ -56,7 +57,7 @@ const html = (terminal ?? '')
                 <span class="dots" aria-hidden="true" />
                 <span class="where">{(bar ?? '').split(' | ')[i] ?? ''}</span>
               </div>
-              <Image src={src} alt={shots.length > 1 ? `${alt} (${String(i + 1)} of ${String(shots.length)})` : alt} widths={[720, 1440]} sizes="(min-width: 72rem) 46rem, 100vw" />
+              <Image src={src} alt={shots.length > 1 ? `${alt} (${String(i + 1)} ${of} ${String(shots.length)})` : alt} widths={[720, 1440]} sizes="(min-width: 72rem) 46rem, 100vw" />
             </div>
           ))}
         </div>

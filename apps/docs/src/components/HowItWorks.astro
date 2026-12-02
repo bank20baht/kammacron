@@ -3,7 +3,15 @@
  * The landing page's four steps, each with a sticker that pops in once, a little after the one
  * before it (a first visit's delight; it rests after that, and replays when hovered).
  */
-const steps = [
+const th = Astro.currentLocale === 'th'
+const steps = th
+  ? [
+      { sticker: 'notebook', title: 'ตั้ง cron job', text: 'ใน GUI: ทุกชั่วโมง ทุกวัน หรือแบบ cron ให้ Claude หรือ Codex ทำตาม prompt ของคุณ หรือรันคำสั่ง' },
+      { sticker: 'terminal', title: 'มันรันเอง', text: 'agent หยิบการ์ดที่ติดแท็ก `auto-pilot` ผ่าน MCP แล้วเขียนผลลงการ์ด คำสั่งที่ล้มเหลวจะเปิดการ์ดใหม่' },
+      { sticker: 'ai-agent', title: 'คุณได้รับแจ้ง', text: 'สิ่งที่ต้องการคุณจะรออยู่ใน Review พร้อมเหตุผล และมีการแจ้งเตือนหนึ่งครั้ง' },
+      { sticker: 'verified', title: 'คุณตัดสินใจ', text: 'อนุมัติ ส่งกลับพร้อมคอมเมนต์ หรือติดแท็ก `auto-pilot` ให้รอบถัดไปทำต่อ' },
+    ]
+  : [
   {
     sticker: 'notebook',
     title: 'Set a cron job',
@@ -30,7 +38,7 @@ const enter = [0.15, 0.27, 0.36, 0.43]
 const code = (s: string) => s.replace(/`([^`]+)`/g, '<code>$1</code>')
 ---
 
-<ol class="how" aria-label="How kammacron works">
+<ol class="how" aria-label={th ? 'kammacron ทำงานอย่างไร' : 'How kammacron works'}>
   {
     steps.map((step, i) => (
       <li class="step">

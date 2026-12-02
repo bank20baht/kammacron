@@ -1,0 +1,53 @@
+---
+title: งานประจำของคุณ ตามเวลา
+description: 'บอร์ด Kanban กับ GUI สำหรับ cron job บนเครื่องของคุณเอง ตั้งเวลาให้ Claude หรือ Codex ทำตาม prompt ของคุณ หรือรันคำสั่งอะไรก็ได้ แล้วเปิดดูเฉพาะตอนที่มีเรื่องต้องให้คุณทำ'
+template: splash
+hero:
+  title: kammacron
+  # html, not file: Starlight sizes a file to a 400x400 square, which crops the 3:2 logo's sides
+  image:
+    html: '<img src="/brand/app-icon.webp?v=glow-3" width="768" height="512" alt="kammacron" fetchpriority="high" />'
+  tagline: บอร์ด Kanban กับ cron job ที่สร้างใน GUI Claude หรือ Codex จะรับการ์ดที่คุณติดแท็ก auto pilot ตามเวลาที่ตั้งไว้
+  actions:
+    - text: เริ่มใช้งาน
+      link: /th/start/install/
+      icon: right-arrow
+    - text: Cron job
+      link: /th/guides/schedules/
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components'
+
+import HowItWorks from '../../../components/HowItWorks.astro'
+
+```sh
+bunx kammacron start          # http://127.0.0.1:7420
+```
+
+<HowItWorks />
+
+![หน้าหลักของ kammacron: บอร์ด, cron jobs พร้อมขีดจำกัดการใช้งาน, review, runs, timeline ของ run และปฏิทิน](../../../assets/features.png)
+
+<CardGrid>
+  <Card title="Cron jobs ใน GUI" icon="seti:clock">
+    ทุก N นาที ทุกชั่วโมง ทุกวัน วันทำงาน ทุกสัปดาห์ หรือ cron expression job จะรัน Claude หรือ Codex ด้วย prompt
+    ของคุณ รันคำสั่ง หรือรัน playbook
+  </Card>
+  <Card title="บอร์ดที่ agent ทำงานได้" icon="seti:todo">
+    ติดแท็ก `auto pilot` ที่การ์ด แล้ว agent จะรับไปทำได้ ผ่าน MCP มันอ่านบอร์ด ย้ายการ์ด และเขียนว่า ทำอะไรไป ติ๊ก
+    **Use the Kanban board** หรือบอกไว้ใน prompt
+  </Card>
+  <Card title="คำสั่งอะไรก็ได้" icon="seti:shell">
+    ping เซิร์ฟเวอร์ รันเทสต์ สำรองฐานข้อมูล ถ้าล้มเหลวจะเปิดการ์ดและแจ้งเตือนคุณ
+  </Card>
+  <Card title="Playbook ต่อโปรเจกต์" icon="list-format">
+    step เรียงตามลำดับ ในไดเรกทอรีของโปรเจกต์ step ที่ล้มเหลวจะหยุด step ที่เหลือ และส่งการ์ดไป Review
+  </Card>
+  <Card title="คุณเป็นคนตัดสิน" icon="comment-alt">
+    งานที่ล้มเหลวจะรอพร้อมเหตุผลและ output อนุมัติ ส่งกลับพร้อมโน้ต หรือทำเองก็ได้ ทุก run มีบันทึกไว้
+  </Card>
+  <Card title="เครื่องของคุณ ล็อกอินของคุณ" icon="puzzle">
+    process เดียว ใช้ PGlite หรือ Postgres `claude -p` และ `codex exec` ใช้ล็อกอินที่มีอยู่แล้ว
+  </Card>
+</CardGrid>

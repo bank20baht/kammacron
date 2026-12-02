@@ -1,0 +1,251 @@
+---
+title: โปรเจกต์จริง ตั้งแต่ต้นจนจบ
+description: 'kammacron ตั้งแต่ bunx จนได้บอร์ดที่เติมการ์ดเอง บน repository จริง ด้วย MCP, skill ที่เขียนการ์ด, CLAUDE.md ที่ให้ Claude ทำงานตามบอร์ด และ cron job สองตัว ตัวหนึ่งหาบั๊ก อีกตัวแก้บั๊ก'
+sticker: ai-agent
+tableOfContents: false
+---
+
+import Walkthrough from '../../../../components/Walkthrough.astro'
+import Scene from '../../../../components/Scene.astro'
+
+import welcome from '../../../../assets/walkthrough/welcome.png'
+import projectFolder from '../../../../assets/walkthrough/project-folder.png'
+import projectAgents from '../../../../assets/walkthrough/project-agents.png'
+import projectFirstJob from '../../../../assets/walkthrough/project-first-job.png'
+import boardFirstCard from '../../../../assets/walkthrough/board-first-card.png'
+import huntWhat from '../../../../assets/walkthrough/hunt-what.png'
+import huntTask from '../../../../assets/walkthrough/hunt-task.png'
+import huntWhen from '../../../../assets/walkthrough/hunt-when.png'
+import huntRun from '../../../../assets/walkthrough/hunt-run.png'
+import boardBugs from '../../../../assets/walkthrough/board-bugs.png'
+import fixTask from '../../../../assets/walkthrough/fix-task.png'
+import fixWhen from '../../../../assets/walkthrough/fix-when.png'
+import cronList from '../../../../assets/walkthrough/cron-list.png'
+import watchBoard from '../../../../assets/walkthrough/watch-board.png'
+import watchDev from '../../../../assets/walkthrough/watch-dev.png'
+import cardDone from '../../../../assets/walkthrough/card-done.png'
+
+ทำจริงเมื่อ 28 พฤศจิกายน 2026 ด้วย kammacron 0.0.1 และ
+[ocr-openthai-web-demo](https://github.com/bank20baht/ocr-openthai-web-demo) แอป Angular ที่อ่านเอกสารภาษาไทยในเบราว์เซอร์
+หน้าต่างทางขวาจะตามไปตาม step ที่คุณกำลังอ่าน
+
+<Walkthrough>
+
+<Scene title="เริ่ม kammacron ด้วย bunx" bar="~" alt="เทอร์มินัล: bunx kammacron start พิมพ์ที่อยู่และลิงก์ล็อกอิน" terminal={`
+$ bunx kammacron start
+kammacron 0.0.1 on http://127.0.0.1:7420 (data: ~/.kammacron)
+open (signs you in, once, within 10 minutes): http://127.0.0.1:7420/login#code=…
+`}>
+
+ต้องมี [Bun](https://bun.sh) 1.3+ และ Claude Code ที่ล็อกอินแล้วสำหรับ job ของ agent คลิกลิงก์ `open`
+เพื่อล็อกอินเบราว์เซอร์นี้ หลังจากนั้น `bunx kammacron open` ทำแบบเดียวกัน ถ้าจะให้รันต่อหลังปิดเทอร์มินัล ดู [ติดตั้ง](/th/start/install/)
+
+</Scene>
+
+<Scene title="เชื่อมโปรเจกต์กับบอร์ด (MCP)" bar="~/code/ocr-openthai-web-demo" alt="เทอร์มินัล: kammacron token แล้ว claude mcp add แบบ project scope" terminal={`
+$ cd ~/code/ocr-openthai-web-demo
+$ bunx kammacron token
+claude mcp add --transport http kammacron http://127.0.0.1:7420/mcp --header "Authorization: Bearer …"
+$ export KAMMACRON_TOKEN=$(jq -r .api_token ~/.kammacron/secrets.json)
+$ claude mcp add --scope project --transport http kammacron \\
+    http://127.0.0.1:7420/mcp --header 'Authorization: Bearer \${KAMMACRON_TOKEN}'
+Added HTTP MCP server kammacron with URL: http://127.0.0.1:7420/mcp to project config
+`}>
+
+`kammacron token` พิมพ์บรรทัด `claude mcp add` ที่มี API token ของคุณอยู่ เซิร์ฟเวอร์แบบ project scope
+จะเข้าไปใน `.mcp.json` ของ repository จึงอย่าใส่ token ลงไป ให้ Claude Code อ่าน `${KAMMACRON_TOKEN}`
+จาก environment ของคุณ ใส่ `export` ไว้ใน profile ของ shell
+
+```json title=".mcp.json"
+{
+  "mcpServers": {
+    "kammacron": {
+      "type": "http",
+      "url": "http://127.0.0.1:7420/mcp",
+      "headers": { "Authorization": "Bearer ${KAMMACRON_TOKEN}" }
+    }
+  }
+}
+```
+
+`claude` ครั้งต่อไปในโฟลเดอร์นี้จะถามว่าจะใช้เซิร์ฟเวอร์นี้ไหม ตอบว่าใช้ แล้ว `/mcp` จะแสดง
+`kammacron` cron job ของ kammacron เองไม่ต้องใช้ไฟล์นี้
+
+</Scene>
+
+<Scene title="skill ที่เปลี่ยนไอเดียเป็นการ์ด" bar="~/code/ocr-openthai-web-demo" alt="เทอร์มินัล: skill add-card สร้างการ์ด #2" terminal={`
+$ claude -p '/add-card อยากให้มีปุ่ม "ล้างทั้งหมด" สำหรับเอาไฟล์ที่เลือกไว้ออกทุกไฟล์ในครั้งเดียว (ตอบคำถามเองด้วยคำตอบที่แนะนำ แล้วสร้างการ์ดได้เลย)'
+สร้างการ์ดแล้ว 1 ใบ คือ #2 เพิ่มปุ่ม "ล้างทั้งหมด" ในหน้าสแกน
+(tag auto-pilot, สถานะ todo, ไม่ต้องรอการ์ดอื่น) ยังไม่ได้เริ่มทำและไม่ได้แก้โค้ด
+`}>
+
+วาง skill ไว้ที่ `.claude/skills/add-card/SKILL.md` มันสั่งให้ Claude:
+
+1. `list_projects` แล้วเลือกโปรเจกต์ที่ directory คือ repository นี้
+2. ถามทีละคำถาม พร้อมคำตอบที่มันจะเลือกเอง หลังอ่านโค้ดและรัน
+   `list_cards` เพื่อไม่ให้สร้างการ์ดซ้ำ
+3. เสนอการ์ด: `auto-pilot` สำหรับงานที่ย้อนกลับได้และมีเงื่อนไขว่าเสร็จชัดเจน `human: true`
+   สำหรับความปลอดภัย ข้อมูล การ deploy หรือการตัดสินใจเรื่องผลิตภัณฑ์
+4. เมื่อได้รับอนุญาต เรียก `create_cards` ครั้งเดียว และไม่เริ่มทำงาน
+
+ใน session พิมพ์ `/add-card` แล้วตามด้วยไอเดียของคุณ คำตอบทางขวามาจาก `claude -p` ที่สั่งให้
+ตอบคำถามของตัวเอง คือการ์ด #2 และตัวเลือกของมัน ตั้งชื่อ skill ให้ไม่ซ้ำ เพราะ skill ชื่อเดียวกันใน
+`~/.claude/skills` ชนะ skill ของโปรเจกต์
+
+</Scene>
+
+<Scene title="CLAUDE.md: ทำงานจากบอร์ดเท่านั้น" bar="~/code/ocr-openthai-web-demo" alt="CLAUDE.md ของ repository ที่ระบุว่าบอร์ดคือรายการงานเดียว" terminal={`
+$ sed -n '6,$p' CLAUDE.md
+# Work comes from the kammacron board
+
+The board (project \`ocr-openthai-web-demo\`, MCP server \`kammacron\`) is the only list of what to do.
+
+- Only work a card (\`list_cards\`, \`get_card\`). No card? Make one first with the \`add-card\` skill.
+- \`move_card\` to \`doing\` when you start. Anything else you notice becomes a new card.
+- \`add_comment\` with what changed and how you checked it (\`bun run test\`), then \`move_card\` to \`done\`.
+- Stuck or unsure: \`move_card\` to \`review\` with the question. Never guess on security, data, deploys
+  or a product decision.
+- One card, one commit: \`fix(web): <what> (#<card>)\`. Do not push or switch branches.
+- A card tagged \`human\` is a person's: do not take it.
+  `}>
+
+Claude อ่าน `CLAUDE.md` ในทุก session ในโฟลเดอร์นี้ ทั้งของคุณและของ kammacron เขียนไว้ที่นั่นว่า
+บอร์ดคือรายการงานเดียว วิธีรับและปิดการ์ด อะไรที่ต้องปล่อยให้คนทำ วิธี commit และจะ push หรือไม่
+kammacron ไม่สร้าง branch ไม่ reset และไม่ push
+
+</Scene>
+
+<Scene title="เพิ่มโปรเจกต์ใน kammacron" bar="127.0.0.1:7420/welcome" image={welcome} alt="หน้า welcome ของ kammacron: เครื่องมือที่พบ (claude, codex, git, bun) และ Add a project">
+
+หน้า welcome แสดงเครื่องมือที่พบใน `PATH` ของ worker **Add a project** เปิดฟอร์มสามขั้นตอน
+
+</Scene>
+
+<Scene title="โฟลเดอร์ของมัน" bar="127.0.0.1:7420/welcome" image={projectFolder} alt="โปรเจกต์ใหม่ ขั้นที่ 1: directory และชื่อ">
+
+**Directory** คือ repository run ทำงานที่นั่นตามสภาพที่เป็น เพื่อกัน agent ออกจาก `main` เราให้มัน
+ใช้ worktree บน branch ของตัวเอง: `git worktree add ../ocr-openthai-web-demo-kammacron -b try-kammacron`
+
+</Scene>
+
+<Scene title="สิ่งที่ agent ทำได้ที่นั่น" bar="127.0.0.1:7420/welcome" image={projectAgents} alt="โปรเจกต์ใหม่ ขั้นที่ 2: โหมด Autopilot และคำสั่ง Bash ที่อนุญาต">
+
+**Autopilot** ตัดสินเรื่องที่ย้อนกลับได้เอง **Watch** ถามคุณเมื่อไม่แน่ใจ การอ่าน การแก้ไข และ git
+อนุญาตเสมอ เราเพิ่ม `Bash(bun run:*)` และ `Bash(bunx tsc:*)` สำหรับเทสต์และการตรวจ type
+
+</Scene>
+
+<Scene title="ยังไม่มี job แรก" bar="127.0.0.1:7420/welcome" image={projectFirstJob} alt="โปรเจกต์ใหม่ ขั้นที่ 3: เทมเพลต cron job สี่แบบ เลือก Not now">
+
+เราจะสร้าง job เองด้านล่าง จึงเลือก **Not now** แล้วกด **Create project**
+
+</Scene>
+
+<Scene title="บอร์ด พร้อมการ์ดจาก skill" bar="127.0.0.1:7420/board/ocr-openthai-web-demo" image={boardFirstCard} alt="บอร์ดของโปรเจกต์: การ์ด #2 จาก skill add-card อยู่ใน To do ติดแท็ก Auto pilot">
+
+การ์ด #2 ที่ `/add-card` เขียนไว้ ติดแท็ก **Auto pilot** จึงให้ agent รับไปทำได้
+
+</Scene>
+
+<Scene title="Cron job 1: หาบั๊ก" bar="127.0.0.1:7420/cron" image={huntWhat} alt="cron job ใหม่ ขั้นที่ 1: ชื่อ Find bugs ให้ Claude ทำ">
+
+**Cron jobs** → **Add cron job** ตั้งชื่อ แล้วเลือก **Claude** ใต้ **Who does it**
+
+</Scene>
+
+<Scene title="prompt ของมัน" bar="127.0.0.1:7420/cron" image={huntTask} alt="cron job ใหม่ ขั้นที่ 2: prompt หาบั๊ก ไม่ติ๊ก Use the Kanban board เลือก Sonnet">
+
+```text
+Look for real bugs in apps/web/src: wrong behaviour, an error nobody
+handles, an edge case that breaks. Read the code; do not change any file.
+
+For each bug you are sure of, file one card on the kammacron board
+(create_cards, this project): the title says what goes wrong, the body has
+the file and line, how to see it, and "Done when". Tag it "bug" and
+"auto-pilot" when the fix is small and a test can prove it; otherwise set
+human=true.
+
+First list_cards with the tag "bug": never file one twice. At most 3 cards
+a run. Nothing found? Say so and file nothing.
+```
+
+ไม่ติ๊ก **Use the Kanban board** job นี้สร้างการ์ดและไม่รับการ์ดไปทำ **More options** ตั้งโมเดล
+
+</Scene>
+
+<Scene title="รันเมื่อไร" bar="127.0.0.1:7420/cron" image={huntWhen} alt="cron job ใหม่ ขั้นที่ 3: วันทำงาน เวลา 09:00">
+
+วันทำงาน เวลา 09:00 (`0 9 * * 1-5`) ถ้าอยากเห็นมันทำงานตอนนี้ ตั้ง **Cron** เป็น `* * * * *` แล้วค่อยเปลี่ยนเวลากลับ
+
+</Scene>
+
+<Scene title="มันรัน" bar="127.0.0.1:7420/runs/1" image={huntRun} alt="Run 1: สำเร็จ 1 นาที 4 วินาที 26 turn $0.50 timeline ของ tool call">
+
+**Runs** แสดงแต่ละ run สด พร้อมทุก tool call และผลลัพธ์ run นี้ใช้เวลาหนึ่งนาที และคิดเป็น $0.50 ตามราคา API
+
+</Scene>
+
+<Scene title="บั๊กสามตัวบนบอร์ด" bar="127.0.0.1:7420/board/ocr-openthai-web-demo" image={boardBugs} alt="บอร์ด: การ์ดสี่ใบใน To do สามใบเป็นบั๊ก หนึ่งใบติดแท็ก Human">
+
+บั๊กสามตัว แต่ละตัวมีไฟล์ บรรทัด และเงื่อนไขว่าเสร็จ:
+
+- #3: แก้ข้อความตอนที่แสดงตัวเลขเป็นเลขไทย ทำให้ตัวเลขทั้งหน้าเปลี่ยน **Human** เพราะเป็นการตัดสินใจเรื่องผลิตภัณฑ์
+- #4: หลัง OCR worker โหลดไม่สำเร็จ ปุ่ม _retry_ ค้าง `auto-pilot`
+- #5: รูปที่อ่านไม่ได้หนึ่งรูปในชุด ทำให้ทุกหน้าหลังจากนั้นหยุด `auto-pilot`
+
+</Scene>
+
+<Scene title="Cron job 2: แก้ทีละการ์ด" bar="127.0.0.1:7420/cron" image={fixTask} alt="cron job ใหม่ Fix bugs: prompt และติ๊ก Use the Kanban board">
+
+```text
+Take one auto-pilot card, do it, and write the result on the card.
+Follow CLAUDE.md: run the tests, one commit for the card.
+```
+
+ติ๊ก **Use the Kanban board** ไว้ แต่ละ run จะได้การ์ด `auto-pilot` ที่ยังเปิดอยู่ การ์ดที่ติดแท็ก
+`human` จะไม่ถูกส่งให้
+
+</Scene>
+
+<Scene title="ทุกห้านาที" bar="127.0.0.1:7420/cron" image={fixWhen} alt="cron job ใหม่ ขั้นที่ 3: ทุก 5 นาที">
+
+**Every few minutes** → 5 run ที่ไม่พบการ์ดจะจบทันที บนโปรเจกต์จริง ทุกชั่วโมงหรือทุกคืนเหมาะกว่า
+
+</Scene>
+
+<Scene title="สอง job หนึ่งโปรเจกต์" bar="127.0.0.1:7420/cron" image={cronList} alt="cron job ของโปรเจกต์: Find bugs (วันทำงาน 09:00) และ Fix bugs (ทุก 5 นาที พร้อมบอร์ด) เปิดทั้งคู่">
+
+**Turn off** หยุด job แต่เก็บไว้ **Calendar** แสดงว่าแต่ละตัวจะรันครั้งต่อไปเมื่อไร
+
+</Scene>
+
+<Scene title="ดู: บอร์ดและแอป" bar="127.0.0.1:7420/board | localhost:4200" images={[watchBoard, watchDev]} alt="ซ้าย บอร์ด: #5 ใน Doing, #4 และ #2 ใน Done ขวา แอปที่เลือกหน้าไว้และมีปุ่ม clear-all ใหม่">
+
+เปิดบอร์ดไว้ข้างๆ dev server (`bun run dev`) แต่ละ run ย้ายการ์ดไป **Doing** แล้วไป
+**Done** พร้อมคอมเมนต์ หรือไป **Review** พร้อมคำถาม ตอนนี้ #4 เสร็จแล้ว #5 กำลังทำ และแอปมีปุ่ม
+**ล้างทั้งหมด** (clear all) ที่การ์ด #2 ขอไว้
+
+</Scene>
+
+<Scene title="สิ่งที่มันเขียนไว้บนการ์ด" bar="127.0.0.1:7420/board/ocr-openthai-web-demo" image={cardDone} alt="การ์ด #2 เสร็จ: คอมเมนต์ของ agent ว่าเปลี่ยนอะไร ตัดสินใจอะไร และรันเทสต์อะไร">
+
+บน #2 agent เขียน commit ไฟล์ สิ่งที่ตัดสินใจและเหตุผล และสิ่งที่รัน:
+`bun run test` 89/89, typecheck, lint, format การ์ดใน **Review** จะรออยู่ที่นั่นพร้อมเหตุผล
+อนุมัติ หรือส่งกลับพร้อมโน้ตสำหรับ run ถัดไป
+
+</Scene>
+
+<Scene title="commit" bar="~/code/ocr-openthai-web-demo" alt="git log: หนึ่ง commit ต่อหนึ่งการ์ด" terminal={`
+$ git log --oneline -3
+ec79d8d fix(web): keep reading the other pages when one fails (#5)
+7fe8782 fix(web): add a clear-all button to the scan page (#2)
+0a871cc fix(web): start a new OCR worker after one fails, so retry works (#4)
+`}>
+
+หนึ่ง commit ต่อหนึ่งการ์ด ยังไม่ push และมีเทสต์ครบ รวมแล้ว: run หาบั๊กหนึ่งครั้งและ run แก้สามครั้ง
+15 นาที $2.10 ตามราคา API การ์ด #3 รอคนทำ ตัวแก้ยังสร้าง #6 และ #7 เป็นสิ่งที่มันเห็นแต่ไม่แตะ
+เมื่อดูพอแล้ว ให้ **Turn off** job ทั้งสอง
+
+</Scene>
+
+</Walkthrough>

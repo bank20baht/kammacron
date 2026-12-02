@@ -12,6 +12,7 @@ import {
   runEvents,
   runs,
   runSteps,
+  scheduleRuns,
   schedules,
 } from '../src/db/schema'
 import { addAlert } from '../src/services/alerts'
@@ -169,6 +170,25 @@ describe('retention', () => {
     const [step] = await t.ctx.db.select().from(runSteps).where(eq(runSteps.run_id, young.run))
     expect(step?.output).toBeNull()
     expect((await t.ctx.db.select().from(alerts)).map((a) => a.message)).toEqual(['unread'])
+  })
+})
+
+describe('the times a command ran', () => {
+  test('go with the run length; a running one stays', async () => {
+    const [schedule] = await t.ctx.db
+      .insert(schedules)
+      .values({ project_id: projectId, name: 'Ping', command: 'true' })
+      .returning()
+    const base = { schedule_id: must(schedule).id, project_id: projectId }
+    await t.ctx.db.insert(scheduleRuns).values([
+      { ...base, status: 'succeeded', started_at: daysAgo(400), ended_at: daysAgo(400) },
+      { ...base, status: 'succeeded', started_at: daysAgo(10), ended_at: daysAgo(10) },
+      { ...base, status: 'running', started_at: daysAgo(400) },
+    ])
+    await t.json('PATCH', '/api/settings', { run_retention_days: 365 })
+    await t.json('POST', '/api/data/clean')
+    const left = await t.ctx.db.select().from(scheduleRuns)
+    expect(left.map((r) => r.status).sort()).toEqual(['running', 'succeeded'])
   })
 })
 

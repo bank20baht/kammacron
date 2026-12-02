@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { schedules } from '../src/db/schema'
+import { scheduleRuns, schedules } from '../src/db/schema'
 import { must, testApp, type TestApp } from './helpers'
 
 const project = (t: TestApp) =>
@@ -118,6 +118,80 @@ test('a committed schedule change replaces a later timer and keeps the other job
     expect(must(ran.last_run_at).getTime()).toBeGreaterThanOrEqual(earlier.getTime())
     const [waiting] = await t.ctx.db.select().from(schedules).where(eq(schedules.id, unchanged.id))
     expect(must(waiting).last_run_at).toBeNull()
+  } finally {
+    await t.close()
+  }
+})
+
+const timesOf = (t: TestApp, scheduleId: number) =>
+  t.ctx.db.select().from(scheduleRuns).where(eq(scheduleRuns.schedule_id, scheduleId))
+
+test('every time a command runs is kept, with how it ended, and the calendar lists it', async () => {
+  const t = await testApp({ worker: true })
+  try {
+    const { id } = await project(t)
+    const good = await schedule(t, id, 'Good', new Date(), 'true')
+    const bad = await schedule(t, id, 'Bad', new Date(), 'exit 3')
+    await must(t.ctx.scheduler).start()
+    await waitForRun(t, good.id)
+    await waitForRun(t, bad.id, (row) => row.last_exit_code === 3)
+
+    const [ok] = await timesOf(t, good.id)
+    expect(must(ok).status).toBe('succeeded')
+    expect(must(ok).exit_code).toBe(0)
+    expect(must(ok).ended_at).not.toBeNull()
+    const [failed] = await timesOf(t, bad.id)
+    expect(must(failed).status).toBe('failed')
+    expect(must(failed).exit_code).toBe(3)
+
+    const from = new Date(Date.now() - 60_000).toISOString()
+    const to = new Date(Date.now() + 60_000).toISOString()
+    const cal = await t.json<{
+      command_runs: { schedule_id: number; status: string; exit_code: number | null }[]
+    }>('GET', `/api/calendar?from=${from}&to=${to}`)
+    expect(cal.command_runs.map((r) => [r.schedule_id, r.status, r.exit_code]).sort()).toEqual(
+      [
+        [good.id, 'succeeded', 0],
+        [bad.id, 'failed', 3],
+      ].sort(),
+    )
+  } finally {
+    await t.close()
+  }
+})
+
+test('a command that was going when the process stopped is stale after the next start', async () => {
+  const t = await testApp({ worker: true })
+  try {
+    const { id } = await project(t)
+    const row = await schedule(t, id, 'Cut short', new Date(Date.now() + 3_600_000))
+    await t.ctx.db.insert(scheduleRuns).values({ schedule_id: row.id, project_id: id })
+    await must(t.ctx.scheduler).start()
+    const [left] = await timesOf(t, row.id)
+    expect(must(left).status).toBe('stale')
+    expect(must(left).ended_at).not.toBeNull()
+  } finally {
+    await t.close()
+  }
+})
+
+test('an agent or playbook schedule leaves no command time: its runs and cards say it', async () => {
+  const t = await testApp({ worker: true })
+  try {
+    const { id } = await project(t)
+    const [row] = await t.ctx.db
+      .insert(schedules)
+      .values({
+        project_id: id,
+        name: 'Playbook',
+        playbook: 'default',
+        interval_minutes: 10,
+        next_run_at: new Date(),
+      })
+      .returning()
+    await must(t.ctx.scheduler).start()
+    await waitForRun(t, must(row).id, (r) => r.last_run_at !== null && r.last_result !== null)
+    expect(await timesOf(t, must(row).id)).toEqual([])
   } finally {
     await t.close()
   }

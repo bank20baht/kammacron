@@ -2,7 +2,7 @@ import { and, asc, eq, gte, lt } from 'drizzle-orm'
 import { Effect } from 'effect'
 
 import type { Db } from '../db'
-import { cards, projects, runs, schedules } from '../db/schema'
+import { cards, projects, runs, scheduleRuns, schedules } from '../db/schema'
 import { CalendarRangeError } from './calendar-errors'
 import { cronTimes } from './cron'
 import { getSettings } from './settings'
@@ -186,6 +186,26 @@ const runsBetween = (db: Db, from: Date, to: Date) =>
     .orderBy(asc(runs.started_at))
     .limit(1000)
 
+/**
+ * The times command schedules ran between two instants, oldest first. A frequent command is many
+ * rows a day; the page folds them into a line a day, so the cap is the most a month of it holds.
+ */
+const commandRunsBetween = (db: Db, from: Date, to: Date) =>
+  db
+    .select({
+      id: scheduleRuns.id,
+      schedule_id: scheduleRuns.schedule_id,
+      project_id: scheduleRuns.project_id,
+      status: scheduleRuns.status,
+      started_at: scheduleRuns.started_at,
+      ended_at: scheduleRuns.ended_at,
+      exit_code: scheduleRuns.exit_code,
+    })
+    .from(scheduleRuns)
+    .where(and(gte(scheduleRuns.started_at, from), lt(scheduleRuns.started_at, to)))
+    .orderBy(asc(scheduleRuns.started_at))
+    .limit(20_000)
+
 const MAX_RANGE_MS = 62 * 86_400_000
 
 export const calendarService = {
@@ -203,6 +223,7 @@ export const calendarService = {
       const loop = yield* Effect.promise(loopStatus)
       const jobs = yield* Effect.promise(() => listCronJobs(db, loop, { from, to }))
       const history = yield* Effect.promise(async () => runsBetween(db, from, to))
-      return { jobs, runs: history }
+      const commands = yield* Effect.promise(async () => commandRunsBetween(db, from, to))
+      return { jobs, runs: history, command_runs: commands }
     }),
 }

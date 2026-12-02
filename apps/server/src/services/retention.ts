@@ -17,6 +17,7 @@ import {
   runEvents,
   runSteps,
   runs,
+  scheduleRuns,
   schedules,
   settings,
 } from '../db/schema'
@@ -293,6 +294,15 @@ const housekeep = async (db: Executor, dataDir: string, r: Retention): Promise<H
     )
   }
   if (r.run_retention_days !== null) {
+    // a command schedule's times go with the runs' length (they are not counted apart)
+    await db
+      .delete(scheduleRuns)
+      .where(
+        and(
+          sql`${scheduleRuns.status} <> 'running'`,
+          older(scheduleRuns.started_at, r.run_retention_days),
+        ),
+      )
     const ids = await db.select({ id: runs.id }).from(runs).where(runDue(r.run_retention_days))
     done.run_retention_days = await removeRuns(
       db,

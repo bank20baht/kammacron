@@ -1,6 +1,6 @@
 import { and, eq, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm'
 
-import { cards, PLAYBOOK_TAG, projects, runs, schedules } from '../db/schema'
+import { cards, PLAYBOOK_TAG, projects, runs, scheduleRuns, schedules } from '../db/schema'
 
 type Schedule = typeof schedules.$inferSelect
 import { addAlert } from '../services/alerts'
@@ -254,13 +254,29 @@ export const createScheduler = (
 
   /** A command on a timer, in the directory as it is: a failure opens (or comments on) a card. */
   const commandSchedule = async (project: Project, schedule: Schedule, dir: string) => {
+    // each time is kept for the calendar: the schedule itself holds only the last result
+    const [time] = await env.db
+      .insert(scheduleRuns)
+      .values({ schedule_id: schedule.id, project_id: project.id })
+      .returning({ id: scheduleRuns.id })
+    const finish = (status: 'succeeded' | 'failed', exitCode: number | null) =>
+      time
+        ? env.db
+            .update(scheduleRuns)
+            .set({ status, exit_code: exitCode, ended_at: new Date() })
+            .where(eq(scheduleRuns.id, time.id))
+        : undefined
     const r = await exec(['sh', '-c', schedule.command ?? 'true'], {
       cwd: dir,
       env: await childEnv(env),
       timeoutMs: 30 * 60_000,
       // the card shows the last 3000 characters; a chatty command need not fill memory
       tail: 8000,
+    }).catch(async (error: unknown) => {
+      await finish('failed', null)
+      throw error
     })
+    await finish(r.code === 0 ? 'succeeded' : 'failed', r.code)
     await env.db
       .update(schedules)
       .set({ last_exit_code: r.code, last_result: `exit ${String(r.code)}` })
@@ -504,6 +520,11 @@ export const createScheduler = (
       stopping = false
       const until = resumeAt((await claudeLimits(env.db)).windows)
       if (until !== null) env.claude.hold = { until, reason: 'Claude usage limit reached' }
+      // a command that was going when the last process stopped: its time stays, as stale
+      await env.db
+        .update(scheduleRuns)
+        .set({ status: 'stale', ended_at: new Date() })
+        .where(eq(scheduleRuns.status, 'running'))
       for (const gone of await markInterruptedRuns(env.db)) {
         if (gone.card_id === null) continue
         const [card] = await env.db.select().from(cards).where(eq(cards.id, gone.card_id))

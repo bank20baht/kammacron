@@ -25,7 +25,9 @@ import { LiveService } from '../../services/live.service'
 import {
   dayKey,
   daysWith,
+  describeCron,
   every,
+  foldCommandRuns,
   FREQUENT_MINUTES,
   gapMinutes,
   occurrences,
@@ -260,7 +262,7 @@ export class CalendarComponent {
       ...this.jobs()
         .filter((job) => shown.has(job.kind))
         .flatMap((job) => this.jobEvents(job, from, to)),
-      ...(shown.has('runs') ? this.runEvents() : []),
+      ...(shown.has('runs') ? [...this.runEvents(), ...this.commandEvents()] : []),
     ]
   })
   protected readonly events = computed(() => this.drawn().map((d) => d.event))
@@ -272,7 +274,7 @@ export class CalendarComponent {
         ? this.t('calendar.jobWithCommand', { name: this.nameOf(j), command: j.command })
         : this.nameOf(j),
       project: j.project_name ?? '—',
-      every: every(this.t, j.every_minutes),
+      every: this.cadence(j),
       next: j.off ? '—' : ago(j.next_at),
       last: ago(j.last_at),
       result: j.last_result ?? '—',
@@ -295,7 +297,7 @@ export class CalendarComponent {
           id: `${job.key}@${day}`,
           title: this.t('calendar.frequentTitle', {
             name: this.nameOf(job),
-            every: job.cron ?? every(this.t, job.every_minutes),
+            every: this.cadence(job),
           }),
           start: day,
           allDay: true,
@@ -338,6 +340,77 @@ export class CalendarComponent {
           }),
         },
       }))
+  }
+
+  /** How often a job runs, in words: a cron expression as it reads, else its interval. */
+  private cadence(job: { cron?: string | null; every_minutes: number }): string {
+    return job.cron ? describeCron(this.t, job.cron) : every(this.t, job.every_minutes)
+  }
+
+  /**
+   * The times command schedules ran, solid like the runs: a quiet day each time, coloured by how
+   * it ended; a busy day (a job every few minutes) one line, red when any failed.
+   */
+  private commandEvents(): Drawn[] {
+    const only = this.project()[0]
+    const jobs = new Map(this.jobs().map((j) => [j.key, j]))
+    const known = (this.calendar().data?.command_runs ?? []).filter(
+      (r) =>
+        jobs.has(`schedule:${String(r.schedule_id)}`) &&
+        (only === undefined || String(r.project_id) === only),
+    )
+    const { days, each } = foldCommandRuns(known)
+    const name = this.projectName()
+    const jobOf = (scheduleId: number) => jobs.get(`schedule:${String(scheduleId)}`)
+    return [
+      ...days.flatMap((d): Drawn[] => {
+        const job = jobOf(d.schedule_id)
+        if (!job) return []
+        const title = d.failed
+          ? this.t('calendar.day.ranFailed', { name: job.name, count: d.count, failed: d.failed })
+          : this.t('calendar.day.ran', { name: job.name, count: d.count })
+        return [
+          {
+            target: this.targetOf(job),
+            event: {
+              id: `command-day:${String(d.schedule_id)}@${d.day}`,
+              title,
+              start: d.day,
+              allDay: true,
+              tone: d.failed ? 'danger' : 'success',
+              meta: [name(d.project_id), job.command].filter(Boolean).join(' · '),
+            },
+          },
+        ]
+      }),
+      ...each.flatMap((r): Drawn[] => {
+        const job = jobOf(r.schedule_id)
+        if (!job) return []
+        const started = new Date(r.started_at)
+        return [
+          {
+            target: this.targetOf(job),
+            event: {
+              id: `command:${String(r.id)}`,
+              title: job.name,
+              start: started.toISOString(),
+              // a run of a second is still a mark a person can see and press
+              end: new Date(
+                Math.max(
+                  new Date(r.ended_at ?? Date.now()).getTime(),
+                  started.getTime() + 10 * 60_000,
+                ),
+              ).toISOString(),
+              tone: RUN_TONE[r.status] ?? 'neutral',
+              meta: this.t('calendar.commandMeta', {
+                project: name(r.project_id),
+                status: this.t(`calendar.commandStatus.${r.status}`, { code: r.exit_code ?? '' }),
+              }),
+            },
+          },
+        ]
+      }),
+    ]
   }
 
   /** A job's name: the worker round and housekeeping in the locale's words, a schedule its own. */

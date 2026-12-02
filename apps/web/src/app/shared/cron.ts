@@ -75,9 +75,88 @@ export const dayKey = (d: Date): string => {
 /** The local days, `YYYY-MM-DD`, a job runs on in `[from, to)`. */
 export const daysWith = (times: Date[]): string[] => [...new Set(times.map(dayKey))]
 
+/**
+ * A cron expression in words (every 30 minutes → "every 30 min", nine o'clock each day → "daily
+ * at 09:00"); the expression itself when it is none of the plain shapes.
+ */
+export const describeCron = (t: Translate, expression: string): string => {
+  const f = expression.trim().split(/\s+/)
+  const [minute = '', hour = '', ...rest] = f
+  if (f.length !== 5 || rest.some((x) => x !== '*')) return expression
+  const step = /^\*\/(\d+)$/
+  if (minute === '*' && hour === '*') return every(t, 1)
+  const minutes = step.exec(minute)
+  if (minutes && hour === '*') return every(t, Number(minutes[1]))
+  if (minute === '0') {
+    if (hour === '*') return every(t, 60)
+    const hours = step.exec(hour)
+    if (hours) return every(t, Number(hours[1]) * 60)
+  }
+  if (/^\d+$/.test(minute) && /^\d+$/.test(hour) && Number(minute) < 60 && Number(hour) < 24) {
+    const pad = (n: string) => n.padStart(2, '0')
+    return t('calendar.cron.daily', { time: `${pad(hour)}:${pad(minute)}` })
+  }
+  return expression
+}
+
 /** `every 30 min`, `every 6 h`, `daily`, `every 3 days`, in the locale's words. */
 export const every = (t: Translate, minutes: number): string => {
   if (minutes % 1440 === 0) return t('calendar.every.days', { count: minutes / 1440 })
   if (minutes % 60 === 0) return t('calendar.every.hours', { count: minutes / 60 })
   return t('calendar.every.minutes', { count: minutes })
+}
+
+/** A time a command schedule ran, as `GET /api/calendar` lists it. */
+export type CommandRun = {
+  id: number
+  schedule_id: number
+  project_id: number
+  status: 'running' | 'succeeded' | 'failed' | 'stale'
+  /** The server's instants: an ISO string over the wire, a Date once the client has read it. */
+  started_at: string | Date
+  ended_at: string | Date | null
+  exit_code: number | null
+}
+
+/** A day on which one command ran often: shown as one line, not a mark each. */
+export type RunDay = {
+  schedule_id: number
+  project_id: number
+  day: string
+  count: number
+  failed: number
+}
+
+/** A day with more runs than this is folded into one line. */
+const FEW_RUNS = 6
+
+/**
+ * Command runs for the calendar: a schedule's day with more than `few` runs becomes one summary
+ * (how many ran, how many failed), any other day keeps each run as it is.
+ */
+export const foldCommandRuns = (
+  runs: readonly CommandRun[],
+  few = FEW_RUNS,
+): { days: RunDay[]; each: CommandRun[] } => {
+  const groups = new Map<string, CommandRun[]>()
+  for (const run of runs) {
+    const key = `${String(run.schedule_id)}@${dayKey(new Date(run.started_at))}`
+    groups.set(key, [...(groups.get(key) ?? []), run])
+  }
+  const days: RunDay[] = []
+  const each: CommandRun[] = []
+  for (const [key, list] of groups) {
+    const [first] = list
+    if (!first) continue
+    if (list.length <= few) each.push(...list)
+    else
+      days.push({
+        schedule_id: first.schedule_id,
+        project_id: first.project_id,
+        day: key.slice(key.indexOf('@') + 1),
+        count: list.length,
+        failed: list.filter((r) => r.status === 'failed').length,
+      })
+  }
+  return { days, each }
 }

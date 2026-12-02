@@ -63,7 +63,7 @@ export const statusRoutes = (ctx: AppContext) =>
         detail: {
           operationId: 'get_calendar',
           summary:
-            'The cron jobs (worker rounds, schedules, housekeeping) with their next run, and the runs in a range',
+            'The cron jobs (worker rounds, schedules, housekeeping) with their next run, and the runs in a range (agent runs, and the times command schedules ran)',
           mcp: true,
         },
       },

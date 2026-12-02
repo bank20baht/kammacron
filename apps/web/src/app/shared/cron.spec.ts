@@ -1,5 +1,5 @@
 import { t } from '../core/i18n/i18n.service'
-import { daysWith, every, gapMinutes, occurrences } from './cron'
+import { daysWith, describeCron, every, foldCommandRuns, gapMinutes, occurrences } from './cron'
 
 const at = (s: string) => new Date(s)
 
@@ -70,5 +70,43 @@ describe('cron', () => {
       ),
     ).toBe(60)
     expect(gapMinutes({ ...job, times: null }, [])).toBe(1440)
+  })
+
+  it('says a cron expression in words, and leaves an unusual one as it is', () => {
+    expect(describeCron(t, '*/30 * * * *')).toBe('every 30 min')
+    expect(describeCron(t, '* * * * *')).toBe('every minute')
+    expect(describeCron(t, '0 * * * *')).toBe('hourly')
+    expect(describeCron(t, '0 */6 * * *')).toBe('every 6 h')
+    expect(describeCron(t, '0 9 * * *')).toBe('daily at 09:00')
+    expect(describeCron(t, '5 4 * * *')).toBe('daily at 04:05')
+    expect(describeCron(t, '0 9 * * 1-5')).toBe('0 9 * * 1-5')
+    expect(describeCron(t, '10 * * * *')).toBe('10 * * * *')
+    expect(describeCron(t, 'nonsense')).toBe('nonsense')
+  })
+
+  it('folds a busy day of a command into one line and keeps a quiet day as it is', () => {
+    const run = (
+      id: number,
+      schedule: number,
+      iso: string,
+      status: 'succeeded' | 'failed' = 'succeeded',
+    ) => ({
+      id,
+      schedule_id: schedule,
+      project_id: 1,
+      status,
+      started_at: iso,
+      ended_at: iso,
+      exit_code: status === 'failed' ? 1 : 0,
+    })
+    const busy = Array.from({ length: 10 }, (_, i) =>
+      run(i + 1, 1, `2026-11-25T0${String(i % 10)}:00:00`, i < 3 ? 'failed' : 'succeeded'),
+    )
+    const quiet = [run(50, 2, '2026-11-25T09:00:00'), run(51, 2, '2026-11-26T09:00:00')]
+    const { days, each } = foldCommandRuns([...busy, ...quiet])
+    expect(days).toEqual([
+      { schedule_id: 1, project_id: 1, day: '2026-11-25', count: 10, failed: 3 },
+    ])
+    expect(each.map((r) => r.id)).toEqual([50, 51])
   })
 })

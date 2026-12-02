@@ -29,6 +29,19 @@ export const calendar = {
   jobWithCommand: '{name} ({command})',
   frequentTitle: '{name} · {every}',
   runMeta: '{project} · run {id} · {status}',
+  /** A frequent command's day, folded into one line: how many times it ran and how many failed. */
+  day: {
+    ran: '{name} · ran {count}',
+    ranFailed: '{name} · ran {count}, {failed} failed',
+  },
+  commandMeta: '{project} · {status}',
+  commandStatus: {
+    running: 'running',
+    succeeded: 'succeeded',
+    failed: 'failed (exit {code})',
+    stale: 'cut short: the server stopped',
+  },
+  cron: { daily: 'daily at {time}' },
   on: 'on',
   off: 'off: {reason}',
   every: {

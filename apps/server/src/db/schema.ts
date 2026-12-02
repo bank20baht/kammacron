@@ -394,6 +394,30 @@ export const schedules = pgTable('schedules', {
   ...timestamps,
 })
 
+/**
+ * One time a command schedule ran: what the calendar draws for it, since a command keeps only its
+ * last result on the schedule. `running` rows left by a process that stopped become `stale`.
+ */
+export const scheduleRuns = pgTable(
+  'schedule_runs',
+  {
+    id: serial('id').primaryKey(),
+    schedule_id: integer('schedule_id')
+      .notNull()
+      .references(() => schedules.id, { onDelete: 'cascade' }),
+    project_id: integer('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    status: text('status', { enum: ['running', 'succeeded', 'failed', 'stale'] })
+      .notNull()
+      .default('running'),
+    started_at: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    ended_at: timestamp('ended_at', { withTimezone: true }),
+    exit_code: integer('exit_code'),
+  },
+  (t) => [index('schedule_runs_started').on(t.started_at)],
+)
+
 /** `@20baht/elysia-oauth-provider`'s storage: one key-value table, with expiry. */
 export const oauthKv = pgTable(
   'oauth_kv',
@@ -416,6 +440,7 @@ export const schema = {
   runs,
   runEvents,
   runSteps,
+  scheduleRuns,
   attachments,
   alerts,
   schedules,

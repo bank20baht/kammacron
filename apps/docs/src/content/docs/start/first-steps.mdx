@@ -8,45 +8,43 @@ import { Steps, Aside } from '@astrojs/starlight/components'
 
 <Steps>
 
-1. **Project.** **Settings → Projects → Add project** (or **Add a project** on the welcome page) asks for three things: the **directory** (any folder, say `~/ops`; the name is filled in from it), what agents may do there (watch or autopilot, the Bash commands they may run beyond editing and git, web tools), and, when Claude or Codex is on this machine, a first cron job from a template. Turn **Run this project on its schedule** on in its settings if you want the project's worker to take cards on its own. Cron jobs run without it.
+1. **Project.** **Settings → Projects → Add project** (or **Add a project** on the welcome page) asks for the **directory** (say `~/ops`), what agents may do there (watch or autopilot, extra Bash commands, web tools), and a first cron job from a template. Turn on **Run this project on its schedule** in its settings for the project's worker to take cards on its own. Cron jobs run without it.
 
-2. **A cron job with a command.** Open **Cron jobs** in the navigator and **Add cron job**. Give it a name, pick **Command** under **Who does it**, enter the command, then set **When** like an alarm clock (a time and the days, every N minutes, every hour, or a custom cron).
+2. **A cron job with a command.** Open **Cron jobs** and **Add cron job**. Name it, pick **Command** under **Who does it**, enter the command, and set **When** (a time and days, every N minutes, hourly, or a cron).
 
    ```sh
    curl -fsS --max-time 10 https://example.com/health
    ```
 
-   While it passes, nothing happens. When it fails you get one card and one notification (desktop, or the webhook in **Settings**). Later failures are added to the card until it is done. **Run now** starts a round straight away.
+   A failure gives one card and one notification (desktop, or the webhook in **Settings**), and later failures join that card until it is done. **Run now** runs it at once.
 
-3. **More than one command.** The project's **Playbook** runs several in order, and a schedule can run a playbook instead of a command. See [playbooks](/guides/playbook/).
+3. **More than one command.** A schedule can run the project's **Playbook** instead. See [playbooks](/guides/playbook/).
 
 </Steps>
 
 ## With Claude or Codex
 
-Run `claude` or `codex` once on this machine, as the user kammacron runs as, and sign in. kammacron asks for no token and keeps none.
+Run `claude` or `codex` once as the user kammacron runs as, and sign in.
 
 <Steps>
 
 1. **Cards for agents.** On the board, make cards with owner **Auto pilot** (it adds the `auto-pilot` tag): reversible work with a clear done condition.
 
-2. **A cron job with an agent.** On **Cron jobs**, **Add cron job**. Give it a name, pick **Codex** (or Claude), and write a prompt such as:
+2. **A cron job with an agent.** **Add cron job**, pick **Codex** (or Claude), and write a prompt:
 
    ```text
    Take one auto-pilot card, do it, and write the result on the card.
    ```
 
-   Keep **Use the Kanban board** ticked: the prompt then comes with the open auto-pilot cards and how to take one. Each time, the agent takes a card through MCP, works in the project's directory, comments what it did, and moves the card to done, or to Review with the reason.
+   Keep **Use the Kanban board** ticked. The agent gets the open auto-pilot cards, takes one through MCP, works in the project's directory, comments what it did, and moves the card to done, or to Review with the reason.
 
 </Steps>
 
-The project's playbook also works a card tagged `auto-pilot` when the project's worker is on (a new project's playbook is one Claude step). To have a failing command's card fixed that way, put `auto-pilot` in the job's **Tags of that card**. More in [cron jobs](/guides/schedules/).
+With the project's worker on, its playbook (a new project's is one Claude step) also works `auto-pilot` cards. To have a failing command's card fixed that way, put `auto-pilot` in the job's **Tags of that card**. More in [cron jobs](/guides/schedules/).
 
 <Aside>
   Project instructions can live in the directory (`CLAUDE.md`, `.claude-worker/prompt.md`) and in
   **Extra rules** in the project's settings.
 </Aside>
 
-To add cards from Claude Code instead, see [agents and MCP](/guides/mcp/).
-
-For all of it on a real repository, with pictures of every step, see [a real project, start to finish](/start/walkthrough/).
+To add cards from Claude Code, see [agents and MCP](/guides/mcp/). For a full run on a real repository, see [a real project](/start/walkthrough/).

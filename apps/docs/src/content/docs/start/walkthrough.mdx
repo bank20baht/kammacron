@@ -25,27 +25,21 @@ import watchBoard from '../../../assets/walkthrough/watch-board.png'
 import watchDev from '../../../assets/walkthrough/watch-dev.png'
 import cardDone from '../../../assets/walkthrough/card-done.png'
 
-Everything here was done for real on 28 November 2026, with kammacron 0.0.1 from npm and
+Done for real on 28 November 2026, with kammacron 0.0.1 and
 [ocr-openthai-web-demo](https://github.com/bank20baht/ocr-openthai-web-demo), an Angular app that
-reads Thai documents in the browser. The cards, runs and commits in the pictures are from that day.
-Scroll: the window on the right follows the step you are reading.
+reads Thai documents in the browser. The window on the right follows the step you are reading.
 
 <Walkthrough>
 
 <Scene title="Start kammacron with bunx" bar="~" alt="A terminal: bunx kammacron start prints the address and a sign-in link" terminal={`
 $ bunx kammacron start
-Resolving dependencies
-Resolved, downloaded and extracted [34]
-Saved lockfile
 kammacron 0.0.1 on http://127.0.0.1:7420 (data: ~/.kammacron)
 open (signs you in, once, within 10 minutes): http://127.0.0.1:7420/login#code=…
 `}>
 
-You need [Bun](https://bun.sh) 1.3+, and Claude Code signed in for the agent jobs. `bunx` fetches
-kammacron and starts it in the foreground. Data goes to `~/.kammacron`.
-
-Click the `open` link to sign this browser in (once). Later, `bunx kammacron open` does the same. To
-keep it running after you close the terminal, see [install](/start/install/#keep-it-running).
+You need [Bun](https://bun.sh) 1.3+, and Claude Code signed in for the agent jobs. Click the `open`
+link to sign this browser in. Later, `bunx kammacron open` does the same. To keep it running after
+you close the terminal, see [install](/start/install/#keep-it-running).
 
 </Scene>
 
@@ -57,16 +51,11 @@ $ export KAMMACRON_TOKEN=$(jq -r .api_token ~/.kammacron/secrets.json)
 $ claude mcp add --scope project --transport http kammacron \\
     http://127.0.0.1:7420/mcp --header 'Authorization: Bearer \${KAMMACRON_TOKEN}'
 Added HTTP MCP server kammacron with URL: http://127.0.0.1:7420/mcp to project config
-Headers: {
-  "Authorization": "[REDACTED]"
-}
-File modified: ~/code/ocr-openthai-web-demo/.mcp.json
 `}>
 
-`kammacron token` prints the `claude mcp add` line with your API token in it. A project scope
-server lives in the repository's `.mcp.json`, so anyone who opens the project gets it. Keep the
-token out of that file: Claude Code reads `${KAMMACRON_TOKEN}` from your environment. Put the
-`export` in your shell's profile.
+`kammacron token` prints the `claude mcp add` line with your API token in it. The project scope
+server goes into the repository's `.mcp.json`, so keep the token out of it: Claude Code reads
+`${KAMMACRON_TOKEN}` from your environment. Put the `export` in your shell's profile.
 
 ```json title=".mcp.json"
 {
@@ -80,9 +69,8 @@ token out of that file: Claude Code reads `${KAMMACRON_TOKEN}` from your environ
 }
 ```
 
-The next `claude` in the folder asks once whether to use this project's server: say yes. `/mcp`
-then lists `kammacron` with its tools. kammacron's own cron jobs do not need this file: each run
-gets its own token.
+The next `claude` in the folder asks whether to use this server: say yes. `/mcp` then lists
+`kammacron`. kammacron's own cron jobs do not need this file.
 
 </Scene>
 
@@ -90,30 +78,20 @@ gets its own token.
 $ claude -p '/add-card อยากให้มีปุ่ม "ล้างทั้งหมด" สำหรับเอาไฟล์ที่เลือกไว้ออกทุกไฟล์ในครั้งเดียว (ตอบคำถามเองด้วยคำตอบที่แนะนำ แล้วสร้างการ์ดได้เลย)'
 สร้างการ์ดแล้ว 1 ใบ คือ #2 เพิ่มปุ่ม "ล้างทั้งหมด" ในหน้าสแกน
 (tag auto-pilot, สถานะ todo, ไม่ต้องรอการ์ดอื่น) ยังไม่ได้เริ่มทำและไม่ได้แก้โค้ด
-
-| คำถาม | คำตอบที่ใช้ |
-| ต้องมีกล่องยืนยันก่อนล้างไหม | ไม่ต้อง |
-| กดระหว่างกำลังอ่านได้ไหม | ได้ และยกเลิกงานที่กำลังทำ |
-| ต้องลบทีละไฟล์ได้ด้วยไหม | ไม่รวมในการ์ดนี้ |
-| ล้างค่าที่ตั้งไว้ด้วยไหม | ไม่ล้างค่าตัวเลข และไม่โหลดโมเดลใหม่ |
 `}>
 
-Put a skill in the repository at `.claude/skills/add-card/SKILL.md`. Claude then asks the questions
-that matter and writes the cards with the board's MCP tools. In short, the skill says:
+Put a skill at `.claude/skills/add-card/SKILL.md`. It tells Claude to:
 
 1. `list_projects`, and take the project whose directory is this repository.
-2. Ask one question at a time, with the answer you would pick. Read the code before asking what it
-   can answer. Run `list_cards` first, so nothing is filed twice.
+2. Ask one question at a time, with the answer it would pick, after reading the code and running
+   `list_cards` so nothing is filed twice.
 3. Propose the cards: `auto-pilot` for reversible work with a clear done condition, `human: true`
    for security, data, deploys or product decisions.
-4. After the go-ahead, one `create_cards` call. Do not start the work.
+4. After the go-ahead, make one `create_cards` call and not start the work.
 
-In a session, type `/add-card` and your idea, then answer its questions. For the picture we ran it
-once with `claude -p` and told it to answer its own questions with the answers it would pick. That
-is the Thai reply on the right: card #2 and the choices it made.
-
-Give the skill a unique name. A skill in `~/.claude/skills` with the same name wins over the
-project's (ours was first called `add-task`, and a personal `add-task` took the call).
+In a session, type `/add-card` and your idea. The reply on the right came from `claude -p`, told to
+answer its own questions: card #2 and its choices. Give the skill a unique name, since a skill of
+the same name in `~/.claude/skills` wins over the project's.
 
 </Scene>
 
@@ -121,72 +99,60 @@ project's (ours was first called `add-task`, and a personal `add-task` took the 
 $ sed -n '6,$p' CLAUDE.md
 # Work comes from the kammacron board
 
-This repository's work lives on its kammacron board (project \`ocr-openthai-web-demo\`, MCP server
-\`kammacron\`). The board is the only list of what to do.
+The board (project \`ocr-openthai-web-demo\`, MCP server \`kammacron\`) is the only list of what to do.
 
-- **Only work a card.** Before changing code, find its card (\`list_cards\`, \`get_card\`). Asked for
-  something that has no card? Make one first (the \`add-card\` skill), then work it.
-- **Take it, then do it.** \`move_card\` to \`doing\` when you start. Work only on what the card says;
-  anything else you notice becomes a new card, not part of this change.
-- **Write the result on the card.** \`add_comment\` with what changed, the files, and how you checked
-  it (\`bun run test\`, \`bun run typecheck\`). Then \`move_card\` to \`done\`.
-- **Stuck or unsure?** \`move_card\` to \`review\` with the reason and the question. Never guess on
-  security, data, deploys or a product decision; never skip a test to pass.
-- **One card, one commit**: \`fix(web): <what> (#<card>)\`, on the branch you were started on. Do not
-  push, and do not create or switch branches.
+- Only work a card (\`list_cards\`, \`get_card\`). No card? Make one first with the \`add-card\` skill.
+- \`move_card\` to \`doing\` when you start. Anything else you notice becomes a new card.
+- \`add_comment\` with what changed and how you checked it (\`bun run test\`), then \`move_card\` to \`done\`.
+- Stuck or unsure: \`move_card\` to \`review\` with the question. Never guess on security, data, deploys
+  or a product decision.
+- One card, one commit: \`fix(web): <what> (#<card>)\`. Do not push or switch branches.
 - A card tagged \`human\` is a person's: do not take it.
   `}>
 
-Claude reads `CLAUDE.md` in every session in this folder, yours and kammacron's. Say there that the
-board is the only list of work, how to take and finish a card, and what to leave to a person.
-kammacron's runs work the directory as it is (it does not branch, reset or push), so also say how to
-commit and whether to push.
+Claude reads `CLAUDE.md` in every session in this folder, yours and kammacron's. State there that the
+board is the only list of work, how to take and finish a card, what to leave to a person, how to
+commit and whether to push. kammacron does not branch, reset or push.
 
 </Scene>
 
 <Scene title="Add the project in kammacron" bar="127.0.0.1:7420/welcome" image={welcome} alt="kammacron's welcome page: the tools it found (claude, codex, git, bun) and Add a project">
 
-The welcome page shows the tools it found on the worker's `PATH`. **Add a project** opens a
-three-step form.
+The welcome page lists the tools found on the worker's `PATH`. **Add a project** opens a three-step
+form.
 
 </Scene>
 
 <Scene title="Its folder" bar="127.0.0.1:7420/welcome" image={projectFolder} alt="New project, step 1: the directory and the name">
 
-**Directory** is the repository on this machine. Runs happen there, as it is. The name fills in
-from the folder.
-
-kammacron does not branch, so you can give agents a place of their own. We used a worktree on its
-own branch (`git worktree add ../ocr-openthai-web-demo-kammacron -b try-kammacron`), and nothing
-they did touched `main`.
+**Directory** is the repository. Runs happen there, as it is. To keep agents off `main`, we gave
+them a worktree on its own branch: `git worktree add ../ocr-openthai-web-demo-kammacron -b try-kammacron`.
 
 </Scene>
 
 <Scene title="What agents may do there" bar="127.0.0.1:7420/welcome" image={projectAgents} alt="New project, step 2: Autopilot mode and the allowed Bash commands">
 
 **Autopilot** decides reversible things itself; **Watch** asks you when unsure. Reading, editing and
-git are always allowed. Add the commands its work needs: here `Bash(bun run:*)` for the tests and
-the type check, and `Bash(bunx tsc:*)`.
+git are always allowed. We added `Bash(bun run:*)` and `Bash(bunx tsc:*)` for the tests and type
+check.
 
 </Scene>
 
 <Scene title="No first job yet" bar="127.0.0.1:7420/welcome" image={projectFirstJob} alt="New project, step 3: four cron job templates, Not now picked">
 
-The templates are the two jobs this page makes and a weekly dependency update. We make ours by hand
-in the next steps, so pick **Not now**, then **Create project**.
+We make our jobs by hand below, so pick **Not now**, then **Create project**.
 
 </Scene>
 
 <Scene title="The board, with the skill's card" bar="127.0.0.1:7420/board/ocr-openthai-web-demo" image={boardFirstCard} alt="The project's board: card #2 from the add-card skill in To do, tagged Auto pilot">
 
-The project's board shows the repository's branch and whether it has uncommitted changes. Card #2
-is the one `/add-card` wrote, tagged **Auto pilot**: an agent may take it.
+Card #2, written by `/add-card`, is tagged **Auto pilot**, so an agent may take it.
 
 </Scene>
 
 <Scene title="Cron job 1: find bugs" bar="127.0.0.1:7420/cron" image={huntWhat} alt="New cron job, step 1: the name Find bugs, Claude does it">
 
-**Cron jobs** → **Add cron job**. Name it, and pick **Claude** under **Who does it**.
+**Cron jobs** → **Add cron job**. Name it and pick **Claude** under **Who does it**.
 
 </Scene>
 
@@ -206,33 +172,32 @@ First list_cards with the tag "bug": never file one twice. At most 3 cards
 a run. Nothing found? Say so and file nothing.
 ```
 
-Untick **Use the Kanban board**. It hands the job cards to take, and this job only files them.
-**More options** sets the model.
+Untick **Use the Kanban board**: this job files cards and takes none. **More options** sets the
+model.
 
 </Scene>
 
 <Scene title="When it runs" bar="127.0.0.1:7420/cron" image={huntWhen} alt="New cron job, step 3: weekdays at 09:00">
 
-It runs weekdays at 09:00 (`0 9 * * 1-5`). To see it work now, set **Cron** to `* * * * *`. The
-first run starts at the next whole minute, when the worker has capacity. Then put the time back.
+Weekdays at 09:00 (`0 9 * * 1-5`). To see it work now, set **Cron** to `* * * * *`, then put the time
+back.
 
 </Scene>
 
 <Scene title="It runs" bar="127.0.0.1:7420/runs/1" image={huntRun} alt="Run 1: succeeded, 1 minute 4 seconds, 26 turns, $0.50; the timeline of its tool calls">
 
-**Runs** shows each run live, with every tool call and its result. This one read the scan page and
-the OCR service and finished in a minute, for $0.50 in API terms (a Claude subscription pays no such
-bill).
+**Runs** shows each run live, with every tool call and its result. This one took a minute and cost
+$0.50 in API terms.
 
 </Scene>
 
 <Scene title="Three bugs on the board" bar="127.0.0.1:7420/board/ocr-openthai-web-demo" image={boardBugs} alt="The board: four cards in To do, three of them bugs; one is tagged Human">
 
-It filed three real bugs, each with the file and line, how to see it and when it is done:
+Three bugs, each with file, line and a done condition:
 
-- #3: editing the text while digits are shown in Thai turns every digit on the page, for good. Marked
-  **Human**, because what it should do is a product decision.
-- #4: after the OCR worker fails to load, _retry_ hangs forever. `auto-pilot`.
+- #3: editing the text while digits are shown in Thai turns every digit on the page. **Human**, a
+  product decision.
+- #4: after the OCR worker fails to load, _retry_ hangs. `auto-pilot`.
 - #5: one unreadable image in a batch stops every page after it. `auto-pilot`.
 
 </Scene>
@@ -244,67 +209,50 @@ Take one auto-pilot card, do it, and write the result on the card.
 Follow CLAUDE.md: run the tests, one commit for the card.
 ```
 
-Keep **Use the Kanban board** ticked this time: each run gets the open `auto-pilot` cards and how to
-take one. A card tagged `human` is never handed out.
+Keep **Use the Kanban board** ticked: each run gets the open `auto-pilot` cards. A card tagged
+`human` is never handed out.
 
 </Scene>
 
 <Scene title="Every five minutes" bar="127.0.0.1:7420/cron" image={fixWhen} alt="New cron job, step 3: every 5 minutes">
 
-**Every few minutes** → 5. Each run takes one card, and a run that finds none ends at once. On a real
-project, every hour or every night suits better: you read the results in the morning.
+**Every few minutes** → 5. A run that finds no card ends at once. On a real project, every hour or
+night suits better.
 
 </Scene>
 
 <Scene title="Two jobs, one project" bar="127.0.0.1:7420/cron" image={cronList} alt="The project's cron jobs: Find bugs (weekdays 09:00) and Fix bugs (every 5 minutes, with the board), both on">
 
-**Turn off** stops a job and keeps it; **Edit** changes it. The **Calendar** shows when each one runs
-next.
+**Turn off** stops a job and keeps it. The **Calendar** shows when each runs next.
 
 </Scene>
 
 <Scene title="Watch: the board and the app" bar="127.0.0.1:7420/board | localhost:4200" images={[watchBoard, watchDev]} alt="Left, the board: #5 in Doing, #4 and #2 in Done; right, the app with a picked page and the new clear-all button">
 
-Keep the board on one side and the dev server (`bun run dev`) on the other. Each run moves its card
-to **Doing**, then to **Done** with a comment, or to **Review** with a question. The dev server
-reloads with the fix. Here #4 is done, #5 is in progress, and the app already has the **ล้างทั้งหมด**
-(clear all) button that card #2 asked for.
+Keep the board beside the dev server (`bun run dev`). Each run moves its card to **Doing**, then to
+**Done** with a comment, or to **Review** with a question. Here #4 is done, #5 is in progress, and the
+app has the **ล้างทั้งหมด** (clear all) button that card #2 asked for.
 
 </Scene>
 
 <Scene title="What it wrote on the card" bar="127.0.0.1:7420/board/ocr-openthai-web-demo" image={cardDone} alt="Card #2 done: the agent's comment with what changed, what it decided, and the tests it ran">
 
-Open a card to see what was done. On #2 the agent wrote the commit, the files it changed, what it
-decided on its own (and why), and what it ran: `bun run test` 89/89, typecheck, lint, format. A card
-in **Review** waits for you there, with the reason. Approve it, or send it back with a note for the
-next run.
+On #2 the agent wrote the commit, the files, what it decided and why, and what it ran:
+`bun run test` 89/89, typecheck, lint, format. A card in **Review** waits there with its reason.
+Approve it, or send it back with a note for the next run.
 
 </Scene>
 
 <Scene title="The commits" bar="~/code/ocr-openthai-web-demo" alt="git log: one commit for each card" terminal={`
-$ git log --oneline -6
+$ git log --oneline -3
 ec79d8d fix(web): keep reading the other pages when one fails (#5)
 7fe8782 fix(web): add a clear-all button to the scan page (#2)
 0a871cc fix(web): start a new OCR worker after one fails, so retry works (#4)
-5f56f89 chore: name the skill add-card, clear of the global add-task
-3a41f7f chore: work from the kammacron board (MCP, add-task skill, CLAUDE.md)
-9f9f285 docs: update README screenshot to the multi-page scan page
-$ git diff --stat 9f9f285 -- apps
- apps/web/src/app/core/ocr/ocr.service.spec.ts   |  97 +++++++++
- apps/web/src/app/core/ocr/ocr.service.ts        |   4 +
- apps/web/src/app/modules/scan/scan.page.html    |   9 +-
- apps/web/src/app/modules/scan/scan.page.spec.ts | 271 ++++++++++++++++++++++++
- apps/web/src/app/modules/scan/scan.page.ts      |  60 ++++--
- 5 files changed, 427 insertions(+), 14 deletions(-)
 `}>
 
-One commit per card, on the branch you were on, unpushed, as `CLAUDE.md` asked, each with its tests.
-Read them, then push.
-
-In total: one hunting run and three fixing runs, 15 minutes from the first hunt to the last fix,
-$2.10 in API terms. Card #3 waits for a person. The fixer also filed #6 and #7, two things it noticed
-and left alone, untagged, for you to look at. When you have seen enough, **Turn off** the jobs, or
-set a pace you like.
+One commit per card, unpushed, each with its tests. In total: one hunting run and three fixing runs,
+15 minutes, $2.10 in API terms. Card #3 waits for a person. The fixer also filed #6 and #7, things it
+noticed and left alone. When you have seen enough, **Turn off** the jobs.
 
 </Scene>
 

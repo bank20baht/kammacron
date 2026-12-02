@@ -3,15 +3,15 @@ title: HTTP API
 description: The REST API under /api, its OpenAPI document, and authentication.
 ---
 
-Everything the web app does goes through the HTTP API under `/api`. The OpenAPI document is at `/openapi/json`.
+The web app uses the HTTP API under `/api`. The OpenAPI document is at `/openapi/json`.
 
-Every request needs the API token as `Authorization: Bearer <token>` (`kammacron token` shows it) or the web session's cookie. `kammacron open` signs a browser on this machine in with a one-time code; otherwise it asks for the token once.
+Every request needs the API token as `Authorization: Bearer <token>` (`kammacron token` shows it) or the web session's cookie. `kammacron open` signs a local browser in with a one-time code; other browsers ask for the token once.
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7420/api/cards?project_id=1
 ```
 
-Card writes accept an `Idempotency-Key` header, so a retried request does not create a card twice.
+Card writes accept an `Idempotency-Key` header, which stops a retry from creating a card twice.
 
 A cron job runs exactly one of `command`, `playbook` or `agent` (`claude` or `codex`, with a `prompt`), on a `cron` expression or every `interval_minutes`:
 

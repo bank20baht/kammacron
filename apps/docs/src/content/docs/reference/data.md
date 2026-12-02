@@ -3,28 +3,28 @@ title: Data on disk
 description: What lives in ~/.kammacron.
 ---
 
-| Path           | What it holds                                                     |
-| -------------- | ----------------------------------------------------------------- |
-| `db/`          | The PGlite database (unless `DATABASE_URL` points at Postgres)    |
-| `secrets.json` | The API token and the session secret; mode 600                    |
-| `files/`       | Images attached to cards                                          |
-| `logs/`        | The server log, and one `.jsonl` per run (`logs/runs/<id>.jsonl`) |
-| `mcp/`         | The MCP config each run is given                                  |
-| `runs/`        | A folder per run going (the card file, its images); gone after it |
+| Path           | What it holds                                                 |
+| -------------- | ------------------------------------------------------------- |
+| `db/`          | PGlite database (unless `DATABASE_URL` is set)                |
+| `secrets.json` | API token and session secret; mode 600                        |
+| `files/`       | Card images                                                   |
+| `logs/`        | Server log; one `logs/runs/<id>.jsonl` per run                |
+| `mcp/`         | MCP config given to each run                                  |
+| `runs/`        | One folder per running run (card file, images); gone after it |
 
 ## How long it is kept
 
-Once a day, housekeeping removes whatever is past its length, set under **Settings → Data** (each can be 7, 14, 30, 90 or 180 days, a year, or **Keep until I remove it**). **Clean now** runs it at once. Picking a shorter length shows how much would go before you save.
+Housekeeping runs once a day and removes what is past its length, set under **Settings → Data** (7, 14, 30, 90 or 180 days, a year, or **Keep until I remove it**). **Clean now** runs it at once.
 
-| Kind                  | Default  | What goes                                                                                           |
-| --------------------- | -------- | --------------------------------------------------------------------------------------------------- |
-| Run logs              | 30 days  | Each run's events (its timeline) and its `logs/runs/<id>.jsonl`                                     |
-| Step output           | 90 days  | The end of what each step printed                                                                   |
-| Runs                  | 1 year   | The runs themselves: status, times, cost, summary (what Stats counts). A running one never goes     |
-| Archive done cards    | 14 days  | A card done this long is archived: off the board, but it can be brought back                        |
-| Remove archived cards | 180 days | An archived card, with its comments and attachments; the runs that worked it stay, without the card |
-| Read alerts           | 30 days  | Alerts you have read                                                                                |
+| Kind                  | Default  | What goes                                                             |
+| --------------------- | -------- | --------------------------------------------------------------------- |
+| Run logs              | 30 days  | Run events and its `.jsonl`                                           |
+| Step output           | 90 days  | The end of each step's output                                         |
+| Runs                  | 1 year   | Status, times, cost, summary (what Stats counts); a running one stays |
+| Archive done cards    | 14 days  | Done this long: archived (off the board, restorable)                  |
+| Remove archived cards | 180 days | The card with its comments and attachments; its runs stay             |
+| Read alerts           | 30 days  | Alerts you have read                                                  |
 
-The days count from when a card reached done (moved back, its clock stops) or was archived, not from its last edit. Images no card refers to go with each housekeeping too.
+Days count from when a card reached done (moving it back stops the clock) or was archived. Unreferenced images go too.
 
-Projects, cron jobs, playbooks and settings are never removed on their own. Only you remove them, from the web app: a cron job's **Remove** (turning it off keeps it), and a project's **Settings → Advanced → Remove project**, which asks you to type its name and takes its cards, runs, cron jobs and log files with it. None of these is an MCP tool. An agent can archive a card but never remove anything.
+Projects, cron jobs, playbooks and settings are never removed on their own. You remove them in the web app: a cron job's **Remove** (turning it off keeps it), and a project's **Settings → Advanced → Remove project**, which asks for its name and takes its cards, runs, cron jobs and log files with it. No MCP tool removes anything; an agent can archive a card.

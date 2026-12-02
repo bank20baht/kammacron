@@ -9,7 +9,7 @@ kammacron <command> [options]
 
 | Command                                 | What it does                                                                                               |
 | --------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `setup`                                 | Install the service, wait until it answers, open the web app. `--port`, `--data-dir`; safe to run again    |
+| `setup`                                 | Install the service, wait until it answers, open the web app. `--port`, `--data-dir`. Safe to run again    |
 | `start`                                 | Run in the foreground. `--port` (7420), `--host` (127.0.0.1), `--data-dir` (`~/.kammacron`), `--no-worker` |
 | `open`                                  | Open the web app in the browser                                                                            |
 | `status`                                | Is it running, on which port, paused or not, the run going, how many cards wait for review                 |

@@ -3,9 +3,7 @@ title: HTTP API
 description: The REST API under /api, its OpenAPI document, and authentication.
 ---
 
-Everything the web app does goes through the HTTP API under `/api`.
-
-- **OpenAPI document:** `/openapi/json`
+Everything the web app does goes through the HTTP API under `/api`. The OpenAPI document is at `/openapi/json`.
 
 Every request needs the API token as `Authorization: Bearer <token>` (`kammacron token` shows it) or the web session's cookie. `kammacron open` signs a browser on this machine in with a one-time code; otherwise it asks for the token once.
 
@@ -23,4 +21,4 @@ curl -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
   http://127.0.0.1:7420/api/projects/1/schedules
 ```
 
-The routes marked as tools are also served over MCP: see [agents and MCP](/guides/mcp/).
+The routes marked as tools are also served over MCP (see [agents and MCP](/guides/mcp/)).

@@ -8,15 +8,15 @@ import { Steps, Aside } from '@astrojs/starlight/components'
 
 <Steps>
 
-1. **Project.** **Settings → Projects → Add project** (or **Add a project** on the welcome page) asks three things: the **directory** (any folder, say `~/ops`; the name is filled in from it), what agents may do there (watch or autopilot, the Bash commands they may run beyond editing and git, web tools), and, when Claude or Codex is on this machine, a first cron job from a template. Turn **Run this project on its schedule** on in its settings if you want the project's worker to take cards on its own; cron jobs run without it.
+1. **Project.** **Settings → Projects → Add project** (or **Add a project** on the welcome page) asks for three things: the **directory** (any folder, say `~/ops`; the name is filled in from it), what agents may do there (watch or autopilot, the Bash commands they may run beyond editing and git, web tools), and, when Claude or Codex is on this machine, a first cron job from a template. Turn **Run this project on its schedule** on in its settings if you want the project's worker to take cards on its own. Cron jobs run without it.
 
-2. **A cron job with a command.** Open **Cron jobs** in the navigator and **Add cron job**: give it a name and pick **Command** under **Who does it**, then the command, then **When** like an alarm clock (a time and the days, every N minutes, every hour, or a custom cron).
+2. **A cron job with a command.** Open **Cron jobs** in the navigator and **Add cron job**. Give it a name, pick **Command** under **Who does it**, enter the command, then set **When** like an alarm clock (a time and the days, every N minutes, every hour, or a custom cron).
 
    ```sh
    curl -fsS --max-time 10 https://example.com/health
    ```
 
-   While it passes, nothing happens. When it fails you get one card and one notification (desktop, or the webhook in **Settings**); later failures are added to the card until it is done. **Run now** starts a round straight away.
+   While it passes, nothing happens. When it fails you get one card and one notification (desktop, or the webhook in **Settings**). Later failures are added to the card until it is done. **Run now** starts a round straight away.
 
 3. **More than one command.** The project's **Playbook** runs several in order, and a schedule can run a playbook instead of a command. See [playbooks](/guides/playbook/).
 
@@ -30,7 +30,7 @@ Run `claude` or `codex` once on this machine, as the user kammacron runs as, and
 
 1. **Cards for agents.** On the board, make cards with owner **Auto pilot** (it adds the `auto-pilot` tag): reversible work with a clear done condition.
 
-2. **A cron job with an agent.** On **Cron jobs**, **Add cron job**: give it a name, pick **Codex** (or Claude), and write a prompt such as:
+2. **A cron job with an agent.** On **Cron jobs**, **Add cron job**. Give it a name, pick **Codex** (or Claude), and write a prompt such as:
 
    ```text
    Take one auto-pilot card, do it, and write the result on the card.
@@ -40,7 +40,7 @@ Run `claude` or `codex` once on this machine, as the user kammacron runs as, and
 
 </Steps>
 
-A card tagged `auto-pilot` is also worked by the project's playbook when the project's worker is on (a new project's playbook is one Claude step). To have a failing command's card fixed that way, put `auto-pilot` in the job's **Tags of that card**. More in [cron jobs](/guides/schedules/).
+The project's playbook also works a card tagged `auto-pilot` when the project's worker is on (a new project's playbook is one Claude step). To have a failing command's card fixed that way, put `auto-pilot` in the job's **Tags of that card**. More in [cron jobs](/guides/schedules/).
 
 <Aside>
   Project instructions can live in the directory (`CLAUDE.md`, `.claude-worker/prompt.md`) and in
@@ -49,4 +49,4 @@ A card tagged `auto-pilot` is also worked by the project's playbook when the pro
 
 To add cards from Claude Code instead, see [agents and MCP](/guides/mcp/).
 
-All of it on a real repository, with pictures of every step: [a real project, start to finish](/start/walkthrough/).
+For all of it on a real repository, with pictures of every step, see [a real project, start to finish](/start/walkthrough/).

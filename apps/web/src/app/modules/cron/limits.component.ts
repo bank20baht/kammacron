@@ -7,7 +7,8 @@ import {
   signal,
 } from '@angular/core'
 import { BAHT_UI } from '@20baht/angular'
-import type { MeterMarker } from '@20baht/ui'
+import { BAHT_DASHBOARD } from '@20baht/angular/dashboard'
+import type { MeterMarker } from '@20baht/dashboard/element'
 import { Api } from '@kammacron/kit'
 import { firstValueFrom } from 'rxjs'
 
@@ -16,9 +17,9 @@ import { ago, stamp } from '../../shared/format'
 import { paceAllowance, WEEK_MINUTES } from '../../shared/pace'
 
 // the elements this component's template draws: they arrive with it (see src/elements.ts)
+import '@20baht/dashboard/components/meter'
 import '@20baht/ui/components/card'
 import '@20baht/ui/components/icon'
-import '@20baht/ui/components/meter'
 
 type LimitWindow = { key: string; minutes: number; used: number; resets_at: string | null }
 type AgentLimits = {
@@ -51,7 +52,7 @@ const REFRESH_MS = 60_000
  */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [BAHT_UI],
+  imports: [BAHT_UI, BAHT_DASHBOARD],
   selector: 'web-usage-limits',
   styles: `
     :host {

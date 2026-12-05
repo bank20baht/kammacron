@@ -9,9 +9,8 @@ export default knip({
   ignoreDependencies: [
     // Angular's compiler emits tslib helpers (importHelpers).
     'tslib',
-    // Optional peers of @20baht/ui, which imports them on demand (date and markdown fields).
+    // Optional peers of @20baht/ui, which imports them on demand (markdown fields).
     'dompurify',
-    'flatpickr',
     'marked',
     // apps/docs: Astro's image service, and fonts named only as CSS paths in astro.config.mjs
     'sharp',

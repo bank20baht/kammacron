@@ -1,5 +1,5 @@
 import { TestBed, type ComponentFixture } from '@angular/core/testing'
-import type { BahtMeter } from '@20baht/ui'
+import type { BahtMeter } from '@20baht/dashboard/element'
 import { Api } from '@kammacron/kit'
 import { of } from 'rxjs'
 

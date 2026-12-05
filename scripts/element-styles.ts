@@ -1,7 +1,8 @@
 /**
  * Writes `apps/web/src/elements.css`: the stylesheets of the <baht-*> elements the app registers
  * (the shell's in `elements.ts`, a page's in its own component), and no others, in the order
- * `@20baht/ui` says to link them. Run it after a component imports a new element
+ * `@20baht/ui` says to link them, and `@20baht/dashboard`'s one sheet after the tokens when a
+ * component imports a chart from it. Run it after a component imports a new element
  * (`bun run styles`); `bun run styles:check` (in `check:fast`) fails when the file
  * is behind.
  */
@@ -34,6 +35,9 @@ const registered = [
   ),
 ]
 
+// the charts are @20baht/dashboard's: one sheet for all of them, linked after the ui tokens
+const charts = /(?:import|from) '@20baht\/dashboard\/components\/[\w-]+'/.test(sources.join('\n'))
+
 const unknown = registered.filter((name) => !(name in index.elements))
 if (unknown.length > 0)
   throw new Error(`@20baht/ui has no stylesheet list for: ${unknown.join(', ')}`)
@@ -47,6 +51,7 @@ const css = [
   ' * The styles of the elements this app registers, in the order @20baht/ui links them.',
   ' */',
   "@import '@20baht/ui/css/tokens.css';",
+  ...(charts ? ["@import '@20baht/dashboard/dashboard.css';"] : []),
   ...sheets.map((name) => `@import '@20baht/ui/css/components/${name}.css';`),
   '',
 ].join('\n')

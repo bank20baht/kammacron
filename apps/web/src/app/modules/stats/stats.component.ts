@@ -7,7 +7,9 @@ import {
   signal,
 } from '@angular/core'
 import { BAHT_UI } from '@20baht/angular'
-import type { ChartSeries, ColumnMap } from '@20baht/ui'
+import { BAHT_DASHBOARD } from '@20baht/angular/dashboard'
+import type { ChartSeries } from '@20baht/dashboard'
+import type { ColumnMap } from '@20baht/ui'
 import { Api, describeError } from '@kammacron/kit'
 import { firstValueFrom } from 'rxjs'
 
@@ -16,14 +18,14 @@ import { currentLocale, I18n, type Translate } from '../../core/i18n/i18n.servic
 import { cost } from '../../shared/format'
 
 // the elements this component's template draws: they arrive with it (see src/elements.ts)
+import '@20baht/dashboard/components/bar-chart'
+import '@20baht/dashboard/components/line-chart'
+import '@20baht/dashboard/components/stat'
 import '@20baht/ui/components/alert'
-import '@20baht/ui/components/bar-chart'
 import '@20baht/ui/components/card'
 import '@20baht/ui/components/error-state'
-import '@20baht/ui/components/line-chart'
 import '@20baht/ui/components/page-header'
 import '@20baht/ui/components/skeleton'
-import '@20baht/ui/components/stat'
 import '@20baht/ui/components/table'
 import '@20baht/ui/components/tabs'
 
@@ -44,7 +46,7 @@ const OUTCOME = { done: '#1f7a4d', review: '#c98a00', failed: '#c8202f' } as con
 /** What the worker did, week by week: done, handed back, failed, and what it cost. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IllustratedCardComponent, BAHT_UI],
+  imports: [IllustratedCardComponent, BAHT_UI, BAHT_DASHBOARD],
   selector: 'web-stats',
   styles: `
     .stats {

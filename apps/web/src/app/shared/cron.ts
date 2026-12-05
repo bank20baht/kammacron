@@ -106,19 +106,17 @@ export const every = (t: Translate, minutes: number): string => {
   return t('calendar.every.minutes', { count: minutes })
 }
 
-/** A time a command schedule ran, as `GET /api/calendar` lists it. */
-export type CommandRun = {
-  id: number
+/** A day a command or URL job ran on, as `GET /api/calendar` counts it. */
+export type CommandDay = {
   schedule_id: number
   project_id: number
-  status: 'running' | 'succeeded' | 'failed' | 'stale'
-  /** The server's instants: an ISO string over the wire, a Date once the client has read it. */
-  started_at: string | Date
-  ended_at: string | Date | null
-  exit_code: number | null
+  /** The instant the day began for the viewer: the range's start plus whole days. */
+  day_start: string | Date
+  count: number
+  failed: number
 }
 
-/** A day on which one command ran often: shown as one line, not a mark each. */
+/** A day on which one job ran often: shown as one line, not a mark each. */
 export type RunDay = {
   schedule_id: number
   project_id: number
@@ -127,36 +125,21 @@ export type RunDay = {
   failed: number
 }
 
-/** A day with more runs than this is folded into one line. */
+/** A day with more runs than this is one line; the server sends each time of the quieter days. */
 const FEW_RUNS = 6
 
 /**
- * Command runs for the calendar: a schedule's day with more than `few` runs becomes one summary
- * (how many ran, how many failed), any other day keeps each run as it is.
+ * The busy days of the calendar: a job's day with more than `few` runs, as one summary (how many
+ * ran, how many failed). Noon of the day names it, so an hour's clock change inside the range
+ * cannot move it to the day before.
  */
-export const foldCommandRuns = (
-  runs: readonly CommandRun[],
-  few = FEW_RUNS,
-): { days: RunDay[]; each: CommandRun[] } => {
-  const groups = new Map<string, CommandRun[]>()
-  for (const run of runs) {
-    const key = `${String(run.schedule_id)}@${dayKey(new Date(run.started_at))}`
-    groups.set(key, [...(groups.get(key) ?? []), run])
-  }
-  const days: RunDay[] = []
-  const each: CommandRun[] = []
-  for (const [key, list] of groups) {
-    const [first] = list
-    if (!first) continue
-    if (list.length <= few) each.push(...list)
-    else
-      days.push({
-        schedule_id: first.schedule_id,
-        project_id: first.project_id,
-        day: key.slice(key.indexOf('@') + 1),
-        count: list.length,
-        failed: list.filter((r) => r.status === 'failed').length,
-      })
-  }
-  return { days, each }
-}
+export const busyDays = (days: readonly CommandDay[], few = FEW_RUNS): RunDay[] =>
+  days
+    .filter((d) => d.count > few)
+    .map((d) => ({
+      schedule_id: d.schedule_id,
+      project_id: d.project_id,
+      day: dayKey(new Date(new Date(d.day_start).getTime() + 12 * 3_600_000)),
+      count: d.count,
+      failed: d.failed,
+    }))

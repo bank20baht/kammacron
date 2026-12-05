@@ -21,6 +21,7 @@ import {
   runEvents,
   runSteps,
   runs,
+  scheduleRuns,
   schedules,
   schema,
   settings,
@@ -85,6 +86,7 @@ const LIVE_TABLES = [
   { table: attachments, scope: [attachments.card_id] },
   { table: alerts },
   { table: schedules },
+  { table: scheduleRuns, scope: [scheduleRuns.schedule_id] },
 ]
 
 /**

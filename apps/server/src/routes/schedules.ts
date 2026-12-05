@@ -2,7 +2,7 @@ import { liveMacro, liveRoute } from '@20baht/live/elysia'
 import { Elysia, t } from 'elysia'
 
 import type { AppContext } from '../context'
-import { AGENTS } from '../db/schema'
+import { AGENTS, OVERLAPS } from '../db/schema'
 import { runService } from '../effect/run'
 import { scheduleService } from '../services/schedules'
 import { idParams, oneOf } from './params'
@@ -13,6 +13,21 @@ const Id = idParams()
 const scheduleFields = {
   name: t.String({ minLength: 1, maxLength: 120 }),
   command: t.Nullable(t.String({ minLength: 1 })),
+  url: t.Nullable(
+    t.String({
+      minLength: 1,
+      maxLength: 2000,
+      description:
+        'Fetch this http(s) URL instead of running a command: an unexpected status fails, as a command does',
+    }),
+  ),
+  expect_status: t.Nullable(
+    t.Integer({
+      minimum: 100,
+      maximum: 599,
+      description: 'The status the URL must answer with; null: any from 200 to 399',
+    }),
+  ),
   playbook: t.Nullable(
     t.String({ minLength: 1, description: 'Run this playbook instead of a command' }),
   ),
@@ -41,6 +56,29 @@ const scheduleFields = {
     }),
   ),
   interval_minutes: t.Integer({ minimum: 5, maximum: 7 * 24 * 60 }),
+  timezone: t.Nullable(
+    t.String({
+      minLength: 1,
+      maxLength: 64,
+      description: "The IANA zone cron is read in (Asia/Bangkok); null: the server's own",
+    }),
+  ),
+  timeout_minutes: t.Nullable(
+    t.Integer({
+      minimum: 1,
+      maximum: 24 * 60,
+      description: 'A command is ended after this long; null: 30 minutes (a URL: 30 seconds)',
+    }),
+  ),
+  retries: t.Integer({
+    minimum: 0,
+    maximum: 5,
+    description: 'How many more times a failing command or URL is tried before it counts as failed',
+  }),
+  overlap: oneOf(OVERLAPS, {
+    description:
+      'A command or URL still going at its next time: skip that time, queue it, or run in parallel',
+  }),
   card_tags: t.Array(t.String()),
   enabled: t.Boolean(),
 }
@@ -95,6 +133,45 @@ export const scheduleRoutes = (ctx: AppContext) =>
         params: Id,
         body: t.Partial(t.Object(scheduleFields)),
         detail: { operationId: 'update_schedule', summary: 'Change or turn off a schedule' },
+      },
+    )
+    .get(
+      '/schedules/:id/runs',
+      ({ params, query }) =>
+        runService(scheduleService.runs(ctx.db, Number(params.id), query.limit ?? 50)),
+      {
+        params: Id,
+        query: t.Object({ limit: t.Optional(t.Numeric({ minimum: 1, maximum: 500 })) }),
+        live: liveRoute(ctx.live, {
+          topics: ({ params }) => [`schedule_runs@schedule_id=${params['id'] ?? ''}`],
+          key: 'id',
+        }),
+        detail: {
+          operationId: 'list_schedule_runs',
+          summary:
+            'The times a command or URL cron job ran, newest first: how each ended, how long it took and the end of what it printed',
+          mcp: true,
+        },
+      },
+    )
+    // a person's to do: neither is an MCP tool
+    .post(
+      '/schedules/:id/run-now',
+      ({ params }) => runService(scheduleService.runNow(ctx, Number(params.id))),
+      {
+        params: Id,
+        detail: { operationId: 'run_schedule_now', summary: 'Run this cron job now' },
+      },
+    )
+    .post(
+      '/schedules/:id/stop',
+      ({ params }) => runService(scheduleService.stop(ctx, Number(params.id))),
+      {
+        params: Id,
+        detail: {
+          operationId: 'stop_schedule',
+          summary: 'Stop a command or URL check that is going now',
+        },
       },
     )
     // a person's to do, never an agent's: not an MCP tool

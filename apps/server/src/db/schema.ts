@@ -355,6 +355,8 @@ export const alerts = pgTable(
  * playbook (a card each time, which the worker runs), or an agent (Claude or Codex with the
  * schedule's own prompt, in the project directory, with the board's MCP tools).
  */
+export const OVERLAPS = ['skip', 'queue', 'parallel'] as const
+
 export const schedules = pgTable('schedules', {
   id: serial('id').primaryKey(),
   project_id: integer('project_id')
@@ -365,6 +367,10 @@ export const schedules = pgTable('schedules', {
   command: text('command'),
   /** A playbook to run on the interval: each time, a card tagged `playbook:<name>` the worker runs. */
   playbook: text('playbook'),
+  /** A URL to fetch: an answer other than the one expected opens a card, as a failing command does. */
+  url: text('url'),
+  /** The status a URL must answer with; null: any from 200 to 399. */
+  expect_status: integer('expect_status'),
   /** An agent to run with `prompt`. */
   agent: text('agent', { enum: AGENTS }),
   prompt: text('prompt'),
@@ -380,6 +386,16 @@ export const schedules = pgTable('schedules', {
   /** When it runs: a 5-field cron expression (local time), or null for every `interval_minutes`. */
   cron: text('cron'),
   interval_minutes: integer('interval_minutes').notNull().default(1440),
+  /** The IANA zone `cron` is read in (`Asia/Bangkok`); null: the server's own. */
+  timezone: text('timezone'),
+  /** How long a command may take before it is ended; null: 30 minutes. */
+  timeout_minutes: integer('timeout_minutes'),
+  /** How many more times a failing command or URL is tried before the time counts as failed. */
+  retries: integer('retries').notNull().default(0),
+  /** A command or URL still going when its next time comes: that time is skipped, waits, or runs beside it. */
+  overlap: text('overlap', { enum: OVERLAPS }).notNull().default('skip'),
+  /** How many times in a row a command or URL has failed; 0 while it passes. */
+  fail_streak: integer('fail_streak').notNull().default(0),
   next_run_at: timestamp('next_run_at', { withTimezone: true }),
   last_run_at: timestamp('last_run_at', { withTimezone: true }),
   last_exit_code: integer('last_exit_code'),
@@ -395,9 +411,19 @@ export const schedules = pgTable('schedules', {
 })
 
 /**
- * One time a command schedule ran: what the calendar draws for it, since a command keeps only its
- * last result on the schedule. `running` rows left by a process that stopped become `stale`.
+ * One time a command or URL schedule ran (or was skipped, the last one still going): what the
+ * calendar and the job's history draw. `running` rows left by a process that stopped become `stale`.
  */
+export const SCHEDULE_RUN_STATUSES = [
+  'running',
+  'succeeded',
+  'failed',
+  'timed_out',
+  'stopped',
+  'skipped',
+  'stale',
+] as const
+
 export const scheduleRuns = pgTable(
   'schedule_runs',
   {
@@ -408,14 +434,23 @@ export const scheduleRuns = pgTable(
     project_id: integer('project_id')
       .notNull()
       .references(() => projects.id, { onDelete: 'cascade' }),
-    status: text('status', { enum: ['running', 'succeeded', 'failed', 'stale'] })
-      .notNull()
-      .default('running'),
+    status: text('status', { enum: SCHEDULE_RUN_STATUSES }).notNull().default('running'),
     started_at: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
     ended_at: timestamp('ended_at', { withTimezone: true }),
     exit_code: integer('exit_code'),
+    /** The end of what it printed (redacted), or what a URL answered. */
+    output: text('output'),
+    /** How many times it was tried (1 without retries). */
+    attempts: integer('attempts').notNull().default(1),
+    /** The status a URL answered with; null for a command, or when nothing answered. */
+    http_status: integer('http_status'),
+    /** How long the last try took. */
+    duration_ms: integer('duration_ms'),
   },
-  (t) => [index('schedule_runs_started').on(t.started_at)],
+  (t) => [
+    index('schedule_runs_started').on(t.started_at),
+    index('schedule_runs_schedule').on(t.schedule_id, t.started_at),
+  ],
 )
 
 /** `@20baht/elysia-oauth-provider`'s storage: one key-value table, with expiry. */

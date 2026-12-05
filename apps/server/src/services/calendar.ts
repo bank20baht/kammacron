@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, lt } from 'drizzle-orm'
+import { and, asc, eq, gte, lt, lte, ne, sql } from 'drizzle-orm'
 import { Effect } from 'effect'
 
 import type { Db } from '../db'
@@ -77,6 +77,7 @@ const workerJob = (p: ProjectRow, off: string | null): CronJob => ({
 /** What a schedule runs, in a line. */
 const whatRuns = (s: ScheduleRow) => {
   if (s.agent) return `${s.agent}: ${(s.prompt ?? '').trim().split('\n')[0]?.slice(0, 120) ?? ''}`
+  if (s.url) return `GET ${s.url}`
   return s.command ?? `playbook ${s.playbook ?? ''}`
 }
 
@@ -100,9 +101,14 @@ const scheduleJob = (
   cron: s.cron,
   times:
     s.cron && range && !off
-      ? cronTimes(s.cron, new Date(Math.max(range.from.getTime(), Date.now())), range.to).map((d) =>
-          d.toISOString(),
-        )
+      ? cronTimes(
+          s.cron,
+          new Date(Math.max(range.from.getTime(), Date.now())),
+          range.to,
+          undefined,
+          undefined,
+          s.timezone,
+        ).map((d) => d.toISOString())
       : null,
   next_at: off ? null : (iso(s.next_run_at) ?? new Date().toISOString()),
   last_at: iso(s.last_run_at),
@@ -186,12 +192,49 @@ const runsBetween = (db: Db, from: Date, to: Date) =>
     .orderBy(asc(runs.started_at))
     .limit(1000)
 
+/** A schedule's day with more runs than this is one line in the calendar, not a mark each. */
+const FEW_RUNS = 6
+
+/** Which day of the range a time falls on: whole days since `from` (the viewer's local midnight). */
+const dayOf = (from: Date) =>
+  // whole seconds and milliseconds as written, not a division: a time on the stroke of a day stays in it
+  sql<number>`floor((extract(epoch from ${scheduleRuns.started_at}) - ${sql.raw((from.getTime() / 1000).toFixed(3))}) / 86400)::int`
+/** Times that ran: one skipped because the last was still going is in the job's history only. */
+const ranBetween = (from: Date, to: Date) =>
+  and(
+    gte(scheduleRuns.started_at, from),
+    lt(scheduleRuns.started_at, to),
+    ne(scheduleRuns.status, 'skipped'),
+  )
+
 /**
- * The times command schedules ran between two instants, oldest first. A frequent command is many
- * rows a day; the page folds them into a line a day, so the cap is the most a month of it holds.
+ * The days command and URL jobs ran on, counted in the database: a job every minute is 43,000
+ * times a month, which the page neither needs nor should be sent. `day_start` is `from` plus whole
+ * days.
  */
-const commandRunsBetween = (db: Db, from: Date, to: Date) =>
-  db
+const commandDaysBetween = async (db: Db, from: Date, to: Date) => {
+  const day = dayOf(from)
+  const rows = await db
+    .select({
+      schedule_id: scheduleRuns.schedule_id,
+      project_id: scheduleRuns.project_id,
+      day,
+      count: sql<number>`count(*)::int`,
+      failed: sql<number>`count(*) filter (where ${scheduleRuns.status} in ('failed', 'timed_out'))::int`,
+    })
+    .from(scheduleRuns)
+    .where(ranBetween(from, to))
+    .groupBy(scheduleRuns.schedule_id, scheduleRuns.project_id, sql`3`)
+    .orderBy(sql`3`, scheduleRuns.schedule_id)
+  return rows.map(({ day: index, ...row }) => ({
+    ...row,
+    day_start: new Date(from.getTime() + index * 86_400_000).toISOString(),
+  }))
+}
+
+/** Each time of the quiet days (a schedule's day of at most `FEW_RUNS` times), oldest first. */
+const commandRunsBetween = (db: Db, from: Date, to: Date) => {
+  const numbered = db
     .select({
       id: scheduleRuns.id,
       schedule_id: scheduleRuns.schedule_id,
@@ -200,11 +243,28 @@ const commandRunsBetween = (db: Db, from: Date, to: Date) =>
       started_at: scheduleRuns.started_at,
       ended_at: scheduleRuns.ended_at,
       exit_code: scheduleRuns.exit_code,
+      in_day:
+        sql<number>`count(*) over (partition by ${scheduleRuns.schedule_id}, ${dayOf(from)})`.as(
+          'in_day',
+        ),
     })
     .from(scheduleRuns)
-    .where(and(gte(scheduleRuns.started_at, from), lt(scheduleRuns.started_at, to)))
-    .orderBy(asc(scheduleRuns.started_at))
-    .limit(20_000)
+    .where(ranBetween(from, to))
+    .as('numbered')
+  return db
+    .select({
+      id: numbered.id,
+      schedule_id: numbered.schedule_id,
+      project_id: numbered.project_id,
+      status: numbered.status,
+      started_at: numbered.started_at,
+      ended_at: numbered.ended_at,
+      exit_code: numbered.exit_code,
+    })
+    .from(numbered)
+    .where(lte(numbered.in_day, FEW_RUNS))
+    .orderBy(asc(numbered.started_at))
+}
 
 const MAX_RANGE_MS = 62 * 86_400_000
 
@@ -223,7 +283,8 @@ export const calendarService = {
       const loop = yield* Effect.promise(loopStatus)
       const jobs = yield* Effect.promise(() => listCronJobs(db, loop, { from, to }))
       const history = yield* Effect.promise(async () => runsBetween(db, from, to))
+      const days = yield* Effect.promise(() => commandDaysBetween(db, from, to))
       const commands = yield* Effect.promise(async () => commandRunsBetween(db, from, to))
-      return { jobs, runs: history, command_runs: commands }
+      return { jobs, runs: history, command_days: days, command_runs: commands }
     }),
 }

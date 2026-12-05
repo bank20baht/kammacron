@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
 import { eq } from 'drizzle-orm'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { scheduleRuns, schedules } from '../src/db/schema'
+import { cards, comments, scheduleRuns, schedules } from '../src/db/schema'
 import { must, testApp, type TestApp } from './helpers'
 
 const project = (t: TestApp) =>
@@ -66,7 +66,7 @@ test('a previously saved cron job wakes the worker when its timer becomes due', 
   }
 })
 
-test('a job added while its project is busy runs as soon as the active round completes', async () => {
+test('a command does not wait for another of its project that is still going', async () => {
   const t = await testApp({ worker: true })
   const release = join(t.dataDir, 'release')
   try {
@@ -83,14 +83,12 @@ test('a job added while its project is busy runs as soon as the active round com
     await waitForRun(t, first.id, (row) => row.last_run_at !== null)
 
     const second = await schedule(t, id, 'Added while busy', new Date())
-    await scheduler.tick()
-    const [waiting] = await t.ctx.db.select().from(schedules).where(eq(schedules.id, second.id))
-    expect(must(waiting).last_run_at).toBeNull()
+    await waitForRun(t, second.id)
+    const [busy] = await t.ctx.db.select().from(schedules).where(eq(schedules.id, first.id))
+    expect(must(busy).last_result).toBe('running')
 
     await writeFile(release, '')
-    await waitForRun(t, second.id)
-    const [finished] = await t.ctx.db.select().from(schedules).where(eq(schedules.id, first.id))
-    expect(must(finished).last_exit_code).toBe(0)
+    await waitForRun(t, first.id)
   } finally {
     try {
       await writeFile(release, '')
@@ -148,7 +146,16 @@ test('every time a command runs is kept, with how it ended, and the calendar lis
     const to = new Date(Date.now() + 60_000).toISOString()
     const cal = await t.json<{
       command_runs: { schedule_id: number; status: string; exit_code: number | null }[]
+      command_days: { schedule_id: number; count: number; failed: number; day_start: string }[]
     }>('GET', `/api/calendar?from=${from}&to=${to}`)
+    expect(
+      cal.command_days.map((d) => [d.schedule_id, d.count, d.failed, d.day_start]).sort(),
+    ).toEqual(
+      [
+        [good.id, 1, 0, from],
+        [bad.id, 1, 1, from],
+      ].sort(),
+    )
     expect(cal.command_runs.map((r) => [r.schedule_id, r.status, r.exit_code]).sort()).toEqual(
       [
         [good.id, 'succeeded', 0],
@@ -193,6 +200,247 @@ test('an agent or playbook schedule leaves no command time: its runs and cards s
     await waitForRun(t, must(row).id, (r) => r.last_run_at !== null && r.last_result !== null)
     expect(await timesOf(t, must(row).id)).toEqual([])
   } finally {
+    await t.close()
+  }
+})
+
+test('a busy day is counted in the database: the calendar gets the day, not each time', async () => {
+  const t = await testApp({ worker: true })
+  try {
+    const { id } = await project(t)
+    const row = await schedule(t, id, 'Often', new Date(Date.now() + 3_600_000))
+    const from = new Date(Date.now() - 3 * 86_400_000)
+    const at = (day: number, minute: number) =>
+      new Date(from.getTime() + day * 86_400_000 + minute * 60_000)
+    await t.ctx.db.insert(scheduleRuns).values([
+      ...Array.from({ length: 40 }, (_, i) => ({
+        schedule_id: row.id,
+        project_id: id,
+        status: i < 3 ? ('failed' as const) : ('succeeded' as const),
+        started_at: at(0, i),
+        ended_at: at(0, i),
+      })),
+      { schedule_id: row.id, project_id: id, status: 'succeeded', started_at: at(1, 5) },
+      { schedule_id: row.id, project_id: id, status: 'skipped', started_at: at(1, 6) },
+    ])
+    const cal = await t.json<{
+      command_runs: { started_at: string }[]
+      command_days: { count: number; failed: number; day_start: string }[]
+    }>('GET', `/api/calendar?from=${from.toISOString()}&to=${at(3, 0).toISOString()}`)
+    expect(cal.command_days.map((d) => [d.count, d.failed, d.day_start])).toEqual([
+      [40, 3, at(0, 0).toISOString()],
+      [1, 0, at(1, 0).toISOString()],
+    ])
+    expect(cal.command_runs.map((r) => new Date(r.started_at).toISOString())).toEqual([
+      at(1, 5).toISOString(),
+    ])
+  } finally {
+    await t.close()
+  }
+})
+
+const job = async (
+  t: TestApp,
+  projectId: number,
+  values: Partial<typeof schedules.$inferInsert>,
+) => {
+  const [row] = await t.ctx.db
+    .insert(schedules)
+    .values({
+      project_id: projectId,
+      name: 'Job',
+      interval_minutes: 10,
+      next_run_at: new Date(),
+      ...values,
+    })
+    .returning()
+  return must(row)
+}
+
+test('a failing command is tried again, and its time keeps what it printed', async () => {
+  const t = await testApp({ worker: true })
+  try {
+    t.ctx.worker.retryDelayMs = 10
+    const { id } = await project(t)
+    // fails the first time, passes the second
+    const flaky = await job(t, id, {
+      command: 'echo try; [ -f seen ] || { touch seen; exit 7; }',
+      retries: 2,
+    })
+    await must(t.ctx.scheduler).start()
+    await waitForRun(t, flaky.id)
+    const [time] = await timesOf(t, flaky.id)
+    expect(must(time)).toMatchObject({ status: 'succeeded', attempts: 2, output: 'try' })
+    expect(must(time).duration_ms).toBeGreaterThanOrEqual(0)
+    expect(await t.ctx.db.select().from(cards)).toEqual([])
+
+    const listed = await t.json<{ attempts: number; output: string }[]>(
+      'GET',
+      `/api/schedules/${String(flaky.id)}/runs`,
+    )
+    expect(listed.map((r) => [r.attempts, r.output])).toEqual([[2, 'try']])
+  } finally {
+    await t.close()
+  }
+})
+
+test('Stop ends a command that is going: no card, and not counted as a failure', async () => {
+  const t = await testApp({ worker: true })
+  try {
+    const { id } = await project(t)
+    const slow = await job(t, id, { command: 'sleep 30' })
+    await must(t.ctx.scheduler).start()
+    await waitForRun(t, slow.id, (row) => row.last_run_at !== null)
+    while ((await t.call('POST', `/api/schedules/${String(slow.id)}/stop`)).status !== 200)
+      await Bun.sleep(20)
+    const ended = await waitForRun(t, slow.id, (row) => row.last_result === 'stopped')
+    expect(ended.fail_streak).toBe(0)
+    const [time] = await timesOf(t, slow.id)
+    expect(must(time).status).toBe('stopped')
+    expect(await t.ctx.db.select().from(cards)).toEqual([])
+    expect((await t.call('POST', `/api/schedules/${String(slow.id)}/stop`)).status).toBe(409)
+  } finally {
+    await t.close()
+  }
+})
+
+test('stopping kammacron ends the commands going: none is left running without it', async () => {
+  const t = await testApp({ worker: true })
+  try {
+    const { id } = await project(t)
+    const slow = await job(t, id, { command: 'echo $$ > pid; sleep 30' })
+    const scheduler = must(t.ctx.scheduler)
+    await scheduler.start()
+    const readPid = () => readFile(join(t.dataDir, 'pid'), 'utf8').catch(() => '')
+    while (!(await readPid()).trim()) await Bun.sleep(20)
+    const pid = Number((await readPid()).trim())
+    const began = Date.now()
+    await scheduler.stop()
+    expect(Date.now() - began).toBeLessThan(4000)
+    expect(() => process.kill(pid, 0)).toThrow()
+    const [time] = await timesOf(t, slow.id)
+    expect(must(time).status).toBe('stopped')
+  } finally {
+    await t.close()
+  }
+})
+
+test('a time that comes while the last is still going is skipped, queued or run beside it', async () => {
+  const t = await testApp({ worker: true })
+  const release = join(t.dataDir, 'release')
+  try {
+    const { id } = await project(t)
+    const wait = 'while [ ! -f release ]; do sleep 0.05; done'
+    const skip = await job(t, id, { name: 'Skip', command: wait })
+    const beside = await job(t, id, { name: 'Beside', command: wait, overlap: 'parallel' })
+    const queued = await job(t, id, { name: 'Queue', command: wait, overlap: 'queue' })
+    const scheduler = must(t.ctx.scheduler)
+    await scheduler.start()
+    for (const row of [skip, beside, queued])
+      await waitForRun(t, row.id, (r) => r.last_run_at !== null)
+    await t.ctx.db.update(schedules).set({ next_run_at: new Date() })
+    const statuses = async (scheduleId: number) =>
+      (await timesOf(t, scheduleId)).map((r) => r.status).sort()
+    const end = Date.now() + 3000
+    while (Date.now() < end && (await statuses(beside.id)).length < 2) await Bun.sleep(20)
+    expect(await statuses(skip.id)).toEqual(['running', 'skipped'])
+    expect(await statuses(beside.id)).toEqual(['running', 'running'])
+    expect(await statuses(queued.id)).toEqual(['running'])
+
+    await writeFile(release, '')
+    while (Date.now() < end + 3000 && (await statuses(queued.id)).length < 2) await Bun.sleep(20)
+    await scheduler.idle()
+    expect(await statuses(queued.id)).toEqual(['succeeded', 'succeeded'])
+  } finally {
+    try {
+      await writeFile(release, '')
+    } finally {
+      await t.close()
+    }
+  }
+})
+
+test('a job that keeps failing keeps one comment up to date, and passing again closes its card', async () => {
+  const t = await testApp({ worker: true })
+  try {
+    const { id } = await project(t)
+    const row = await job(t, id, { name: 'Health', command: '[ -f ok ] || { echo down; exit 2; }' })
+    const scheduler = must(t.ctx.scheduler)
+    await scheduler.start()
+    const again = async (streak: number) => {
+      await t.ctx.db
+        .update(schedules)
+        .set({ next_run_at: new Date() })
+        .where(eq(schedules.id, row.id))
+      return waitForRun(t, row.id, (r) => r.fail_streak === streak && r.last_result !== 'running')
+    }
+    await waitForRun(t, row.id, (r) => r.fail_streak === 1)
+    await again(2)
+    const failingNow = await again(3)
+    const cardId = must(failingNow.last_card_id)
+    const said = await t.ctx.db.select().from(comments).where(eq(comments.card_id, cardId))
+    expect(said.map((c) => c.body.split(',')[0])).toEqual([
+      'down',
+      'Still failing: 3 times in a row',
+    ])
+
+    await writeFile(join(t.dataDir, 'ok'), '')
+    const passing = await again(0)
+    expect(passing.last_card_id).toBeNull()
+    const [card] = await t.ctx.db.select().from(cards).where(eq(cards.id, cardId))
+    expect(must(card).status).toBe('done')
+    const after = await t.ctx.db.select().from(comments).where(eq(comments.card_id, cardId))
+    expect(must(after.at(-1)).body).toContain('Passing again')
+    expect(after).toHaveLength(3)
+  } finally {
+    await t.close()
+  }
+})
+
+test('a URL job passes on the status expected and keeps how long the answer took', async () => {
+  const t = await testApp({ worker: true })
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: (request) =>
+      new URL(request.url).pathname === '/ok'
+        ? new Response('fine')
+        : new Response('maintenance', { status: 503 }),
+  })
+  try {
+    const { id } = await project(t)
+    const base = `http://127.0.0.1:${String(server.port)}`
+    const up = await t.json<{ id: number }>('POST', `/api/projects/${String(id)}/schedules`, {
+      name: 'Up',
+      url: `${base}/ok`,
+      cron: '* * * * *',
+    })
+    const down = await t.json<{ id: number }>('POST', `/api/projects/${String(id)}/schedules`, {
+      name: 'Down',
+      url: `${base}/down`,
+      cron: '* * * * *',
+    })
+    const refused = await t.call('POST', `/api/projects/${String(id)}/schedules`, {
+      name: 'File',
+      url: 'file:///etc/passwd',
+    })
+    expect(refused.status).toBe(422)
+    await must(t.ctx.scheduler).start()
+    await t.json('POST', `/api/schedules/${String(up.id)}/run-now`)
+    await t.json('POST', `/api/schedules/${String(down.id)}/run-now`)
+    const ok = await waitForRun(t, up.id)
+    expect(ok.last_result).toMatch(/^HTTP 200 · \d+ ms$/)
+    const failed = await waitForRun(t, down.id, (r) => r.fail_streak === 1)
+    const [time] = await timesOf(t, down.id)
+    expect(must(time)).toMatchObject({ status: 'failed', http_status: 503 })
+    expect(must(time).output).toContain('maintenance')
+    const [card] = await t.ctx.db
+      .select()
+      .from(cards)
+      .where(eq(cards.id, must(failed.last_card_id)))
+    expect(must(card).body).toContain('answered 503')
+  } finally {
+    await server.stop(true)
     await t.close()
   }
 })

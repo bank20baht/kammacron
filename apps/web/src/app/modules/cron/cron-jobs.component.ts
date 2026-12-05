@@ -14,6 +14,7 @@ import type { CronJob } from '../../shared/cron-wizard'
 import { runsWhat } from '../../shared/schedule'
 import { BAHT_STICKERS } from '../../shared/stickers'
 import { attemptWithNotice, type Notice } from '../../shared/attempt'
+import { CronHistoryComponent } from './cron-history.component'
 import { CronWizardComponent } from './cron-wizard.component'
 
 // the elements this component's template draws: they arrive with it (see src/elements.ts)
@@ -29,7 +30,7 @@ import '@20baht/ui/components/skeleton'
  */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [BAHT_UI, BAHT_STICKERS, CronWizardComponent],
+  imports: [BAHT_UI, BAHT_STICKERS, CronHistoryComponent, CronWizardComponent],
   selector: 'web-cron-jobs',
   styles: `
     :host {
@@ -109,6 +110,17 @@ import '@20baht/ui/components/skeleton'
           @if (s.agent && s.use_board) {
             <baht-badge tone="info" [label]="t('project.schedules.board')"></baht-badge>
           }
+          @if (s.timezone) {
+            <baht-badge tone="neutral" [label]="s.timezone"></baht-badge>
+          }
+          @if (isRunning(s)) {
+            <baht-badge tone="info" [label]="t('project.schedules.running')"></baht-badge>
+          } @else if (s.fail_streak > 0) {
+            <baht-badge
+              tone="danger"
+              [label]="t('project.schedules.failing', { count: s.fail_streak })"
+            ></baht-badge>
+          }
           <span class="muted">{{
             t('project.schedules.line', {
               when: whenOf(s),
@@ -123,6 +135,33 @@ import '@20baht/ui/components/skeleton'
             <baht-button size="sm" variant="ghost" (click)="go('/runs/' + s.last_run_id)">{{
               t('project.schedules.lastRun')
             }}</baht-button>
+          }
+          @if (isRunning(s)) {
+            <baht-button
+              size="sm"
+              variant="ghost"
+              [disabled]="busy()"
+              (click)="stop(s.id, s.name)"
+              >{{ t('project.schedules.stop') }}</baht-button
+            >
+          } @else if (s.enabled) {
+            <baht-button
+              size="sm"
+              variant="ghost"
+              icon="play"
+              [disabled]="busy()"
+              (click)="runNow(s.id, s.name)"
+              >{{ t('project.schedules.runNow') }}</baht-button
+            >
+          }
+          @if (s.command || s.url) {
+            <baht-button
+              size="sm"
+              variant="ghost"
+              icon="chart"
+              (click)="history.set({ id: s.id, name: s.name })"
+              >{{ t('project.schedules.history') }}</baht-button
+            >
           }
           <baht-button
             size="sm"
@@ -179,6 +218,13 @@ import '@20baht/ui/components/skeleton'
         message.set({ tone: 'success', text: t('cron.wizard.saved', { name: $event.name }) })
       "
     ></web-cron-wizard>
+    @if (history(); as h) {
+      <web-cron-history
+        [scheduleId]="h.id"
+        [name]="h.name"
+        (closed)="history.set(null)"
+      ></web-cron-history>
+    }
   `,
 })
 export class CronJobsComponent {
@@ -214,6 +260,32 @@ export class CronJobsComponent {
   protected readonly adding = signal(false)
   /** The job the wizard edits; null when it adds one or is shut. */
   protected readonly editing = signal<CronJob | null>(null)
+
+  /** The job whose history is open. */
+  protected readonly history = signal<{ id: number; name: string } | null>(null)
+
+  /** A command or URL check going now: the server says so in its last result. */
+  protected isRunning(s: {
+    command: string | null
+    url: string | null
+    last_result: string | null
+  }) {
+    return (s.command !== null || s.url !== null) && s.last_result === 'running'
+  }
+
+  protected runNow(id: number, name: string): Promise<void> {
+    return this.act(
+      () => firstValueFrom(this.api.schedules({ id: String(id) })['run-now'].post()),
+      this.t('project.schedules.ranNow', { name }),
+    )
+  }
+
+  protected stop(id: number, name: string): Promise<void> {
+    return this.act(
+      () => firstValueFrom(this.api.schedules({ id: String(id) }).stop.post()),
+      this.t('project.schedules.stopped', { name }),
+    )
+  }
 
   protected add(): void {
     this.editing.set(null)

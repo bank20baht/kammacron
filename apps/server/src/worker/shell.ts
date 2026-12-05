@@ -8,7 +8,13 @@ type ShellResult = {
   timedOut: boolean
 }
 
-export type ShellHandle = { result: Promise<ShellResult>; stop: () => void }
+export type ShellHandle = {
+  result: Promise<ShellResult>
+  /** SIGTERM, then SIGKILL after 10 s. */
+  stop: () => void
+  /** SIGKILL now: the process is going away and cannot wait. */
+  kill: () => void
+}
 
 const TAIL = 8000
 
@@ -79,6 +85,10 @@ export const spawnShell = (options: {
       if (stopped) return
       stopped = true
       end()
+    },
+    kill: () => {
+      stopped = true
+      signal('SIGKILL')
     },
   }
 }

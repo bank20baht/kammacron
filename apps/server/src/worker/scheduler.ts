@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm'
 
 import { cards, PLAYBOOK_TAG, projects, runs, scheduleRuns, schedules } from '../db/schema'
 
@@ -6,21 +6,27 @@ type Schedule = typeof schedules.$inferSelect
 import { addAlert } from '../services/alerts'
 import { HOUSEKEEPING_MINUTES } from '../services/calendar'
 import { nextScheduleRun } from '../services/cron'
-import { addComment, createCards, moveCard, pickableCards } from '../services/cards'
+import { createCards, moveCard, pickableCards } from '../services/cards'
 import { getProject, type Project } from '../services/projects'
 import { markInterruptedRuns } from '../services/runs'
 import { cleanUp } from '../services/retention'
 import { claudeLimits, quotaHeld, resumeAt } from '../services/limits'
 import { getSettings } from '../services/settings'
-import { redact } from './redact'
-import { childEnv, claudeHeld, passedSecrets, type WorkerEnv } from './env'
-import { exec } from './git'
+import { claudeHeld, type WorkerEnv } from './env'
 import { runAgentSchedule } from './agent'
+import { claimJob, JOB_RUNNING, runJob, skipJob, type Jobs } from './jobs'
 import { needsClaude, runCard } from './runner'
 
 const RECONCILE_MS = 5 * 60_000
 const RETRY_MS = 30_000
 const EVENT_BATCH_MS = 25
+/** How many commands and URL checks go at once; the ones past it start as others end. */
+const MAX_JOBS = 16
+/** How long a job has to end on SIGTERM when kammacron itself stops. */
+const JOB_STOP_MS = 2000
+
+/** A schedule that is not a job (a command or a URL): a playbook or an agent, run in its project's round. */
+const inRound = and(isNull(schedules.command), isNull(schedules.url))
 
 export type SchedulerStatus = {
   running: { run_id: number; project_id: number; card_id: number | null }[]
@@ -32,7 +38,8 @@ export type SchedulerStatus = {
 
 /**
  * Wake when the database changes or the next job is due. Queue at most one round per project,
- * with `settings.concurrency` projects running at once.
+ * with `settings.concurrency` projects running at once. Commands and URL checks are not part of a
+ * round: each starts at its own time, beside whatever else is going (`./jobs`).
  */
 export const createScheduler = (
   env: WorkerEnv,
@@ -51,6 +58,10 @@ export const createScheduler = (
   const retryAfter = new Map<number, number>()
   /** Shutting down: nothing new starts. */
   let stopping = false
+  /** Commands and URL checks going now, for Stop; how many of each schedule; and their promises. */
+  const jobs: Jobs = new Map()
+  const going = new Map<number, number>()
+  const jobsInFlight = new Set<Promise<void>>()
 
   /** Cards in `doing` whose run is gone: back to todo, and to review the second time. */
   const sweepStale = async (projectId: number) => {
@@ -173,8 +184,8 @@ export const createScheduler = (
   }
 
   /**
-   * Schedules of a project that are due: a failing command opens (or comments on) a card, a
-   * playbook opens a card, an agent runs. Whether a playbook opened a card the round should run.
+   * Schedules of a project's round that are due: a playbook opens a card, an agent runs. Whether a
+   * playbook opened a card the round should run.
    */
   const runSchedules = async (project: Project) => {
     const due = await env.db
@@ -184,9 +195,12 @@ export const createScheduler = (
         and(
           eq(schedules.project_id, project.id),
           eq(schedules.enabled, true),
+          inRound,
           or(isNull(schedules.next_run_at), lte(schedules.next_run_at, new Date())),
         ),
       )
+      // the one due longest first: which goes first is never left to chance
+      .orderBy(sql`${schedules.next_run_at} asc nulls first`, asc(schedules.id))
     let opened = false
     if (due.length === 0 || !project.repo_path) return opened
     for (const schedule of due) {
@@ -195,9 +209,12 @@ export const createScheduler = (
       // the next time first: a run that takes long does not make the next tick start it again
       await env.db
         .update(schedules)
-        .set({ last_run_at: started, next_run_at: nextScheduleRun(schedule, started) })
+        .set({
+          last_run_at: started,
+          next_run_at: nextScheduleRun(schedule, started, schedule.next_run_at),
+        })
         .where(eq(schedules.id, schedule.id))
-      const done = await runSchedule(project, schedule, project.repo_path)
+      const done = await runSchedule(project, schedule)
       if (schedule.playbook && done.last_card_id !== null) opened = true
       await env.db.update(schedules).set(done).where(eq(schedules.id, schedule.id))
     }
@@ -205,7 +222,7 @@ export const createScheduler = (
   }
 
   /** One schedule's time, by what it runs; what to write on its row after. */
-  const runSchedule = async (project: Project, schedule: Schedule, dir: string) => {
+  const runSchedule = async (project: Project, schedule: Schedule) => {
     if (schedule.agent) {
       const outcome = await runAgentSchedule(env, project, schedule)
       return {
@@ -214,15 +231,11 @@ export const createScheduler = (
         last_result: outcome.result,
       }
     }
-    if (schedule.playbook) {
-      const cardId = await playbookCard(project, schedule)
-      return {
-        last_card_id: cardId,
-        last_result: cardId === null ? 'no card' : `card #${String(cardId)}`,
-      }
+    const cardId = await playbookCard(project, schedule)
+    return {
+      last_card_id: cardId,
+      last_result: cardId === null ? 'no card' : `card #${String(cardId)}`,
     }
-    const cardId = await commandSchedule(project, schedule, dir)
-    return { last_card_id: cardId }
   }
 
   /** The card a schedule opened last, while it is still open. */
@@ -249,69 +262,6 @@ export const createScheduler = (
         priority: 1,
       },
     ])
-    return created?.id ?? null
-  }
-
-  /** A command on a timer, in the directory as it is: a failure opens (or comments on) a card. */
-  const commandSchedule = async (project: Project, schedule: Schedule, dir: string) => {
-    // each time is kept for the calendar: the schedule itself holds only the last result
-    const [time] = await env.db
-      .insert(scheduleRuns)
-      .values({ schedule_id: schedule.id, project_id: project.id })
-      .returning({ id: scheduleRuns.id })
-    const finish = (status: 'succeeded' | 'failed', exitCode: number | null) =>
-      time
-        ? env.db
-            .update(scheduleRuns)
-            .set({ status, exit_code: exitCode, ended_at: new Date() })
-            .where(eq(scheduleRuns.id, time.id))
-        : undefined
-    const r = await exec(['sh', '-c', schedule.command ?? 'true'], {
-      cwd: dir,
-      env: await childEnv(env),
-      timeoutMs: 30 * 60_000,
-      // the card shows the last 3000 characters; a chatty command need not fill memory
-      tail: 8000,
-    }).catch(async (error: unknown) => {
-      await finish('failed', null)
-      throw error
-    })
-    await finish(r.code === 0 ? 'succeeded' : 'failed', r.code)
-    await env.db
-      .update(schedules)
-      .set({ last_exit_code: r.code, last_result: `exit ${String(r.code)}` })
-      .where(eq(schedules.id, schedule.id))
-    if (r.code === 0) return schedule.last_card_id
-    const secrets = [env.apiToken(), ...passedSecrets()]
-    const output = redact(`${r.stdout}\n${r.stderr}`, secrets).trim().slice(-3000)
-    const failed = `\`${schedule.command ?? ''}\` failed with exit ${String(r.code)}.`
-    // Output is whatever a test, a package or a remote host printed. It goes in a comment, which
-    // the worker reads as data, never in the body, which it reads as the task.
-    const printed = output || '(no output)' // comments are plain text: no fences
-    const open = await openCard(schedule.last_card_id)
-    if (open) {
-      await addComment(env.db, open.id, {
-        author: 'claude-worker',
-        body: `Still failing (${new Date().toISOString().slice(0, 16)}). ${failed}\n\n${printed}`,
-      })
-      return open.id
-    }
-    const [created] = await createCards(env.db, [
-      {
-        project_id: project.id,
-        title: `${schedule.name} fails`,
-        body: `Opened by the schedule "${schedule.name}": make it pass again.\n\n${failed} What it printed is in the comments.`,
-        tags: schedule.card_tags,
-      },
-    ])
-    if (created) {
-      await addComment(env.db, created.id, { author: 'claude-worker', body: printed })
-      // once, when it starts failing; and without the output, which may hold anything
-      await env.notify(
-        `${schedule.name} fails`,
-        `${project.name}: card #${String(created.id)}, exit ${String(r.code)}`,
-      )
-    }
     return created?.id ?? null
   }
 
@@ -447,6 +397,7 @@ export const createScheduler = (
         .where(
           and(
             eq(schedules.enabled, true),
+            inRound,
             eq(projects.archived, false),
             isNull(projects.paused_reason),
             ne(projects.repo_path, ''),
@@ -454,9 +405,10 @@ export const createScheduler = (
         )
         .groupBy(schedules.project_id),
     ])
+    const jobsWake = await startDueJobs()
 
     const now = Date.now()
-    let nextWake = fallbackAt
+    let nextWake = Math.min(fallbackAt, jobsWake)
     for (const [id, at] of retryAfter) {
       if (at <= now) retryAfter.delete(id)
     }
@@ -471,6 +423,78 @@ export const createScheduler = (
     for (const row of workerTimes) consider(row, true)
     for (const row of scheduleTimes) consider(row, false)
     pump()
+    return nextWake
+  }
+
+  /** One job's time, from the claim on; its end wakes the scan (a queued time, or one past the cap). */
+  const startJob = async (
+    project: { id: number; name: string; repo_path: string | null },
+    schedule: Schedule,
+  ) => {
+    const started = new Date()
+    await claimJob(env, schedule, started)
+    going.set(schedule.id, (going.get(schedule.id) ?? 0) + 1)
+    const job: Promise<void> = runJob(env, jobs, project, schedule, started)
+      .catch(async (error: unknown) => {
+        const message = (error instanceof Error ? error.message : String(error)).slice(0, 500)
+        await env.db
+          .update(schedules)
+          .set({ last_result: `failed: ${message}` })
+          .where(and(eq(schedules.id, schedule.id), eq(schedules.last_result, JOB_RUNNING)))
+          .catch(() => undefined)
+        await addAlert(env.db, {
+          level: 'error',
+          project_id: project.id,
+          message: `${schedule.name}: ${message}`,
+        }).catch(() => undefined)
+      })
+      .finally(() => {
+        const left = (going.get(schedule.id) ?? 1) - 1
+        if (left > 0) going.set(schedule.id, left)
+        else going.delete(schedule.id)
+        jobsInFlight.delete(job)
+        wake()
+      })
+    jobsInFlight.add(job)
+  }
+
+  /**
+   * Starts the commands and URL checks that are due, each on its own; when the next one is due.
+   * One still going when its time comes again is skipped, waits for the end, or runs beside it,
+   * as the job says (`overlap`).
+   */
+  const startDueJobs = async () => {
+    const rows = await env.db
+      .select({
+        schedule: schedules,
+        project: { id: projects.id, name: projects.name, repo_path: projects.repo_path },
+      })
+      .from(schedules)
+      .innerJoin(projects, eq(projects.id, schedules.project_id))
+      .where(
+        and(
+          eq(schedules.enabled, true),
+          or(isNotNull(schedules.command), isNotNull(schedules.url)),
+          eq(projects.archived, false),
+          isNull(projects.paused_reason),
+          ne(projects.repo_path, ''),
+        ),
+      )
+      .orderBy(sql`${schedules.next_run_at} asc nulls first`, asc(schedules.id))
+    const now = Date.now()
+    let nextWake = Infinity
+    for (const { schedule, project } of rows) {
+      if (stopping) break
+      const at = schedule.next_run_at?.getTime() ?? now
+      if (at > now) {
+        nextWake = Math.min(nextWake, at)
+        continue
+      }
+      const running = going.get(schedule.id) ?? 0
+      if (running > 0 && schedule.overlap === 'queue') continue
+      if (running > 0 && schedule.overlap === 'skip') await skipJob(env, schedule)
+      else if (jobsInFlight.size < MAX_JOBS) await startJob(project, schedule)
+    }
     return nextWake
   }
 
@@ -525,6 +549,10 @@ export const createScheduler = (
         .update(scheduleRuns)
         .set({ status: 'stale', ended_at: new Date() })
         .where(eq(scheduleRuns.status, 'running'))
+      await env.db
+        .update(schedules)
+        .set({ last_result: 'stale' })
+        .where(eq(schedules.last_result, JOB_RUNNING))
       for (const gone of await markInterruptedRuns(env.db)) {
         if (gone.card_id === null) continue
         const [card] = await env.db.select().from(cards).where(eq(cards.id, gone.card_id))
@@ -547,13 +575,20 @@ export const createScheduler = (
       queue.length = 0
       fullRound.clear()
       for (const handle of env.handles.values()) handle.stop()
+      // a command left going would outlive this process, in a process group of its own
+      for (const job of jobs.values()) job.stop()
+      const hard = setTimeout(() => {
+        for (const job of jobs.values()) job.kill()
+      }, JOB_STOP_MS)
       await Promise.allSettled([
         unsubscribe,
         scanInFlight,
         pumping,
         housekeepingInFlight,
         ...active.values(),
+        ...jobsInFlight,
       ])
+      clearTimeout(hard)
       retryAfter.clear()
     },
     /** "Run now": a round for this project whatever its next_run_at says (still not when paused). */
@@ -561,6 +596,8 @@ export const createScheduler = (
       env.claude.hold = null // the person asks: try Claude again too
       enqueue(projectId)
       pump()
+      // and its commands and URL checks that are due, which no round runs
+      void tick().catch(loopError('the scheduler scan'))
     },
     /** Stop: SIGTERM, then SIGKILL after 10 s; the card goes back to todo. */
     stopRun: (runId: number) => {
@@ -570,11 +607,17 @@ export const createScheduler = (
       handle.stop()
       return true
     },
+    /** Stop for a command or URL check: every time of that schedule going now. */
+    stopSchedule: (scheduleId: number) => {
+      const mine = [...jobs.values()].filter((job) => job.scheduleId === scheduleId)
+      for (const job of mine) job.stop()
+      return mine.length > 0
+    },
     tick,
     /** Resolves when every round in flight (and queued) has ended. For tests. */
     idle: async () => {
-      while (active.size > 0 || queue.length > 0)
-        await Promise.allSettled([...active.values(), Bun.sleep(20)])
+      while (scanInFlight || active.size > 0 || queue.length > 0 || jobsInFlight.size > 0)
+        await Promise.allSettled([scanInFlight, ...active.values(), ...jobsInFlight, Bun.sleep(20)])
     },
     status: async (): Promise<SchedulerStatus> => {
       const running = await env.db

@@ -48,6 +48,7 @@ describe('mcp', () => {
       'get_run',
       'list_cards',
       'list_projects',
+      'list_schedule_runs',
       'move_card',
       'update_card',
       'upload_image',

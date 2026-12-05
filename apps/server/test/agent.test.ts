@@ -166,6 +166,39 @@ describe('cron expressions', () => {
     expect(nextCron('0 0 1 * 1', at('2026-11-26T12:00'))).toEqual(at('2026-11-30T00:00:00'))
   })
 
+  test('months and days of the week by name', () => {
+    expect(nextCron('0 9 * * MON-FRI', at('2026-11-27T10:00'))).toEqual(at('2026-11-30T09:00:00'))
+    expect(nextCron('0 0 1 jan *', at('2026-11-26T12:00'))).toEqual(at('2027-01-01T00:00:00'))
+    expect(() => parseCron('0 0 * * someday')).toThrow('not a number')
+  })
+
+  test('in the zone a job names, across a clock change', () => {
+    const utc = (s: string) => new Date(`${s}Z`)
+    expect(nextCron('0 9 * * *', utc('2026-11-26T03:10:00'), 'Asia/Bangkok')).toEqual(
+      utc('2026-11-27T02:00:00'),
+    )
+    // New York, 8 March 2026: 02:30 does not come, the job runs at 03:30 (07:30 UTC)
+    expect(nextCron('30 2 * * *', utc('2026-03-08T05:00:00'), 'America/New_York')).toEqual(
+      utc('2026-03-08T07:30:00'),
+    )
+    // 1 November 2026: 01:30 comes twice, the job runs once
+    expect(nextCron('30 1 * * *', utc('2026-11-01T05:45:00'), 'America/New_York')).toEqual(
+      utc('2026-11-02T06:30:00'),
+    )
+  })
+
+  test('an interval counts from when it was due, so a late start does not drift', () => {
+    const every10 = { cron: null, interval_minutes: 10 }
+    const due = at('2026-11-26T10:00:00')
+    expect(nextScheduleRun(every10, at('2026-11-26T10:00:03'), due)).toEqual(
+      at('2026-11-26T10:10:00'),
+    )
+    // far behind (the machine slept): from now, not a burst of the times missed
+    expect(nextScheduleRun(every10, at('2026-11-26T12:00:00'), due)).toEqual(
+      at('2026-11-26T12:10:00'),
+    )
+  })
+
   test('strictly after: the minute it is now does not count', () => {
     expect(nextCron('0 9 * * *', at('2026-11-26T09:00:00'))).toEqual(at('2026-11-27T09:00:00'))
   })

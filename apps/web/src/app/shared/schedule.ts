@@ -1,10 +1,11 @@
-/** What a schedule runs: a shell command, a coding agent with a prompt, or one of the project's playbooks. */
-export const SCHEDULE_KINDS = ['claude', 'codex', 'command', 'playbook'] as const
+/** What a schedule runs: a coding agent with a prompt, a shell command, a URL to check, or one of the project's playbooks. */
+export const SCHEDULE_KINDS = ['claude', 'codex', 'command', 'url', 'playbook'] as const
 export type ScheduleKind = (typeof SCHEDULE_KINDS)[number]
 
 /** A schedule as `GET /projects/:id/schedules` lists it, as far as its line needs. */
 type ScheduleLike = {
   command: string | null
+  url?: string | null
   playbook: string | null
   agent: string | null
   prompt: string | null
@@ -16,6 +17,7 @@ export const runsWhat = (s: ScheduleLike): string => {
     const first = (s.prompt ?? '').trim().split('\n')[0] ?? ''
     return `${s.agent}: ${first.length > 80 ? `${first.slice(0, 79)}…` : first}`
   }
+  if (s.url) return `GET ${s.url}`
   return s.command ?? `playbook:${s.playbook ?? ''}`
 }
 

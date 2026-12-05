@@ -16,13 +16,14 @@ describe('schedule', () => {
   it('offers Claude and Codex only when this machine has them', () => {
     const models = [{ id: 'm', label: 'M', description: '' }]
     const both: AgentOptions = { claude: { agents: [], models }, codex: { models } }
-    expect(scheduleKinds(both)).toEqual(['claude', 'codex', 'command', 'playbook'])
+    expect(scheduleKinds(both)).toEqual(['claude', 'codex', 'command', 'url', 'playbook'])
     expect(scheduleKinds({ claude: null, codex: { models } })).toEqual([
       'codex',
       'command',
+      'url',
       'playbook',
     ])
-    expect(scheduleKinds({ claude: null, codex: null })).toEqual(['command', 'playbook'])
+    expect(scheduleKinds({ claude: null, codex: null })).toEqual(['command', 'url', 'playbook'])
   })
 
   it("folds Claude's agent and model away, and offers them only when there are some", () => {
@@ -42,7 +43,7 @@ describe('schedule', () => {
       ['when', 'When'],
     ])
     expect(keys(none, 0)).toEqual(['project_id', 'name', 'runs'])
-    expect(keys(none, 2)).toEqual(['when'])
+    expect(keys(none, 2)).toEqual(['when', 'timezone'])
     expect(keys(none, 1)).not.toContain('claude_agent')
     expect(keys(none, 1)).toContain('model_claude')
     expect(keys(none, 1)).not.toContain('model_codex')
@@ -83,6 +84,7 @@ describe('schedule', () => {
       body: {
         name: 'Find bugs',
         cron: '0 9 * * 1-5',
+        timezone: null,
         agent: 'claude',
         prompt: 'Find bugs\nthen file cards',
         use_board: true,

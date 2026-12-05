@@ -33,7 +33,7 @@ import { getSettings } from '../services/settings'
 import { spawnClaude, type ClaudeResult } from './claude'
 import { childEnv, holdClaude, passedSecrets, type RunHandle, type WorkerEnv } from './env'
 import { approvedServers, type McpServer } from './mcp-approvals'
-import { indented, taskPrompt, workerRules } from './prompt'
+import { indented, recentComments, taskPrompt, workerRules } from './prompt'
 import { spawnShell } from './shell'
 
 /**
@@ -210,7 +210,7 @@ const prepareRunDir = async (env: WorkerEnv, runId: number, cardId: number) => {
       `# #${String(full.id)} ${full.title}`,
       '',
       full.body.trim(),
-      ...full.comments.map(
+      ...recentComments(full.comments).kept.map(
         (c) =>
           `\n## ${c.author} (${new Date(c.created_at).toISOString()})\n\n    ${indented(c.body)}`,
       ),

@@ -1,13 +1,13 @@
-import { eq } from 'drizzle-orm'
+import { asc, desc, eq } from 'drizzle-orm'
 import { Effect } from 'effect'
 
 import type { AppContext } from '../context'
 import { firstRow, type Executor } from '../db'
-import { schedules } from '../db/schema'
+import { scheduleRuns, schedules } from '../db/schema'
 import { childEnv } from '../worker/env'
 import { CLAUDE_MODELS, claudeAgents, codexModels, hasCli } from './agents'
-import { nextCron } from './cron'
-import { invalid, notFound } from './errors'
+import { knownTimezone, nextCron } from './cron'
+import { conflict, invalid, notFound } from './errors'
 import { projectService, type Project } from './projects'
 import { removeSchedule } from './retention'
 
@@ -20,20 +20,42 @@ type ScheduleShape = {
   prompt?: string | null | undefined
   claude_agent?: string | null | undefined
   cron?: string | null | undefined
+  url?: string | null | undefined
+  timezone?: string | null | undefined
+}
+
+/** A URL a job may fetch: http or https, nothing else. */
+const fetchable = (url: string) => {
+  try {
+    return ['http:', 'https:'].includes(new URL(url).protocol)
+  } catch {
+    return false
+  }
+}
+
+/** What is wrong with a schedule as written, whatever its project: what it runs, its URL, its zone. */
+const shapeProblem = (s: ScheduleShape) => {
+  if ([s.command, s.playbook, s.agent, s.url].filter(Boolean).length !== 1)
+    return invalid(
+      'BAD_SCHEDULE',
+      'a schedule runs exactly one of a command, a URL, a playbook or an agent',
+    )
+  if (s.url && !fetchable(s.url))
+    return invalid('BAD_SCHEDULE', `"${s.url}" is not an http or https URL`)
+  if (s.timezone && !knownTimezone(s.timezone))
+    return invalid('BAD_TIMEZONE', `"${s.timezone}" is not a time zone (try Asia/Bangkok)`)
+  return null
 }
 
 /**
- * A schedule runs exactly one of a command, a playbook of its project or an agent (with a
+ * A schedule runs exactly one of a command, a URL check, a playbook of its project or an agent (with a
  * prompt), Claude perhaps as one of the project's Claude Code agents; its cron expression, when it
  * has one, must name a time that comes.
  */
 const checkSchedule = (project: Project, s: ScheduleShape) =>
   Effect.gen(function* () {
-    if ([s.command, s.playbook, s.agent].filter(Boolean).length !== 1)
-      return yield* invalid(
-        'BAD_SCHEDULE',
-        'a schedule runs exactly one of a command, a playbook or an agent',
-      )
+    const shape = shapeProblem(s)
+    if (shape) return yield* shape
     if (s.playbook && !project.playbooks.some((p) => p.name === s.playbook))
       return yield* invalid('BAD_SCHEDULE', `${project.name} has no playbook "${s.playbook}"`)
     if (s.agent && !s.prompt?.trim())
@@ -48,13 +70,13 @@ const checkSchedule = (project: Project, s: ScheduleShape) =>
           `${project.name} has no Claude Code agent "${s.claude_agent}"`,
         )
     }
-    if (s.cron && nextCron(s.cron) === null)
+    if (s.cron && nextCron(s.cron, new Date(), s.timezone ?? null) === null)
       return yield* invalid('BAD_CRON', `"${s.cron}" never comes (no such day)`)
   })
 
 /** A new or changed schedule runs next at its own next time. */
-const firstRun = (s: { cron?: string | null | undefined }) =>
-  s.cron ? { next_run_at: nextCron(s.cron) } : {}
+const firstRun = (s: { cron?: string | null | undefined; timezone?: string | null | undefined }) =>
+  s.cron ? { next_run_at: nextCron(s.cron, new Date(), s.timezone ?? null) } : {}
 
 const getSchedule = (db: Executor, id: number) =>
   Effect.gen(function* () {
@@ -93,7 +115,12 @@ export const scheduleService = {
 
   list: (db: Executor, projectId: number) =>
     Effect.promise(async () =>
-      db.select().from(schedules).where(eq(schedules.project_id, projectId)),
+      db
+        .select()
+        .from(schedules)
+        .where(eq(schedules.project_id, projectId))
+        // the order they were added in: a job that just ran does not jump in the list
+        .orderBy(asc(schedules.id)),
     ),
 
   create: (db: Executor, projectId: number, input: NewSchedule) =>
@@ -124,12 +151,52 @@ export const scheduleService = {
       const [row] = yield* Effect.promise(async () =>
         db
           .update(schedules)
-          .set({ ...patch, ...('cron' in patch ? firstRun(patch) : {}) })
+          .set({
+            ...patch,
+            // another time or another zone: its next time is read again
+            ...('cron' in patch || 'timezone' in patch ? firstRun({ ...current, ...patch }) : {}),
+          })
           .where(eq(schedules.id, id))
           .returning(),
       )
       if (!row) return yield* notFound('schedule', id)
       return row
+    }),
+
+  /** The times a command or URL job ran, newest first, each with what it printed. */
+  runs: (db: Executor, id: number, limit = 50) =>
+    Effect.gen(function* () {
+      yield* getSchedule(db, id)
+      return yield* Effect.promise(async () =>
+        db
+          .select()
+          .from(scheduleRuns)
+          .where(eq(scheduleRuns.schedule_id, id))
+          .orderBy(desc(scheduleRuns.started_at), desc(scheduleRuns.id))
+          .limit(limit),
+      )
+    }),
+
+  /** Run now: its next time is this instant, and the scheduler (woken by the change) takes it. */
+  runNow: (ctx: Pick<AppContext, 'db' | 'scheduler'>, id: number) =>
+    Effect.gen(function* () {
+      const row = yield* getSchedule(ctx.db, id)
+      if (!ctx.scheduler)
+        return yield* conflict('NO_WORKER', 'the worker is not running in this process')
+      if (!row.enabled) return yield* conflict('SCHEDULE_OFF', 'turn the cron job on first')
+      yield* Effect.promise(async () =>
+        ctx.db.update(schedules).set({ next_run_at: new Date() }).where(eq(schedules.id, id)),
+      )
+      return { ok: true as const }
+    }),
+
+  /** Stop a command or URL check that is going now. */
+  stop: (ctx: Pick<AppContext, 'db' | 'scheduler'>, id: number) =>
+    Effect.gen(function* () {
+      yield* getSchedule(ctx.db, id)
+      if (!ctx.scheduler?.stopSchedule(id))
+        return yield* conflict('NOT_RUNNING', `schedule ${String(id)} is not running`)
+      return { ok: true as const }
     }),
 
   remove: (db: Executor, id: number) =>

@@ -69,6 +69,26 @@ ${input.projectRules ? `\n## Project rules (${project.name})\n${input.projectRul
 export const indented = (text: string) => text.trim().replace(/\r\n|\r|\n/g, '\n    ')
 
 type CommentLike = { author: string; body: string; created_at: Date | string }
+
+/** How many of a card's comments a run is handed, and how much of each: get_card has the rest. */
+const PROMPT_COMMENTS = 40
+const PROMPT_COMMENT_CHARS = 6000
+
+/**
+ * The newest comments, each cut to a length: a card commented on for weeks (a job failing every
+ * few minutes) must not be a prompt of megabytes. How many older ones were left out.
+ */
+export const recentComments = <T extends CommentLike>(comments: readonly T[]) => {
+  const kept = comments.slice(-PROMPT_COMMENTS).map((c) =>
+    c.body.length > PROMPT_COMMENT_CHARS
+      ? {
+          ...c,
+          body: `${c.body.slice(0, PROMPT_COMMENT_CHARS)}\n[cut: get_card has the whole comment]`,
+        }
+      : c,
+  )
+  return { kept, omitted: comments.length - kept.length }
+}
 type RunLike = {
   id: number
   status: string
@@ -103,8 +123,12 @@ export const taskPrompt = (input: {
   }
   if (input.comments.length > 0) {
     parts.push('', "## Comments (oldest first; the newest by `user` is the owner's latest word)")
-    for (const c of input.comments)
-      parts.push(`- [${when(c.created_at)}] ${c.author}: ${indented(c.body)}`)
+    const { kept, omitted } = recentComments(input.comments)
+    if (omitted > 0)
+      parts.push(
+        `- (${String(omitted)} older comments are not shown here: get_card lists them all)`,
+      )
+    for (const c of kept) parts.push(`- [${when(c.created_at)}] ${c.author}: ${indented(c.body)}`)
   }
   if (input.previousRuns.length > 0) {
     parts.push('', '## Earlier runs on this card')

@@ -3,7 +3,7 @@ import { invalid } from './errors'
 /**
  * Five-field cron (`minute hour day-of-month month day-of-week`), in the server's local time.
  * Each field takes `*`, numbers, `a-b` ranges, `,` lists and `/n` steps; day-of-week is 0-7
- * (0 and 7 are Sunday). As in Vixie cron, when both day fields are restricted a day matching
+ * (0 and 7 are Sunday), and months and days of the week also go by name (`JAN`, `MON-FRI`). As in Vixie cron, when both day fields are restricted a day matching
  * either one runs. `@hourly`, `@daily`, `@weekly`, `@monthly` and `@yearly` are short for theirs.
  */
 type Cron = {
@@ -36,12 +36,23 @@ const FIELDS = [
 
 const bad = (expr: string, why: string) => invalid('BAD_CRON', `"${expr}": ${why}`)
 
-const toInt = (expr: string, text: string, field: string) => {
-  if (!/^\d+$/.test(text)) throw bad(expr, `${field}: "${text}" is not a number`)
-  return Number(text)
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
+
+/** The names a field also takes, each with its number. */
+const NAMES: Partial<Record<Spec['name'], ReadonlyMap<string, number>>> = {
+  month: new Map(MONTHS.map((name, i) => [name, i + 1])),
+  'day of week': new Map(DAYS.map((name, i) => [name, i])),
 }
 
 type Spec = (typeof FIELDS)[number]
+
+const toInt = (expr: string, text: string, field: Spec['name']) => {
+  const named = NAMES[field]?.get(text.toLowerCase())
+  if (named !== undefined) return named
+  if (!/^\d+$/.test(text)) throw bad(expr, `${field}: "${text}" is not a number`)
+  return Number(text)
+}
 
 /** `*`, `a` or `a-b` as `[lo, hi]`; a lone `a` with a step runs to the field's end (`5/15`). */
 const bounds = (expr: string, range: string, stepped: boolean, spec: Spec): [number, number] => {
@@ -86,34 +97,118 @@ export const parseCron = (expression: string): Cron => {
   }
 }
 
+/*
+ * Times are found on a wall clock: a Date whose UTC fields are the clock's reading in the zone
+ * (the server's own, or the IANA zone a schedule names), so one search serves both.
+ */
+
+const formats = new Map<string, Intl.DateTimeFormat>()
+const formatOf = (zone: string) => {
+  let format = formats.get(zone)
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric',
+      second: 'numeric',
+    })
+    formats.set(zone, format)
+  }
+  return format
+}
+
+/** Whether Intl knows the zone (`Asia/Bangkok`, `UTC`). */
+export const knownTimezone = (zone: string) => {
+  try {
+    formatOf(zone)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** How far the zone's clock is ahead of UTC at an instant, in ms. */
+const zoneOffset = (instant: number, zone: string) => {
+  const part: Record<string, number> = {}
+  for (const { type, value } of formatOf(zone).formatToParts(instant)) part[type] = Number(value)
+  const wall = Date.UTC(
+    part['year'] ?? 0,
+    (part['month'] ?? 1) - 1,
+    part['day'] ?? 1,
+    part['hour'] ?? 0,
+    part['minute'] ?? 0,
+    part['second'] ?? 0,
+  )
+  return wall - Math.floor(instant / 1000) * 1000
+}
+
+const toWall = (at: Date, zone: string | null) =>
+  new Date(
+    at.getTime() + (zone ? zoneOffset(at.getTime(), zone) : -at.getTimezoneOffset() * 60_000),
+  )
+
+/** The instant a wall clock reads this; a time a clock change skips is the one after the change. */
+const fromWall = (wall: Date, zone: string | null) => {
+  if (!zone)
+    return new Date(
+      wall.getUTCFullYear(),
+      wall.getUTCMonth(),
+      wall.getUTCDate(),
+      wall.getUTCHours(),
+      wall.getUTCMinutes(),
+    )
+  const before = zoneOffset(wall.getTime(), zone)
+  const first = wall.getTime() - before
+  const after = zoneOffset(first, zone)
+  if (after === before) return new Date(first)
+  const second = wall.getTime() - after
+  return new Date(zoneOffset(second, zone) === after ? second : Math.max(first, second))
+}
+
 const dayMatches = (c: Cron, d: Date) => {
-  const byDom = c.dom.has(d.getDate())
-  const byDow = c.dow.has(d.getDay())
+  const byDom = c.dom.has(d.getUTCDate())
+  const byDow = c.dow.has(d.getUTCDay())
   if (c.domAny && c.dowAny) return true
   if (c.domAny) return byDow
   if (c.dowAny) return byDom
   return byDom || byDow
 }
 
-/** The first minute after `from` (strictly) that the expression names; null if none in 5 years. */
-export const nextCron = (expression: string, from: Date = new Date()): Date | null => {
+/**
+ * The first minute after `from` (strictly) that the expression names, read in `zone` (the
+ * server's own when null); null if none in 5 years.
+ */
+export const nextCron = (
+  expression: string,
+  from: Date = new Date(),
+  zone: string | null = null,
+): Date | null => {
   const c = parseCron(expression)
-  const at = new Date(from)
-  at.setSeconds(0, 0)
-  at.setMinutes(at.getMinutes() + 1)
-  const limit = from.getTime() + 5 * 366 * 86_400_000
+  const at = toWall(from, zone)
+  at.setUTCSeconds(0, 0)
+  at.setUTCMinutes(at.getUTCMinutes() + 1)
+  const limit = at.getTime() + 5 * 366 * 86_400_000
   while (at.getTime() <= limit) {
-    if (!c.month.has(at.getMonth() + 1)) {
-      at.setMonth(at.getMonth() + 1, 1)
-      at.setHours(0, 0, 0, 0)
+    if (!c.month.has(at.getUTCMonth() + 1)) {
+      at.setUTCMonth(at.getUTCMonth() + 1, 1)
+      at.setUTCHours(0, 0, 0, 0)
     } else if (!dayMatches(c, at)) {
-      at.setDate(at.getDate() + 1)
-      at.setHours(0, 0, 0, 0)
-    } else if (!c.hour.has(at.getHours())) {
-      at.setHours(at.getHours() + 1, 0, 0, 0)
-    } else if (!c.minute.has(at.getMinutes())) {
-      at.setMinutes(at.getMinutes() + 1, 0, 0)
-    } else return at
+      at.setUTCDate(at.getUTCDate() + 1)
+      at.setUTCHours(0, 0, 0, 0)
+    } else if (!c.hour.has(at.getUTCHours())) {
+      at.setUTCHours(at.getUTCHours() + 1, 0, 0, 0)
+    } else if (!c.minute.has(at.getUTCMinutes())) {
+      at.setUTCMinutes(at.getUTCMinutes() + 1, 0, 0)
+    } else {
+      const found = fromWall(at, zone)
+      // the hour a clock change repeats: its second reading is not after `from` again
+      if (found.getTime() > from.getTime()) return found
+      at.setUTCMinutes(at.getUTCMinutes() + 1, 0, 0)
+    }
   }
   return null
 }
@@ -129,11 +224,12 @@ export const cronTimes = (
   to: Date,
   cap = 2000,
   perDay = 48,
+  zone: string | null = null,
 ): Date[] => {
   const out: Date[] = []
   let day = ''
   let inDay = 0
-  let at = nextCron(expression, new Date(from.getTime() - 60_000))
+  let at = nextCron(expression, new Date(from.getTime() - 60_000), zone)
   while (at && at < to && out.length < cap) {
     const key = at.toDateString()
     if (key !== day) {
@@ -143,20 +239,32 @@ export const cronTimes = (
     if (inDay < perDay) {
       out.push(at)
       inDay++
-      at = nextCron(expression, at)
+      at = nextCron(expression, at, zone)
     } else {
       const midnight = new Date(at)
       midnight.setHours(24, 0, 0, 0)
-      at = nextCron(expression, new Date(midnight.getTime() - 60_000))
+      at = nextCron(expression, new Date(midnight.getTime() - 60_000), zone)
     }
   }
   return out
 }
 
-/** When a schedule runs next after `from`: its cron expression's next time, or its interval on. */
+/**
+ * When a schedule runs next: its cron expression's next time after `from`, or its interval on.
+ * An interval counts from the time it was `due`, while that is less than an interval ago, so a
+ * job every 10 minutes that starts a second late each time does not drift.
+ */
 export const nextScheduleRun = (
-  schedule: { cron: string | null; interval_minutes: number },
+  schedule: { cron: string | null; interval_minutes: number; timezone?: string | null },
   from: Date = new Date(),
-): Date =>
-  (schedule.cron ? nextCron(schedule.cron, from) : null) ??
-  new Date(from.getTime() + schedule.interval_minutes * 60_000)
+  due: Date | null = null,
+): Date => {
+  const timed = schedule.cron ? nextCron(schedule.cron, from, schedule.timezone ?? null) : null
+  if (timed) return timed
+  const step = schedule.interval_minutes * 60_000
+  const base =
+    due && from.getTime() - due.getTime() < step
+      ? Math.min(due.getTime(), from.getTime())
+      : from.getTime()
+  return new Date(base + step)
+}

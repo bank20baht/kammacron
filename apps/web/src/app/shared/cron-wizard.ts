@@ -15,6 +15,7 @@ const KIND_ICONS: Record<ScheduleKind, string> = {
   claude: 'sparkles',
   codex: 'code',
   command: 'terminal',
+  url: 'globe',
   playbook: 'layers',
 }
 
@@ -45,6 +46,25 @@ const choice = (
           label: description ? `${label}: ${description}` : label,
         })),
       }
+
+/** The Time zone choice that means the server's own clock (saved as no zone). */
+export const SERVER_ZONE = '~server'
+
+/** The zones a job's times can be read in: the server's own first, then the ones this browser knows. */
+const zoneOptions = (t: Translate) => {
+  const own = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const known =
+    'supportedValuesOf' in Intl ? Intl.supportedValuesOf('timeZone') : [own, 'UTC', 'Asia/Bangkok']
+  return [
+    { key: SERVER_ZONE, label: t('forms.schedule.timezoneServer', { zone: own }) },
+    ...['UTC', ...known.filter((zone) => zone !== 'UTC')].map((zone) => ({
+      key: zone,
+      label: zone,
+    })),
+  ]
+}
+
+const OVERLAPS = ['skip', 'queue', 'parallel'] as const
 
 /** A new job's time until one is picked: weekdays at 09:00. */
 const FIRST_WHEN = '0 9 * * 1-5'
@@ -208,14 +228,67 @@ export const cronWizard = (t: Translate, c: CronWizardInput): WorkflowDefinition
       required: true,
     },
     {
+      order: 7,
+      type: 'text',
+      key: 'url',
+      label: t('forms.schedule.url'),
+      placeholder: 'https://example.com/health',
+      help: t('forms.schedule.urlHelp'),
+      required: true,
+    },
+    {
+      order: 8,
+      type: 'number',
+      key: 'expect_status',
+      label: t('forms.schedule.expectStatus'),
+      help: t('forms.schedule.expectStatusHelp'),
+      placeholder: '200',
+      width: '1/2',
+    },
+    {
       order: 8,
       type: 'tags',
       key: 'card_tags',
       label: t('forms.schedule.cardTags'),
       help: t('forms.schedule.cardTagsHelp'),
     },
+    { order: 9, type: 'toggle', key: 'job_more', value: false, label: t('forms.schedule.jobMore') },
     {
-      order: 9,
+      order: 10,
+      type: 'number',
+      key: 'timeout_command',
+      label: t('forms.schedule.timeout'),
+      help: t('forms.schedule.timeoutHelp.command'),
+      placeholder: '30',
+      width: '1/2',
+    },
+    {
+      order: 10,
+      type: 'number',
+      key: 'timeout_url',
+      label: t('forms.schedule.timeout'),
+      help: t('forms.schedule.timeoutHelp.url'),
+      width: '1/2',
+    },
+    {
+      order: 11,
+      type: 'number',
+      key: 'retries',
+      value: 0,
+      label: t('forms.schedule.retries'),
+      help: t('forms.schedule.retriesHelp'),
+      width: '1/2',
+    },
+    choice(
+      { order: 12, key: 'overlap', value: 'skip', label: t('forms.schedule.overlap') },
+      OVERLAPS.map((key) => ({
+        key,
+        label: t(`forms.schedule.overlapOption.${key}`),
+        description: t(`forms.schedule.overlapHelp.${key}`),
+      })),
+    ),
+    {
+      order: 13,
       type: 'dropdown',
       key: 'playbook',
       label: t('forms.schedule.playbook'),
@@ -240,6 +313,16 @@ export const cronWizard = (t: Translate, c: CronWizardInput): WorkflowDefinition
         ? { help: t('cron.wizard.keepInterval', { minutes: c.interval }) }
         : { required: true }),
     },
+    {
+      order: 2,
+      type: 'dropdown',
+      key: 'timezone',
+      value: SERVER_ZONE,
+      label: t('forms.schedule.timezone'),
+      help: t('forms.schedule.timezoneHelp'),
+      width: '1/2',
+      options: zoneOptions(t),
+    },
   ]
 
   const runs = (op: 'eq' | 'in', value: unknown): Condition => ({
@@ -248,6 +331,8 @@ export const cronWizard = (t: Translate, c: CronWizardInput): WorkflowDefinition
     value,
   })
   const more: Condition = { field: `${s.task}.more`, op: 'eq', value: true }
+  const jobMore: Condition = { field: `${s.task}.job_more`, op: 'eq', value: true }
+  const isJob = runs('in', ['command', 'url'])
   /** The model is typed in: "Other…" picked, or the CLI lists none. */
   const typed = (kind: 'claude' | 'codex', listed: boolean): Condition =>
     listed
@@ -265,7 +350,14 @@ export const cronWizard = (t: Translate, c: CronWizardInput): WorkflowDefinition
       'use_board',
       'more',
     ]),
-    showWhen('command-task', runs('eq', 'command'), s.task, ['command', 'card_tags']),
+    showWhen('command-task', runs('eq', 'command'), s.task, ['command']),
+    showWhen('url-task', runs('eq', 'url'), s.task, ['url', 'expect_status']),
+    showWhen('job-task', isJob, s.task, ['card_tags', 'job_more']),
+    showWhen('job-more', { and: [jobMore, isJob] }, s.task, ['retries', 'overlap']),
+    showWhen('timeout-command', { and: [jobMore, runs('eq', 'command')] }, s.task, [
+      'timeout_command',
+    ]),
+    showWhen('timeout-url', { and: [jobMore, runs('eq', 'url')] }, s.task, ['timeout_url']),
     showWhen('playbook-task', runs('eq', 'playbook'), s.task, ['playbook']),
     ...(agents.length
       ? [showWhen('agent', { and: [more, runs('eq', 'claude')] }, s.task, ['claude_agent'])]
@@ -342,8 +434,11 @@ export const cronStart = (
       model_claude: MODEL_DEFAULT,
       model_codex: MODEL_DEFAULT,
       claude_agent: NO_AGENT,
+      job_more: false,
+      retries: 0,
+      overlap: 'skip',
     },
-    [s.when]: { when: FIRST_WHEN },
+    [s.when]: { when: FIRST_WHEN, timezone: SERVER_ZONE },
   }
 }
 
@@ -360,6 +455,22 @@ const modelOf = (task: Record<string, unknown>, kind: 'claude' | 'codex'): strin
   return picked === MODEL_DEFAULT ? null : picked
 }
 
+/** A whole number a number field holds (it may hand a string), or null when it is empty. */
+const whole = (v: unknown): number | null => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN
+  return Number.isInteger(n) ? n : null
+}
+
+/** How a command or URL job runs: its timeout, retries and what a time does when the last still goes. */
+const jobOptions = (task: Record<string, unknown>, kind: 'command' | 'url') => {
+  const overlap = text(task['overlap'])
+  return {
+    timeout_minutes: whole(task[`timeout_${kind}`]),
+    retries: whole(task['retries']) ?? 0,
+    overlap: OVERLAPS.find((o) => o === overlap) ?? 'skip',
+  }
+}
+
 /** The new job as `POST /projects/:id/schedules` takes it, and the project it goes to. */
 export const cronJobBody = (data: Data) => {
   const s = CRON_STEPS
@@ -368,7 +479,12 @@ export const cronJobBody = (data: Data) => {
   const when = data[s.when] ?? {}
   const kind = kindOf(what['runs'])
   const project = text(what['project_id'])
-  const base = { name: text(what['name']) ?? '', cron: text(when['when']) ?? '' }
+  const zone = text(when['timezone'])
+  const base = {
+    name: text(what['name']) ?? '',
+    cron: text(when['when']) ?? '',
+    timezone: zone === SERVER_ZONE ? null : zone,
+  }
   if (kind === 'claude' || kind === 'codex') {
     const agent = task['more'] === true && kind === 'claude' ? text(task['claude_agent']) : null
     return {
@@ -385,12 +501,25 @@ export const cronJobBody = (data: Data) => {
   }
   if (kind === 'playbook') return { project, body: { ...base, playbook: text(task['playbook']) } }
   const tags = task['card_tags']
+  const cardTags = Array.isArray(tags) ? (tags as string[]) : []
+  if (kind === 'url')
+    return {
+      project,
+      body: {
+        ...base,
+        url: text(task['url']),
+        expect_status: whole(task['expect_status']),
+        card_tags: cardTags,
+        ...jobOptions(task, 'url'),
+      },
+    }
   return {
     project,
     body: {
       ...base,
       command: text(task['command']),
-      card_tags: Array.isArray(tags) ? (tags as string[]) : [],
+      card_tags: cardTags,
+      ...jobOptions(task, 'command'),
     },
   }
 }
@@ -410,11 +539,17 @@ export type CronJob = {
   cron: string | null
   interval_minutes: number
   card_tags: string[]
+  url: string | null
+  expect_status: number | null
+  timezone: string | null
+  timeout_minutes: number | null
+  retries: number
+  overlap: string
 }
 
 /** What a job runs, from the column that says it. */
 const jobKind = (job: CronJob): ScheduleKind =>
-  job.agent ? kindOf(job.agent) : job.playbook ? 'playbook' : 'command'
+  job.agent ? kindOf(job.agent) : job.playbook ? 'playbook' : job.url ? 'url' : 'command'
 
 /** The Model fields for a job's model: a listed one picked, else "Other…" with it typed in. */
 const modelStart = (job: CronJob, options: AgentOptions | null) => {
@@ -446,16 +581,33 @@ export const cronEditStart = (
       ...modelStart(job, options),
       claude_agent: job.claude_agent ?? NO_AGENT,
       command: job.command ?? '',
+      url: job.url ?? '',
+      expect_status: job.expect_status,
       card_tags: job.card_tags,
+      // open when the job has set one of them, so what it has is in sight
+      job_more: job.timeout_minutes !== null || job.retries > 0 || job.overlap !== 'skip',
+      timeout_command: job.url ? null : job.timeout_minutes,
+      timeout_url: job.url ? job.timeout_minutes : null,
+      retries: job.retries,
+      overlap: job.overlap,
       playbook: job.playbook ?? '',
     },
     // an interval job has no time to show: empty keeps its interval
-    [s.when]: { when: job.cron ?? '' },
+    [s.when]: { when: job.cron ?? '', timezone: job.timezone ?? SERVER_ZONE },
   }
 }
 
 /** The fields that say what a job runs; a job runs one, so the others go when it changes. */
-const RUN_FIELDS = ['command', 'playbook', 'agent', 'prompt', 'model', 'claude_agent'] as const
+const RUN_FIELDS = [
+  'command',
+  'url',
+  'expect_status',
+  'playbook',
+  'agent',
+  'prompt',
+  'model',
+  'claude_agent',
+] as const
 
 /**
  * The change as `PATCH /schedules/:id` takes it: only what differs from where the edit started,

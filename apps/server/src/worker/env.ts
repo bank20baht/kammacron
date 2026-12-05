@@ -45,6 +45,8 @@ export type WorkerEnv = {
   notify: (title: string, message: string) => Promise<void>
   /** Runs in flight (the step going now), so Stop can reach them. */
   handles: Map<number, RunHandle>
+  /** How long a failing command waits before its first retry (the second waits twice that); 5 s unless set. */
+  retryDelayMs?: number | undefined
 }
 
 /** KAMMACRON_PASS_ENV: more variable names to hand on to what the worker starts (comma separated). */

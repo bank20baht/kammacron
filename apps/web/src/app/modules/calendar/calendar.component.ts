@@ -23,11 +23,11 @@ import { IllustrationComponent } from '../../shared/illustration/illustration.co
 import { dateLocale, I18n, type Translate } from '../../core/i18n/i18n.service'
 import { LiveService } from '../../services/live.service'
 import {
+  busyDays,
   dayKey,
   daysWith,
   describeCron,
   every,
-  foldCommandRuns,
   FREQUENT_MINUTES,
   gapMinutes,
   occurrences,
@@ -58,6 +58,7 @@ const RUN_TONE: Record<string, CalendarTone> = {
   succeeded: 'success',
   review: 'warning',
   failed: 'danger',
+  timed_out: 'danger',
   stopped: 'neutral',
   stale: 'neutral',
 }
@@ -354,12 +355,15 @@ export class CalendarComponent {
   private commandEvents(): Drawn[] {
     const only = this.project()[0]
     const jobs = new Map(this.jobs().map((j) => [j.key, j]))
-    const known = (this.calendar().data?.command_runs ?? []).filter(
-      (r) =>
-        jobs.has(`schedule:${String(r.schedule_id)}`) &&
-        (only === undefined || String(r.project_id) === only),
-    )
-    const { days, each } = foldCommandRuns(known)
+    const known = <T extends { schedule_id: number; project_id: number }>(rows: readonly T[]) =>
+      rows.filter(
+        (r) =>
+          jobs.has(`schedule:${String(r.schedule_id)}`) &&
+          (only === undefined || String(r.project_id) === only),
+      )
+    // counted by the server: the busy days as a line each, the quiet ones each of their times
+    const days = busyDays(known(this.calendar().data?.command_days ?? []))
+    const each = known(this.calendar().data?.command_runs ?? [])
     const name = this.projectName()
     const jobOf = (scheduleId: number) => jobs.get(`schedule:${String(scheduleId)}`)
     return [

@@ -1,5 +1,14 @@
 import { t } from '../core/i18n/i18n.service'
-import { CRON_STEPS, cronEditStart, cronJobPatch, cronWizard, type CronJob } from './cron-wizard'
+import {
+  CRON_STEPS,
+  SERVER_ZONE,
+  cronEditStart,
+  cronJobBody,
+  cronJobPatch,
+  cronStart,
+  cronWizard,
+  type CronJob,
+} from './cron-wizard'
 import { MODEL_OTHER } from './forms'
 
 const job = (over: Partial<CronJob> = {}): CronJob => ({
@@ -16,6 +25,12 @@ const job = (over: Partial<CronJob> = {}): CronJob => ({
   cron: '0 9 * * 1-5',
   interval_minutes: 30,
   card_tags: [],
+  url: null,
+  expect_status: null,
+  timezone: null,
+  timeout_minutes: null,
+  retries: 0,
+  overlap: 'skip',
   ...over,
 })
 
@@ -44,7 +59,7 @@ describe('editing a cron job', () => {
       more: true,
       model_claude: 'claude-opus-5-5',
     })
-    expect(start[CRON_STEPS.when]).toEqual({ when: '0 9 * * 1-5' })
+    expect(start[CRON_STEPS.when]).toEqual({ when: '0 9 * * 1-5', timezone: SERVER_ZONE })
     // a model the list does not have is kept, typed in
     expect(cronEditStart(job({ model: 'my-model' }), options)[CRON_STEPS.task]).toMatchObject({
       model_claude: MODEL_OTHER,
@@ -70,7 +85,7 @@ describe('editing a cron job', () => {
   it('keeps an interval job on its interval unless a time is picked', () => {
     const interval = job({ cron: null, interval_minutes: 45 })
     const start = cronEditStart(interval, options)
-    expect(start[CRON_STEPS.when]).toEqual({ when: '' })
+    expect(start[CRON_STEPS.when]).toEqual({ when: '', timezone: SERVER_ZONE })
     expect(cronJobPatch(start, edited(start, 'what', { name: 'Renamed' }))).toEqual({
       name: 'Renamed',
     })
@@ -98,6 +113,52 @@ describe('editing a cron job', () => {
       playbook: null,
       command: 'bun test',
       card_tags: ['ci'],
+    })
+  })
+
+  it('a URL check, its options and its zone', () => {
+    const start = cronStart(options, '2')
+    const data = {
+      ...start,
+      [CRON_STEPS.what]: { project_id: '2', name: 'Site is up', runs: 'url' },
+      [CRON_STEPS.task]: {
+        ...start[CRON_STEPS.task],
+        url: ' https://example.com/health ',
+        expect_status: '200',
+        job_more: true,
+        retries: 2,
+        overlap: 'queue',
+      },
+      [CRON_STEPS.when]: { when: '*/5 * * * *', timezone: 'Asia/Bangkok' },
+    }
+    expect(cronJobBody(data)).toEqual({
+      project: '2',
+      body: {
+        name: 'Site is up',
+        cron: '*/5 * * * *',
+        timezone: 'Asia/Bangkok',
+        url: 'https://example.com/health',
+        expect_status: 200,
+        card_tags: [],
+        timeout_minutes: null,
+        retries: 2,
+        overlap: 'queue',
+      },
+    })
+  })
+
+  it('a job that has options opens them; the server’s clock is no zone', () => {
+    const start = cronEditStart(
+      job({ agent: null, prompt: null, command: 'bun test', timeout_minutes: 5, retries: 1 }),
+      options,
+    )
+    expect(start[CRON_STEPS.task]).toMatchObject({ job_more: true, timeout_command: 5, retries: 1 })
+    expect(cronJobPatch(start, start)).toEqual({})
+    expect(cronJobPatch(start, edited(start, 'when', { timezone: 'UTC' }))).toEqual({
+      timezone: 'UTC',
+    })
+    expect(cronJobPatch(start, edited(start, 'task', { timeout_command: '' }))).toEqual({
+      timeout_minutes: null,
     })
   })
 })

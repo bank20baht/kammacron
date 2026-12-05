@@ -8,8 +8,8 @@ sticker: cron
 
 cron job รันในไดเรกทอรีของโปรเจกต์ตามสภาพที่เป็นอยู่ โปรเจกต์ต้องมีไดเรกทอรีและไม่ถูก pause แต่ปิดสวิตช์ worker ได้ เพิ่มได้ด้วย **Add cron job** ในหน้า **Cron jobs**, **New card ▾ → New cron job** บนบอร์ด หรือใต้ **Schedules** ในการตั้งค่าของโปรเจกต์ มี 3 step:
 
-1. **What**: โปรเจกต์ (ถามเฉพาะในมุมมองทุกโปรเจกต์ของบอร์ด), **name** และผู้ทำงาน: Claude, Codex, คำสั่ง หรือ playbook Claude และ Codex จะแสดงต่อเมื่อ CLI นั้นอยู่ใน PATH ของ worker หรือที่ `KAMMACRON_CLAUDE_BIN` / `KAMMACRON_CODEX_BIN`
-2. **The task**: prompt (พร้อม **Use the Kanban board**), คำสั่ง หรือ playbook
+1. **What**: โปรเจกต์ (ถามเฉพาะในมุมมองทุกโปรเจกต์ของบอร์ด), **name** และผู้ทำงาน: Claude, Codex, คำสั่ง, URL check หรือ playbook Claude และ Codex จะแสดงต่อเมื่อ CLI นั้นอยู่ใน PATH ของ worker หรือที่ `KAMMACRON_CLAUDE_BIN` / `KAMMACRON_CODEX_BIN`
+2. **The task**: prompt (พร้อม **Use the Kanban board**), คำสั่ง, URL หรือ playbook
 3. **When**: เริ่มต้นเป็นวันธรรมดา เวลา 09:00
 
 ![วิธีเพิ่ม cron job ใน 7 ขั้น: New card ▾ แล้ว New cron job, ชื่อ, ผู้ทำงาน, prompt, model ใต้ More options, เวลา, Add cron job](../../../../assets/howto/2-cron.png)
@@ -23,9 +23,9 @@ cron job รันในไดเรกทอรีของโปรเจก�
 | Days and time     | เวลา และวันที่รัน (Mon … Sun วันใดก็ได้) | `30 7 * * 2,4` (อังคารและพฤหัส 07:30) |
 | Cron              | 5 ช่อง ช่องละหนึ่งกล่อง                | ตามที่พิมพ์                             |
 
-ทุก card บันทึกเป็น cron expression เวลาเป็นเวลาท้องถิ่นของเซิร์ฟเวอร์
+ทุก card บันทึกเป็น cron expression เวลาอ่านตามนาฬิกาของเซิร์ฟเวอร์ หรือตาม **Time zone** ที่เลือกใต้ card (`Asia/Bangkok`, `UTC`, …) เมื่อมีการปรับเวลา (DST) เวลาที่ถูกข้ามจะรันทันทีหลังปรับ และชั่วโมงที่ซ้ำสองรอบจะรันครั้งเดียว
 
-**Cron** รับ minute, hour, day of month, month และ day of week แต่ละกล่องรับ `*`, ตัวเลข, ช่วง (`1-5`), รายการ (`2,4`) และ step (`*/10`) วาง expression ทั้งชุดได้ รวมถึง `@hourly`, `@daily`, `@weekly` หรือ `@monthly` day-of-week 0 และ 7 เป็นวันอาทิตย์ทั้งคู่ expression ที่ไม่มีวันมาถึง (`0 0 31 2 *`) จะถูกปฏิเสธ
+**Cron** รับ minute, hour, day of month, month และ day of week แต่ละกล่องรับ `*`, ตัวเลข, ช่วง (`1-5`), รายการ (`2,4`) และ step (`*/10`) ใช้ชื่อเดือนและชื่อวันได้ด้วย (`JAN`, `MON-FRI`) วาง expression ทั้งชุดได้ รวมถึง `@hourly`, `@daily`, `@weekly` หรือ `@monthly` day-of-week 0 และ 7 เป็นวันอาทิตย์ทั้งคู่ expression ที่ไม่มีวันมาถึง (`0 0 31 2 *`) จะถูกปฏิเสธ
 
 ### สิ่งที่รัน
 
@@ -41,7 +41,17 @@ cron job รันในไดเรกทอรีของโปรเจก�
 - **Agent** (เฉพาะ Claude): Claude Code agent จาก `.claude/agents/*.md` ของโปรเจกต์, `~/.claude/agents/*.md` ของคุณ หรือ plugin ที่เปิดอยู่ (แสดงเป็น `<plugin>:<name>`) ถ้าชื่อซ้ำ agent ของโปรเจกต์ชนะ prompt ของคุณเป็นงานของมัน และมันยังคงมีเครื่องมือ MCP ของ kammacron แม้ระบุ `tools` ของตัวเอง ถ้าไฟล์หายไป run จะล้มเหลว
 - **Model**: **Default** ใช้ `model` ของ agent ถ้าไม่มีใช้ของโปรเจกต์ ถ้าไม่มีใช้ของ Claude Code ส่วน Codex ใช้ของตัวเอง รายการของ Codex อ่านจาก `~/.codex/models_cache.json` จึงปรากฏหลัง Codex เคยรันที่นี่ **Other…** รับชื่อ model เต็มใดก็ได้
 
-**คำสั่ง** เช่น health check (`curl -fsS --max-time 10 https://example.com/health`), การทดสอบ หรือ backup ผ่านเมื่อ exit 0 ถ้าล้มเหลว kammacron เปิดการ์ดชื่อ `<name> fails` พร้อมผลลัพธ์ใน comment และแจ้งเตือนคุณหนึ่งครั้ง (ไม่มีผลลัพธ์) ขณะที่การ์ดนั้นยังเปิดอยู่ ความล้มเหลวครั้งต่อไปจะ comment ลงการ์ดเดิม ถ้าต้องการให้ agent จัดการ ตั้ง **Tags of that card** ของ job เป็น `auto-pilot`
+**คำสั่ง** เช่น การทดสอบ หรือ backup ผ่านเมื่อ exit 0 ส่วน **URL check** จะเรียกหน้าเว็บด้วย GET และผ่านเมื่อได้ **Status expected** หรือ status ใดก็ได้ตั้งแต่ 200 ถึง 399 ถ้าเว้นว่างไว้
+
+คำสั่งและ URL check รันแยกจากรอบของ worker: ไม่ต้องรอ job อื่น และไม่ต้องรอ agent ที่กำลังทำงาน (พร้อมกันได้สูงสุด 16 ตัว) ใน **More options**:
+
+- **Timeout**: คำสั่งถูกหยุดหลัง 30 นาที URL check หลัง 30 วินาที เว้นแต่ตั้งค่าอื่น
+- **Retries**: ลองซ้ำอีกกี่ครั้งก่อนนับว่าล้มเหลว (0 ถึง 5) โดยรอนานขึ้นทุกครั้ง
+- **If it is still going at its next time**: ถ้ายังรันอยู่เมื่อถึงรอบถัดไป ให้ข้ามรอบนั้น (ค่าเริ่มต้น) รอแล้วเริ่มต่อทันที หรือเริ่มอีกตัวคู่กัน
+
+เมื่อล้มเหลวครั้งแรก kammacron เปิดการ์ดชื่อ `<name> fails` พร้อมผลลัพธ์ใน comment และแจ้งเตือนคุณหนึ่งครั้ง (ไม่มีผลลัพธ์) ระหว่างที่ยังล้มเหลวต่อเนื่อง จะมี comment เดียวบนการ์ดนั้นที่อัปเดตไปเรื่อย ๆ (`Still failing: 12 times in a row, last at …`) และรายการแสดง **failing ×12** เมื่อกลับมาผ่าน การ์ดจะได้ comment ย้ายไป Done ถ้ายังไม่มีใครรับ และคุณได้รับแจ้งเตือน ถ้าต้องการให้ agent จัดการการ์ด ตั้ง **Tags of that card** ของ job เป็น `auto-pilot`
+
+แต่ละ job ในรายการมีปุ่ม **Run now**, **Stop** ขณะกำลังรัน และ **History**: 100 ครั้งล่าสุด พร้อมเวลาที่ใช้ อัตราที่ผ่าน และสิ่งที่พิมพ์ออกมา ผลลัพธ์ถูกเก็บนานเท่า step output (**Settings → Data**)
 
 **playbook** ของโปรเจกต์ ทุกครั้ง kammacron เปิดการ์ดชื่อตามชื่อ job และเวลา ติดแท็ก `playbook:<name>` แล้ว worker รันต่อทันที (เมื่อ worker ของโปรเจกต์เปิดอยู่) ตราบที่การ์ดล่าสุดแบบนี้ยังเปิดอยู่ เช่น ล้มเหลวและรออยู่ใน Review จะไม่เปิดการ์ดใหม่
 

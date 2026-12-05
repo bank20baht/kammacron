@@ -319,6 +319,16 @@ const housekeep = async (db: Executor, dataDir: string, r: Retention): Promise<H
       )
       .returning({ id: runSteps.id })
     done.step_output_retention_days = cleared.length
+    // what a command or URL job printed goes with it (its time stays, for the calendar)
+    await db
+      .update(scheduleRuns)
+      .set({ output: null })
+      .where(
+        and(
+          isNotNull(scheduleRuns.output),
+          older(scheduleRuns.started_at, r.step_output_retention_days),
+        ),
+      )
   }
   if (r.run_log_retention_days !== null) {
     const days = r.run_log_retention_days

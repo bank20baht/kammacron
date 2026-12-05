@@ -1,6 +1,6 @@
 ---
 title: Cron jobs and the calendar
-description: Run Claude, Codex, a command or a playbook on a timer, and see everything that runs on its own in a calendar.
+description: Run Claude, Codex, a command, a URL check or a playbook on a timer, and see everything that runs on its own in a calendar.
 sticker: cron
 ---
 
@@ -8,8 +8,8 @@ sticker: cron
 
 A cron job runs in the project's directory as it is. It needs the project to have a directory and not be paused; the worker switch can be off. Add one with **Add cron job** on the **Cron jobs** page, with **New card ▾ → New cron job** on the board, or under **Schedules** in a project's settings. There are three steps:
 
-1. **What**: the project (asked only on the board's all-projects view), the **name**, and who does it: Claude, Codex, a command or a playbook. Claude and Codex show only when that CLI is on the worker's PATH or at `KAMMACRON_CLAUDE_BIN` / `KAMMACRON_CODEX_BIN`.
-2. **The task**: the prompt (with **Use the Kanban board**), the command, or the playbook.
+1. **What**: the project (asked only on the board's all-projects view), the **name**, and who does it: Claude, Codex, a command, a URL check or a playbook. Claude and Codex show only when that CLI is on the worker's PATH or at `KAMMACRON_CLAUDE_BIN` / `KAMMACRON_CODEX_BIN`.
+2. **The task**: the prompt (with **Use the Kanban board**), the command, the URL, or the playbook.
 3. **When**: starts as weekdays at 09:00.
 
 ![How to add a cron job, in seven numbered steps: New card ▾ then New cron job, the name, who does it, the prompt, the model under More options, when, Add cron job](../../../assets/howto/2-cron.png)
@@ -23,9 +23,9 @@ A cron job runs in the project's directory as it is. It needs the project to hav
 | Days and time     | a time, and the days it runs (any of Mon … Sun) | `30 7 * * 2,4` (Tue and Thu 07:30) |
 | Cron              | the five fields, one box each                   | as typed                           |
 
-Every card saves a cron expression. Times are the server's local time.
+Every card saves a cron expression. Times are read on the server's clock, or on the **Time zone** you pick below the cards (`Asia/Bangkok`, `UTC`, …). When clocks change, a time that is skipped runs just after the change, and an hour that comes twice runs once.
 
-**Cron** takes minute, hour, day of month, month and day of week. Each box takes `*`, numbers, ranges (`1-5`), lists (`2,4`) and steps (`*/10`). You can paste a whole expression, including `@hourly`, `@daily`, `@weekly` or `@monthly`. Day-of-week 0 and 7 are both Sunday. An expression that never comes (`0 0 31 2 *`) is refused.
+**Cron** takes minute, hour, day of month, month and day of week. Each box takes `*`, numbers, ranges (`1-5`), lists (`2,4`) and steps (`*/10`); month and day names work too (`JAN`, `MON-FRI`). You can paste a whole expression, including `@hourly`, `@daily`, `@weekly` or `@monthly`. Day-of-week 0 and 7 are both Sunday. An expression that never comes (`0 0 31 2 *`) is refused.
 
 ### What it runs
 
@@ -41,7 +41,17 @@ Under **More options**:
 - **Agent** (Claude only): a Claude Code agent from the project's `.claude/agents/*.md`, your `~/.claude/agents/*.md`, or an enabled plugin (shown as `<plugin>:<name>`). On a name clash the project's agent wins. Your prompt is its task, and it keeps kammacron's MCP tools even if it names its `tools`. If the file is gone, the run fails.
 - **Model**: **Default** takes the agent's `model`, else the project's, else Claude Code's; Codex uses its own. Codex's list is read from `~/.codex/models_cache.json`, so it appears once Codex has run here. **Other…** takes any full model name.
 
-**A command**, such as a health check (`curl -fsS --max-time 10 https://example.com/health`), tests or a backup, passes on exit 0. On failure kammacron opens a card titled `<name> fails` with the output in a comment, and notifies you once (without the output). While that card is open, later failures comment on it. To have agents work it, set the job's **Tags of that card** to `auto-pilot`.
+**A command**, such as tests or a backup, passes on exit 0. **A URL check** fetches a page with GET and passes on the **Status expected**, or on any status from 200 to 399 when that is empty.
+
+Commands and URL checks run by themselves, apart from the worker's rounds: one does not wait for another, or for an agent that is working (up to 16 at once). Under **More options**:
+
+- **Timeout**: a command is stopped after 30 minutes, a URL check after 30 seconds, unless you set another.
+- **Retries**: how many more times to try before it counts as failed (0 to 5), with a longer wait each time.
+- **If it is still going at its next time**: skip that time (the default), wait and start right after, or start a second one beside it.
+
+On the first failure kammacron opens a card titled `<name> fails` with the output in a comment, and notifies you once (without the output). While it keeps failing, one comment on that card is kept up to date (`Still failing: 12 times in a row, last at …`) and the list shows **failing ×12**. When it passes again, the card gets a comment, moves to Done if nobody took it, and you are notified. To have agents work the card, set the job's **Tags of that card** to `auto-pilot`.
+
+Each job in the list has **Run now**, **Stop** while it is going, and **History**: its last 100 times with how long each took, how often it passed, and what it printed. Output is kept as long as step output (**Settings → Data**).
 
 **A playbook** of the project. Each time, kammacron opens a card titled with the job's name and the time, tagged `playbook:<name>`, and the worker runs it right after (when the project's worker is on). While the last such card is still open, for example failed and waiting in Review, no new one is opened.
 

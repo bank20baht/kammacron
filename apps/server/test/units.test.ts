@@ -6,6 +6,7 @@ import { brotliDecompressSync } from 'node:zlib'
 
 import { newLoginCode, useLoginCode } from '../src/auth'
 import { banner, bannerText } from '../src/banner'
+import { spin } from '../src/spinner'
 import { launchdPlist, systemdUnit } from '../src/service'
 import { linkedIds, sniffImage } from '../src/services/attachments'
 import {
@@ -447,5 +448,35 @@ describe('weekly pace', () => {
     expect(resumeAt([spent('a', now + 1000), spent('b', now + 5000, 0.4)], now)).toBe(now + 1000)
     expect(resumeAt([spent('a', now - 1000), spent('b', now + 5000, 0.9)], now)).toBeNull()
     expect(resumeAt([], now)).toBeNull()
+  })
+})
+
+describe('the CLI spinner', () => {
+  const stream = (isTTY: boolean) => {
+    const wrote: string[] = []
+    return { wrote, isTTY, write: (text: string) => wrote.push(text) }
+  }
+
+  test('writes nothing into a pipe, and gives what the work gave', async () => {
+    const out = stream(false)
+    expect(await spin('Installing', () => Promise.resolve(7), out)).toBe(7)
+    expect(out.wrote).toEqual([])
+  })
+
+  test('at a terminal it shows the text, turns, and wipes its line at the end', async () => {
+    const out = stream(true)
+    expect(await spin('Installing', () => Bun.sleep(200).then(() => 'done'), out)).toBe('done')
+    expect(out.wrote[0]).toContain('Installing')
+    expect(new Set(out.wrote.slice(0, -1)).size).toBeGreaterThan(1)
+    expect(out.wrote.at(-1)).toBe('\r\u001B[2K')
+  })
+
+  test('work that throws still wipes the line', async () => {
+    const out = stream(true)
+    const said = await spin('Installing', () => Promise.reject(new Error('no')), out).catch(
+      (error: unknown) => String(error),
+    )
+    expect(said).toContain('no')
+    expect(out.wrote.at(-1)).toBe('\r\u001B[2K')
   })
 })

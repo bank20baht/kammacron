@@ -15,6 +15,8 @@ export type SetupDeps = {
   /** Opens the web app signed in; null with nobody at a terminal. */
   open: (() => Promise<void>) | null
   say: (line: string) => void
+  /** Shows that something slow is going (a spinner at a terminal); left out, nothing is shown. */
+  busy?: <T>(text: string, work: () => Promise<T>) => Promise<T>
   logFile: string
   /** How long the service has to answer: the first start creates the database. */
   waitMs?: number
@@ -34,23 +36,24 @@ export const setup = async (deps: SetupDeps): Promise<void> => {
     throw new Error(
       `kammacron is already running (pid ${String(before.pid)}, port ${String(before.port)}). Stop it, then run kammacron setup again.`,
     )
-  for (const line of await deps.install()) deps.say(line)
+  const busy = deps.busy ?? ((_text, work) => work())
+  for (const line of await busy('Installing the service', deps.install)) deps.say(line)
 
   const waitMs = deps.waitMs ?? WAIT_MS
   const until = Date.now() + waitMs
-  for (;;) {
-    const lock = await deps.lock()
-    // a new process: the one from before may still be on its way out
-    if (lock && lock.pid !== before?.pid && (await deps.answers(lock))) {
-      deps.say(`kammacron is running on port ${String(lock.port)}, and starts again at login.`)
-      break
+  const port = await busy('Waiting for kammacron to answer', async () => {
+    for (;;) {
+      const lock = await deps.lock()
+      // a new process: the one from before may still be on its way out
+      if (lock && lock.pid !== before?.pid && (await deps.answers(lock))) return lock.port
+      if (Date.now() >= until)
+        throw new Error(
+          `the service did not answer within ${String(Math.round(waitMs / 1000))} s. See ${deps.logFile}. If something else holds the port: kammacron setup --port <n>`,
+        )
+      await Bun.sleep(EVERY_MS)
     }
-    if (Date.now() >= until)
-      throw new Error(
-        `the service did not answer within ${String(Math.round(waitMs / 1000))} s. See ${deps.logFile}. If something else holds the port: kammacron setup --port <n>`,
-      )
-    await Bun.sleep(EVERY_MS)
-  }
+  })
+  deps.say(`kammacron is running on port ${String(port)}, and starts again at login.`)
 
   const missing = await deps.missing()
   if (missing.length)

@@ -24,6 +24,7 @@ import {
   uninstallService,
 } from './service'
 import { setup } from './setup'
+import { spin } from './spinner'
 import { installOf, UPDATE_BY_HAND, updateStatus } from './update-check'
 import { installedVersion } from './version'
 import { exec } from './worker/git'
@@ -144,20 +145,22 @@ const sayIfNewer = async () => {
 
 const update = async () => {
   const install = installOf(Bun.main.startsWith('/$bunfs/') ? Bun.main : realpathSync(Bun.main))
-  const { current, latest, available } = await updateStatus({
-    dataDir,
-    current: await installedVersion(),
-    force: true,
-  })
+  const now = await installedVersion()
+  const { current, latest, available } = await spin('Looking for a newer kammacron', () =>
+    updateStatus({ dataDir, current: now, force: true }),
+  )
   if (latest !== null && !available) {
     console.log(`kammacron ${current} is the latest`)
     return
   }
   if (install !== 'bun-global') die(UPDATE_BY_HAND[install])
-  const r = await exec(['bun', 'add', '-g', 'kammacron@latest'], { cwd: '/' })
+  const r = await spin(`Installing kammacron ${latest ?? 'the latest'}`, () =>
+    exec(['bun', 'add', '-g', 'kammacron@latest'], { cwd: '/' }),
+  )
   if (r.code !== 0) die(r.stderr)
   console.log(`updated: ${current} → ${latest ?? 'the latest'}`)
-  if (await restartService()) console.log('The service is restarted on the new version.')
+  if (await spin('Restarting the service', restartService))
+    console.log('The service is restarted on the new version.')
   else if (await readLock(dataDir))
     console.log('kammacron is still running the old version: stop it and `kammacron start` again.')
 }
@@ -297,6 +300,7 @@ switch (command) {
       say: (line) => {
         console.log(line)
       },
+      busy: spin,
       logFile: logFile(dataDir),
     }).catch((error: unknown) => die(error instanceof Error ? error.message : String(error)))
     break

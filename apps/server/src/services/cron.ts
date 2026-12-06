@@ -249,17 +249,53 @@ export const cronTimes = (
   return out
 }
 
+/** When a schedule runs, as far as its next time needs. */
+type Timed = {
+  cron: string | null
+  interval_minutes: number
+  timezone?: string | null
+  random_minutes?: number
+}
+
+const MINUTE = 60_000
+
+/**
+ * A minute of the window `start` opens, not before `notBefore`, each as likely as the next; null
+ * when the window is over by then. The window ends `random_minutes` on, or a minute before the
+ * expression's next time when that comes sooner: every window has one run, and no two overlap.
+ */
+const randomIn = (
+  cron: string,
+  schedule: Timed,
+  start: Date,
+  notBefore: number,
+  random: () => number,
+): Date | null => {
+  const following = nextCron(cron, start, schedule.timezone ?? null)
+  const room = following ? following.getTime() - start.getTime() - MINUTE : Infinity
+  const length = Math.max(0, Math.min((schedule.random_minutes ?? 0) * MINUTE, room))
+  const first = Math.max(start.getTime(), Math.ceil(notBefore / MINUTE) * MINUTE)
+  const minutes = Math.floor((start.getTime() + length - first) / MINUTE)
+  if (minutes < 0) return null
+  // random() is below 1; the min is for one that is not
+  return new Date(first + Math.min(minutes, Math.floor(random() * (minutes + 1))) * MINUTE)
+}
+
 /**
  * When a schedule runs next: its cron expression's next time after `from`, or its interval on.
+ * With `random_minutes`, a minute picked from the window that time opens.
  * An interval counts from the time it was `due`, while that is less than an interval ago, so a
  * job every 10 minutes that starts a second late each time does not drift.
  */
 export const nextScheduleRun = (
-  schedule: { cron: string | null; interval_minutes: number; timezone?: string | null },
+  schedule: Timed,
   from: Date = new Date(),
   due: Date | null = null,
+  random: () => number = Math.random,
 ): Date => {
   const timed = schedule.cron ? nextCron(schedule.cron, from, schedule.timezone ?? null) : null
+  if (timed && schedule.cron && (schedule.random_minutes ?? 0) > 0)
+    return randomIn(schedule.cron, schedule, timed, 0, random) ?? timed
   if (timed) return timed
   const step = schedule.interval_minutes * 60_000
   const base =
@@ -267,4 +303,38 @@ export const nextScheduleRun = (
       ? Math.min(due.getTime(), from.getTime())
       : from.getTime()
   return new Date(base + step)
+}
+
+/** The expression's last time at or before `now` that is less than `minutes` old, if there is one. */
+const openedWithin = (cron: string, zone: string | null, now: Date, minutes: number) => {
+  let opened: Date | null = null
+  let at = nextCron(cron, new Date(now.getTime() - (minutes + 1) * MINUTE), zone)
+  while (at && at <= now) {
+    opened = at
+    at = nextCron(cron, at, zone)
+  }
+  return opened
+}
+
+/**
+ * When a new or changed schedule with a cron expression runs first: its next time, as
+ * `nextScheduleRun` has it. A random time added while its window is open (09:00 to 13:00, at
+ * 10:30) still runs in what is left of it, unless the job already ran since the window opened.
+ */
+export const firstScheduleRun = (
+  schedule: Timed & { cron: string; last_run_at?: Date | null },
+  now: Date = new Date(),
+  random: () => number = Math.random,
+): Date | null => {
+  const zone = schedule.timezone ?? null
+  const minutes = schedule.random_minutes ?? 0
+  if (minutes > 0) {
+    const opened = openedWithin(schedule.cron, zone, now, minutes)
+    const ran = schedule.last_run_at
+    if (opened && !(ran && ran >= opened)) {
+      const left = randomIn(schedule.cron, schedule, opened, now.getTime(), random)
+      if (left) return left
+    }
+  }
+  return nextCron(schedule.cron, now, zone) && nextScheduleRun(schedule, now, null, random)
 }

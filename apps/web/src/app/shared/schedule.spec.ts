@@ -43,7 +43,7 @@ describe('schedule', () => {
       ['when', 'When'],
     ])
     expect(keys(none, 0)).toEqual(['project_id', 'name', 'runs'])
-    expect(keys(none, 2)).toEqual(['when', 'timezone'])
+    expect(keys(none, 2)).toEqual(['when', 'random_until', 'timezone'])
     expect(keys(none, 1)).not.toContain('claude_agent')
     expect(keys(none, 1)).toContain('model_claude')
     expect(keys(none, 1)).not.toContain('model_codex')
@@ -84,6 +84,7 @@ describe('schedule', () => {
       body: {
         name: 'Find bugs',
         cron: '0 9 * * 1-5',
+        random_minutes: 0,
         timezone: null,
         agent: 'claude',
         prompt: 'Find bugs\nthen file cards',

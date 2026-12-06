@@ -44,7 +44,11 @@ export const calendar = {
     skipped: 'skipped',
     stale: 'cut short: the server stopped',
   },
-  cron: { daily: 'daily at {time}' },
+  cron: {
+    daily: 'daily at {time}',
+    randomUntil: 'random, until {until}',
+    randomWithin: 'random, within {minutes} min',
+  },
   on: 'on',
   off: 'off: {reason}',
   every: {

@@ -7,6 +7,8 @@ export type CronJobLike = {
   off: string | null
   /** A cron schedule's times in the range asked for; then the interval says nothing. */
   times?: string[] | null
+  /** A random time's window, in minutes; 0 or absent: none. */
+  random_minutes?: number
 }
 
 /** Jobs that run this often or more read as one line a day, not a mark per run. */
@@ -97,6 +99,56 @@ export const describeCron = (t: Translate, expression: string): string => {
     return t('calendar.cron.daily', { time: `${pad(hour)}:${pad(minute)}` })
   }
   return expression
+}
+
+/**
+ * The one time of day an expression names, in minutes from midnight (`30 7 * * 2,4` → 450); null
+ * when it names several (every 15 minutes, `0 9,17 * * *`) or is not five fields.
+ */
+const timeOfDay = (expression: string): number | null => {
+  const f = expression.trim().split(/\s+/)
+  const [minute = '', hour = ''] = f
+  if (f.length !== 5 || !/^\d+$/.test(minute) || !/^\d+$/.test(hour)) return null
+  return Number(minute) < 60 && Number(hour) < 24 ? Number(hour) * 60 + Number(minute) : null
+}
+
+const DAY_MINUTES = 1440
+
+const clock = (minutes: number) => {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`
+}
+
+/**
+ * How long a random time's window is, in minutes: from the expression's time of day to `until`
+ * (`HH:MM`), over midnight when `until` is the earlier (22:00 until 02:00 is 240). Null when the
+ * expression names no one time of day, or `until` is no time.
+ */
+export const randomMinutesUntil = (expression: string, until: string): number | null => {
+  const start = timeOfDay(expression)
+  const m = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(until.trim())
+  if (start === null || !m || Number(m[1]) > 23 || Number(m[2]) > 59) return null
+  return (Number(m[1]) * 60 + Number(m[2]) - start + DAY_MINUTES) % DAY_MINUTES
+}
+
+/** The time of day a random time's window ends (`HH:MM`); null when it has none to name. */
+export const randomUntil = (expression: string | null, minutes: number): string | null => {
+  const start = expression ? timeOfDay(expression) : null
+  if (start === null || minutes <= 0 || minutes >= DAY_MINUTES) return null
+  return clock((start + minutes) % DAY_MINUTES)
+}
+
+/** A job's random time in words (`random, until 13:00`); null when it runs on its times. */
+export const describeRandom = (
+  t: Translate,
+  expression: string | null,
+  minutes: number,
+): string | null => {
+  if (minutes <= 0) return null
+  const until = randomUntil(expression, minutes)
+  return until
+    ? t('calendar.cron.randomUntil', { until })
+    : t('calendar.cron.randomWithin', { minutes })
 }
 
 /** `every 30 min`, `every 6 h`, `daily`, `every 3 days`, in the locale's words. */

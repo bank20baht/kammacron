@@ -6,7 +6,7 @@ import { firstRow, type Executor } from '../db'
 import { scheduleRuns, schedules } from '../db/schema'
 import { childEnv } from '../worker/env'
 import { CLAUDE_MODELS, claudeAgents, codexModels, hasCli } from './agents'
-import { knownTimezone, nextCron } from './cron'
+import { firstScheduleRun, knownTimezone, nextCron } from './cron'
 import { conflict, invalid, notFound } from './errors'
 import { projectService, type Project } from './projects'
 import { removeSchedule } from './retention'
@@ -22,6 +22,7 @@ type ScheduleShape = {
   cron?: string | null | undefined
   url?: string | null | undefined
   timezone?: string | null | undefined
+  random_minutes?: number | undefined
 }
 
 /** A URL a job may fetch: http or https, nothing else. */
@@ -44,6 +45,11 @@ const shapeProblem = (s: ScheduleShape) => {
     return invalid('BAD_SCHEDULE', `"${s.url}" is not an http or https URL`)
   if (s.timezone && !knownTimezone(s.timezone))
     return invalid('BAD_TIMEZONE', `"${s.timezone}" is not a time zone (try Asia/Bangkok)`)
+  if ((s.random_minutes ?? 0) > 0 && !s.cron)
+    return invalid(
+      'BAD_SCHEDULE',
+      'a random time needs a cron expression: each of its times opens the window',
+    )
   return null
 }
 
@@ -75,8 +81,18 @@ const checkSchedule = (project: Project, s: ScheduleShape) =>
   })
 
 /** A new or changed schedule runs next at its own next time. */
-const firstRun = (s: { cron?: string | null | undefined; timezone?: string | null | undefined }) =>
-  s.cron ? { next_run_at: nextCron(s.cron, new Date(), s.timezone ?? null) } : {}
+const firstRun = (s: ScheduleShape & { last_run_at?: Date | null | undefined }) =>
+  s.cron
+    ? {
+        next_run_at: firstScheduleRun({
+          cron: s.cron,
+          interval_minutes: 0,
+          timezone: s.timezone ?? null,
+          random_minutes: s.random_minutes ?? 0,
+          last_run_at: s.last_run_at ?? null,
+        }),
+      }
+    : {}
 
 const getSchedule = (db: Executor, id: number) =>
   Effect.gen(function* () {
@@ -153,8 +169,10 @@ export const scheduleService = {
           .update(schedules)
           .set({
             ...patch,
-            // another time or another zone: its next time is read again
-            ...('cron' in patch || 'timezone' in patch ? firstRun({ ...current, ...patch }) : {}),
+            // another time, zone or window: its next time is read again
+            ...('cron' in patch || 'timezone' in patch || 'random_minutes' in patch
+              ? firstRun({ ...current, ...patch })
+              : {}),
           })
           .where(eq(schedules.id, id))
           .returning(),

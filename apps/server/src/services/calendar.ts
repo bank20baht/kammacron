@@ -29,8 +29,13 @@ export type CronJob = {
   every_minutes: number
   /** A schedule's cron expression; null when it runs every `every_minutes`. */
   cron: string | null
-  /** With a cron expression: the times it runs in the range asked for (the interval says nothing). */
+  /**
+   * With a cron expression: the times it runs in the range asked for (the interval says nothing).
+   * Of a random time, the next one is the minute picked; the ones after are when each window opens.
+   */
   times: string[] | null
+  /** A schedule's random time: how long the window each cron time opens is, in minutes; 0: none. */
+  random_minutes: number
   /** When it runs next; null when it is off or the time is not known yet. */
   next_at: string | null
   last_at: string | null
@@ -68,6 +73,7 @@ const workerJob = (p: ProjectRow, off: string | null): CronJob => ({
   every_minutes: p.interval_minutes,
   cron: null,
   times: null,
+  random_minutes: 0,
   next_at: off ? null : (iso(p.next_run_at) ?? new Date().toISOString()),
   last_at: iso(p.last_checked_at),
   last_result: p.last_check_result,
@@ -84,6 +90,18 @@ const whatRuns = (s: ScheduleRow) => {
 /** The range the calendar asks about. */
 type Range = { from: Date; to: Date }
 
+/**
+ * A cron schedule's times ahead in the range. A random time's next run is the minute already
+ * picked, which the expression does not name: it goes first, then each window after it.
+ */
+const timesAhead = (s: ScheduleRow, cron: string, range: Range): Date[] => {
+  const from = new Date(Math.max(range.from.getTime(), Date.now()))
+  const after = (at: Date) => cronTimes(cron, at, range.to, undefined, undefined, s.timezone)
+  const picked = s.random_minutes > 0 ? s.next_run_at : null
+  if (!picked || picked < from) return after(from)
+  return picked < range.to ? [picked, ...after(new Date(picked.getTime() + 60_000))] : []
+}
+
 const scheduleJob = (
   s: ScheduleRow,
   p: ProjectRow,
@@ -99,17 +117,8 @@ const scheduleJob = (
   command: whatRuns(s),
   every_minutes: s.interval_minutes,
   cron: s.cron,
-  times:
-    s.cron && range && !off
-      ? cronTimes(
-          s.cron,
-          new Date(Math.max(range.from.getTime(), Date.now())),
-          range.to,
-          undefined,
-          undefined,
-          s.timezone,
-        ).map((d) => d.toISOString())
-      : null,
+  times: s.cron && range && !off ? timesAhead(s, s.cron, range).map((d) => d.toISOString()) : null,
+  random_minutes: s.random_minutes,
   next_at: off ? null : (iso(s.next_run_at) ?? new Date().toISOString()),
   last_at: iso(s.last_run_at),
   last_result:
@@ -130,6 +139,7 @@ const housekeepingJob = (status: LoopStatus): CronJob => {
     every_minutes: HOUSEKEEPING_MINUTES,
     cron: null,
     times: null,
+    random_minutes: 0,
     next_at: last ? new Date(last.getTime() + HOUSEKEEPING_MINUTES * 60_000).toISOString() : null,
     last_at: iso(last),
     last_result: last ? 'data past its retention (Settings → Data) and orphan files removed' : null,

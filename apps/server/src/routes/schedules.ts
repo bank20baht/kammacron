@@ -63,6 +63,12 @@ const scheduleFields = {
       description: "The IANA zone cron is read in (Asia/Bangkok); null: the server's own",
     }),
   ),
+  random_minutes: t.Integer({
+    minimum: 0,
+    maximum: 7 * 24 * 60,
+    description:
+      'A random time: each cron time opens a window this many minutes long and the job runs once in it, at a minute picked anew each time (cron "0 9 * * *" with 240: some time from 09:00 to 13:00). 0: on the cron time itself. Needs cron',
+  }),
   timeout_minutes: t.Nullable(
     t.Integer({
       minimum: 1,

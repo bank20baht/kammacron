@@ -9,7 +9,13 @@ import { schedules } from '../src/db/schema'
 import { claudeAgents, codexModels, parseAgent } from '../src/services/agents'
 import { claudeWindows, codexLimits } from '../src/services/limits'
 import { getCard, type Card } from '../src/services/cards'
-import { cronTimes, nextCron, nextScheduleRun, parseCron } from '../src/services/cron'
+import {
+  cronTimes,
+  firstScheduleRun,
+  nextCron,
+  nextScheduleRun,
+  parseCron,
+} from '../src/services/cron'
 import { getRunWithEvents, listRuns } from '../src/services/runs'
 import { classifyCodex, codexEventsOf } from '../src/worker/codex'
 import { createScheduler } from '../src/worker/scheduler'
@@ -227,6 +233,63 @@ describe('cron expressions', () => {
     expect(nextScheduleRun({ cron: '0 12 * * *', interval_minutes: 30 }, from)).toEqual(
       at('2026-11-26T12:00'),
     )
+  })
+})
+
+describe('a random time', () => {
+  const at = (s: string) => new Date(s)
+  /** Some time from 09:00 to 13:00, each day. */
+  const daily = { cron: '0 9 * * *', interval_minutes: 1440, random_minutes: 240 }
+  const last = () => 0.999_999
+
+  test('each window has one run, at a minute from its start to its end', () => {
+    const from = at('2026-11-26T10:00:00')
+    expect(nextScheduleRun(daily, from, null, () => 0)).toEqual(at('2026-11-27T09:00:00'))
+    expect(nextScheduleRun(daily, from, null, () => 0.5)).toEqual(at('2026-11-27T11:00:00'))
+    expect(nextScheduleRun(daily, from, null, last)).toEqual(at('2026-11-27T13:00:00'))
+    // after the run at the minute picked: the next day's window, not the same one again
+    expect(nextScheduleRun(daily, at('2026-11-27T11:00:00'), null, () => 0)).toEqual(
+      at('2026-11-28T09:00:00'),
+    )
+    for (let i = 0; i < 200; i++) {
+      const picked = nextScheduleRun(daily, from)
+      expect(picked >= at('2026-11-27T09:00:00') && picked <= at('2026-11-27T13:00:00')).toBe(true)
+      expect(picked.getSeconds()).toBe(0)
+    }
+    // no window: the time itself
+    expect(nextScheduleRun({ ...daily, random_minutes: 0 }, from, null, last)).toEqual(
+      at('2026-11-27T09:00:00'),
+    )
+  })
+
+  test('a window ends a minute before the next time, so none is skipped', () => {
+    const hourly = { cron: '0 * * * *', interval_minutes: 60, random_minutes: 600 }
+    const picked = nextScheduleRun(hourly, at('2026-11-26T10:00:00'), null, last)
+    expect(picked).toEqual(at('2026-11-26T11:59:00'))
+    expect(nextScheduleRun(hourly, picked, null, () => 0)).toEqual(at('2026-11-26T12:00:00'))
+  })
+
+  test('a job saved while its window is open runs in what is left of it, once', () => {
+    const job = { ...daily, cron: '0 9 * * *' }
+    const now = at('2026-11-26T10:30:20')
+    expect(firstScheduleRun(job, now, () => 0)).toEqual(at('2026-11-26T10:31:00'))
+    expect(firstScheduleRun(job, now, last)).toEqual(at('2026-11-26T13:00:00'))
+    // it already ran in this window: the next one
+    const ran = { ...job, last_run_at: at('2026-11-26T09:40:00') }
+    expect(firstScheduleRun(ran, now, () => 0)).toEqual(at('2026-11-27T09:00:00'))
+    // yesterday's run says nothing of today's window
+    const yesterday = { ...job, last_run_at: at('2026-11-25T12:00:00') }
+    expect(firstScheduleRun(yesterday, now, () => 0)).toEqual(at('2026-11-26T10:31:00'))
+    // the window is over, or not open yet
+    expect(firstScheduleRun(job, at('2026-11-26T13:30:00'), () => 0)).toEqual(
+      at('2026-11-27T09:00:00'),
+    )
+    expect(firstScheduleRun(job, at('2026-11-26T08:00:00'), last)).toEqual(
+      at('2026-11-26T13:00:00'),
+    )
+    // no window: the next time; and a time that never comes is none
+    expect(firstScheduleRun({ ...job, random_minutes: 0 }, now)).toEqual(at('2026-11-27T09:00:00'))
+    expect(firstScheduleRun({ ...job, cron: '0 0 31 2 *' }, now)).toBeNull()
   })
 })
 

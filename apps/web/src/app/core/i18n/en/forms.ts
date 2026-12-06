@@ -169,6 +169,9 @@ export const forms = {
     timezone: 'Time zone',
     timezoneHelp: 'The clock these times are read on',
     timezoneServer: 'The server’s own ({zone})',
+    randomUntil: 'Random time, until',
+    randomUntilHelp:
+      'Empty: on the time above. With 13:00 here and 09:00 above, each run comes once, at a minute between the two picked anew each time.',
     playbook: 'Playbook',
     playbookHelp: 'Each time, a card that the worker runs this playbook on',
   },

@@ -388,6 +388,12 @@ export const schedules = pgTable('schedules', {
   interval_minutes: integer('interval_minutes').notNull().default(1440),
   /** The IANA zone `cron` is read in (`Asia/Bangkok`); null: the server's own. */
   timezone: text('timezone'),
+  /**
+   * A random time: each of `cron`'s times opens a window this many minutes long, and the job runs
+   * once in it, at a minute picked anew each time (`0 9 * * *` and 240: some time from 09:00 to
+   * 13:00). 0: on the time itself.
+   */
+  random_minutes: integer('random_minutes').notNull().default(0),
   /** How long a command may take before it is ended; null: 30 minutes. */
   timeout_minutes: integer('timeout_minutes'),
   /** How many more times a failing command or URL is tried before the time counts as failed. */

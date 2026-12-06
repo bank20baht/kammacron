@@ -8,6 +8,7 @@ import { firstValueFrom } from 'rxjs'
 
 import { I18n } from '../../core/i18n/i18n.service'
 import { LiveService } from '../../services/live.service'
+import { describeRandom } from '../../shared/cron'
 import { ago } from '../../shared/format'
 import { liveFailed } from '../../shared/live-state'
 import type { CronJob } from '../../shared/cron-wizard'
@@ -112,6 +113,9 @@ import '@20baht/ui/components/skeleton'
           }
           @if (s.timezone) {
             <baht-badge tone="neutral" [label]="s.timezone"></baht-badge>
+          }
+          @if (randomOf(s); as random) {
+            <baht-badge tone="neutral" [label]="random"></baht-badge>
           }
           @if (isRunning(s)) {
             <baht-badge tone="info" [label]="t('project.schedules.running')"></baht-badge>
@@ -326,6 +330,11 @@ export class CronJobsComponent {
       () => firstValueFrom(this.api.schedules({ id: String(id) }).delete()),
       this.t('project.schedules.removed'),
     )
+  }
+
+  /** A listed job's random time, in a few words; null when it runs on its times. */
+  protected randomOf(s: { cron: string | null; random_minutes: number }): string | null {
+    return describeRandom(this.t, s.cron, s.random_minutes)
   }
 
   /** When a listed job runs, in a few words. */

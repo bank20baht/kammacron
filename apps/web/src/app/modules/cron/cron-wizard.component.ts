@@ -23,6 +23,7 @@ import {
   cronJobPatch,
   cronStart,
   cronWizard,
+  randomProblem,
 } from '../../shared/cron-wizard'
 import { REGISTRY, type AgentOptions } from '../../shared/forms'
 
@@ -189,6 +190,11 @@ export class CronWizardComponent {
   }
 
   protected async submit(data: Data): Promise<void> {
+    const problem = randomProblem(data)
+    if (problem) {
+      this.error.set(this.t(problem))
+      return
+    }
     const job = this.job()
     if (job) return this.update(job, data)
     const { project: target, body } = cronJobBody(data)

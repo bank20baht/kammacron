@@ -332,6 +332,39 @@ describe('a run and its events', () => {
   })
 })
 
+describe('a cron job at a random time', () => {
+  const window = { name: 'spot check', command: 'true', cron: '0 9 * * *', random_minutes: 240 }
+  type Row = { id: number; random_minutes: number; next_run_at: string | null }
+  /** Minutes past 09:00 on the server's clock, as a random time from 09:00 to 13:00 is. */
+  const pastNine = (iso: string | null) => {
+    const d = new Date(must(iso))
+    return (d.getHours() - 9) * 60 + d.getMinutes()
+  }
+
+  test('its next time is a minute of the window, picked again when the window changes', async () => {
+    const made = await t.json<Row>('POST', `/api/projects/${String(projectId)}/schedules`, window)
+    expect(made.random_minutes).toBe(240)
+    expect(pastNine(made.next_run_at)).toBeGreaterThanOrEqual(0)
+    expect(pastNine(made.next_run_at)).toBeLessThanOrEqual(240)
+    const exact = await t.json<Row>('PATCH', `/api/schedules/${String(made.id)}`, {
+      random_minutes: 0,
+    })
+    expect(pastNine(exact.next_run_at)).toBe(0)
+  })
+
+  test('a window needs a cron expression to open it', async () => {
+    const refused = await t
+      .json('POST', `/api/projects/${String(projectId)}/schedules`, {
+        name: 'no time',
+        command: 'true',
+        interval_minutes: 30,
+        random_minutes: 60,
+      })
+      .catch((error: unknown) => String(error))
+    expect(refused).toContain('BAD_SCHEDULE')
+  })
+})
+
 describe('calendar', () => {
   test('the cron jobs with why each is off, and the runs in the range', async () => {
     await t.json('PATCH', `/api/projects/${String(projectId)}`, {

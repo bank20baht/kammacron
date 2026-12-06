@@ -3,7 +3,7 @@
 A self-hosted Kanban board with cron jobs you set up in a GUI: a small Ansible. Point a project at a directory, put the work on the board, and schedule what runs: Claude or Codex with your own prompt, or any command (ping a server, run tests, back up, deploy). Look only when something fails or waits for you.
 
 - Cards tagged `auto-pilot` are open to agents. They reach the board over MCP, take a card and write the result on it.
-- Cron jobs run every N minutes, hourly, daily, weekdays, weekly, or on a cron expression. A job is Claude or Codex with a prompt, a shell command, or a playbook.
+- Cron jobs run every N minutes, hourly, daily, weekdays, weekly, or on a cron expression, or at a random time in a window (09:00 to 13:00) for spot checks. A job is Claude or Codex with a prompt, a shell command, or a playbook.
 - A failing command opens a card and notifies you (desktop or webhook).
 - A playbook is a list of steps, each a command or Claude, run in order for a card. If one fails, the rest stop and the card goes to review.
 - It uses the `claude` and `codex` you installed and signed in to. Commands need only a shell.

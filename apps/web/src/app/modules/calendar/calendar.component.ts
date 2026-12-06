@@ -27,6 +27,7 @@ import {
   dayKey,
   daysWith,
   describeCron,
+  describeRandom,
   every,
   FREQUENT_MINUTES,
   gapMinutes,
@@ -344,8 +345,15 @@ export class CalendarComponent {
   }
 
   /** How often a job runs, in words: a cron expression as it reads, else its interval. */
-  private cadence(job: { cron?: string | null; every_minutes: number }): string {
-    return job.cron ? describeCron(this.t, job.cron) : every(this.t, job.every_minutes)
+  private cadence(job: {
+    cron?: string | null
+    every_minutes: number
+    random_minutes?: number
+  }): string {
+    if (!job.cron) return every(this.t, job.every_minutes)
+    const random = describeRandom(this.t, job.cron, job.random_minutes ?? 0)
+    const when = describeCron(this.t, job.cron)
+    return random ? `${when} · ${random}` : when
   }
 
   /**

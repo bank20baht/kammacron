@@ -26,6 +26,8 @@ export const cron = {
     inProject: 'In {name}',
     keepInterval: 'Now runs every {minutes} min. Leave this empty to keep that, or pick a time.',
     saved: 'Cron job “{name}” saved',
+    randomNeedsTime:
+      'A random time needs one time a day to start from: pick “Days and time”, or clear “Random time, until”.',
     steps: { what: 'What', task: 'The task', when: 'When' },
     /** The first jobs the new-project wizard offers. */
     templates: {

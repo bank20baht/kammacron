@@ -1,5 +1,15 @@
 import { t } from '../core/i18n/i18n.service'
-import { busyDays, daysWith, describeCron, every, gapMinutes, occurrences } from './cron'
+import {
+  busyDays,
+  daysWith,
+  describeCron,
+  describeRandom,
+  every,
+  gapMinutes,
+  occurrences,
+  randomMinutesUntil,
+  randomUntil,
+} from './cron'
 
 const at = (s: string) => new Date(s)
 
@@ -82,6 +92,28 @@ describe('cron', () => {
     expect(describeCron(t, '0 9 * * 1-5')).toBe('0 9 * * 1-5')
     expect(describeCron(t, '10 * * * *')).toBe('10 * * * *')
     expect(describeCron(t, 'nonsense')).toBe('nonsense')
+  })
+
+  it('a random time is a window from the time of day to "until"', () => {
+    expect(randomMinutesUntil('0 9 * * 1-5', '13:00')).toBe(240)
+    expect(randomMinutesUntil('30 7 * * 2,4', '07:45:00')).toBe(15)
+    // over midnight
+    expect(randomMinutesUntil('0 22 * * *', '02:00')).toBe(240)
+    expect(randomMinutesUntil('0 9 * * *', '09:00')).toBe(0)
+    // no one time of day to start from, or no time
+    expect(randomMinutesUntil('*/15 * * * *', '13:00')).toBeNull()
+    expect(randomMinutesUntil('0 9,17 * * *', '13:00')).toBeNull()
+    expect(randomMinutesUntil('0 9 * * *', 'soon')).toBeNull()
+
+    expect(randomUntil('0 9 * * 1-5', 240)).toBe('13:00')
+    expect(randomUntil('0 22 * * *', 240)).toBe('02:00')
+    expect(randomUntil('0 9 * * *', 0)).toBeNull()
+    expect(randomUntil('15 * * * *', 30)).toBeNull()
+    expect(randomUntil(null, 30)).toBeNull()
+
+    expect(describeRandom(t, '0 9 * * *', 240)).toBe('random, until 13:00')
+    expect(describeRandom(t, '15 * * * *', 30)).toBe('random, within 30 min')
+    expect(describeRandom(t, '0 9 * * *', 0)).toBeNull()
   })
 
   it('a busy day of a job is one line; a quiet day is left to its own marks', () => {

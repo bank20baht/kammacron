@@ -7,6 +7,7 @@ import {
   cronJobPatch,
   cronStart,
   cronWizard,
+  randomProblem,
   type CronJob,
 } from './cron-wizard'
 import { MODEL_OTHER } from './forms'
@@ -28,6 +29,7 @@ const job = (over: Partial<CronJob> = {}): CronJob => ({
   url: null,
   expect_status: null,
   timezone: null,
+  random_minutes: 0,
   timeout_minutes: null,
   retries: 0,
   overlap: 'skip',
@@ -59,7 +61,11 @@ describe('editing a cron job', () => {
       more: true,
       model_claude: 'claude-opus-5-5',
     })
-    expect(start[CRON_STEPS.when]).toEqual({ when: '0 9 * * 1-5', timezone: SERVER_ZONE })
+    expect(start[CRON_STEPS.when]).toEqual({
+      when: '0 9 * * 1-5',
+      timezone: SERVER_ZONE,
+      random_until: null,
+    })
     // a model the list does not have is kept, typed in
     expect(cronEditStart(job({ model: 'my-model' }), options)[CRON_STEPS.task]).toMatchObject({
       model_claude: MODEL_OTHER,
@@ -85,7 +91,11 @@ describe('editing a cron job', () => {
   it('keeps an interval job on its interval unless a time is picked', () => {
     const interval = job({ cron: null, interval_minutes: 45 })
     const start = cronEditStart(interval, options)
-    expect(start[CRON_STEPS.when]).toEqual({ when: '', timezone: SERVER_ZONE })
+    expect(start[CRON_STEPS.when]).toEqual({
+      when: '',
+      timezone: SERVER_ZONE,
+      random_until: null,
+    })
     expect(cronJobPatch(start, edited(start, 'what', { name: 'Renamed' }))).toEqual({
       name: 'Renamed',
     })
@@ -137,6 +147,7 @@ describe('editing a cron job', () => {
         name: 'Site is up',
         cron: '*/5 * * * *',
         timezone: 'Asia/Bangkok',
+        random_minutes: 0,
         url: 'https://example.com/health',
         expect_status: 200,
         card_tags: [],
@@ -160,5 +171,45 @@ describe('editing a cron job', () => {
     expect(cronJobPatch(start, edited(start, 'task', { timeout_command: '' }))).toEqual({
       timeout_minutes: null,
     })
+  })
+})
+
+describe('a random time', () => {
+  const start = cronEditStart(job(), options)
+
+  it('is saved as the window from the time picked to "until"', () => {
+    expect(start[CRON_STEPS.when]?.['random_until']).toBeNull()
+    expect(cronJobPatch(start, edited(start, 'when', { random_until: '13:00' }))).toEqual({
+      random_minutes: 240,
+    })
+    expect(
+      cronJobBody(edited(cronStart(options, '2'), 'when', { random_until: '10:30' })).body,
+    ).toMatchObject({ cron: '0 9 * * 1-5', random_minutes: 90 })
+  })
+
+  it('shows where a job’s window ends, and clearing it runs on the time again', () => {
+    const random = cronEditStart(job({ random_minutes: 240 }), options)
+    expect(random[CRON_STEPS.when]?.['random_until']).toBe('13:00')
+    expect(cronJobPatch(random, random)).toEqual({})
+    expect(cronJobPatch(random, edited(random, 'when', { random_until: null }))).toEqual({
+      random_minutes: 0,
+    })
+    // another time, the same "until": the window follows
+    expect(cronJobPatch(random, edited(random, 'when', { when: '0 11 * * 1-5' }))).toEqual({
+      cron: '0 11 * * 1-5',
+      random_minutes: 120,
+    })
+  })
+
+  it('needs one time a day to start from', () => {
+    expect(randomProblem(start)).toBeNull()
+    expect(randomProblem(edited(start, 'when', { random_until: '13:00' }))).toBeNull()
+    expect(
+      randomProblem(edited(start, 'when', { when: '*/15 * * * *', random_until: '13:00' })),
+    ).toBe('cron.wizard.randomNeedsTime')
+    // an interval job that keeps its interval has no time either
+    expect(randomProblem(edited(start, 'when', { when: '', random_until: '13:00' }))).toBe(
+      'cron.wizard.randomNeedsTime',
+    )
   })
 })

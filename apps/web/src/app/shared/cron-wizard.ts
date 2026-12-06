@@ -2,6 +2,7 @@ import type { Condition, FieldDescriptor, Rule, WorkflowDefinition } from '@20ba
 
 import type { Translate } from '../core/i18n/i18n.service'
 import { MODEL_DEFAULT, MODEL_OTHER, NO_AGENT, scheduleKinds, type AgentOptions } from './forms'
+import { randomMinutesUntil, randomUntil } from './cron'
 import { SCHEDULE_KINDS, type ScheduleKind } from './schedule'
 
 /*
@@ -315,6 +316,14 @@ export const cronWizard = (t: Translate, c: CronWizardInput): WorkflowDefinition
     },
     {
       order: 2,
+      type: 'time',
+      key: 'random_until',
+      label: t('forms.schedule.randomUntil'),
+      help: t('forms.schedule.randomUntilHelp'),
+      width: '1/2',
+    },
+    {
+      order: 3,
       type: 'dropdown',
       key: 'timezone',
       value: SERVER_ZONE,
@@ -480,10 +489,13 @@ export const cronJobBody = (data: Data) => {
   const kind = kindOf(what['runs'])
   const project = text(what['project_id'])
   const zone = text(when['timezone'])
+  const cron = text(when['when']) ?? ''
   const base = {
     name: text(what['name']) ?? '',
-    cron: text(when['when']) ?? '',
+    cron,
     timezone: zone === SERVER_ZONE ? null : zone,
+    // the window's length, from the time picked to "until"; 0 runs on the time itself
+    random_minutes: randomMinutesUntil(cron, text(when['random_until']) ?? '') ?? 0,
   }
   if (kind === 'claude' || kind === 'codex') {
     const agent = task['more'] === true && kind === 'claude' ? text(task['claude_agent']) : null
@@ -524,6 +536,19 @@ export const cronJobBody = (data: Data) => {
   }
 }
 
+/**
+ * Why the random time as filled in cannot be saved, as the message's key: "until" is set and
+ * When names no one time of day to start from (every few minutes, a list of hours). Null when it can.
+ */
+export const randomProblem = (data: Data) => {
+  const when = data[CRON_STEPS.when] ?? {}
+  const until = text(when['random_until'])
+  if (until === null) return null
+  return randomMinutesUntil(text(when['when']) ?? '', until) === null
+    ? ('cron.wizard.randomNeedsTime' as const)
+    : null
+}
+
 /** A job as `GET /projects/:id/schedules` lists it, as far as editing it needs. */
 export type CronJob = {
   id: number
@@ -542,6 +567,7 @@ export type CronJob = {
   url: string | null
   expect_status: number | null
   timezone: string | null
+  random_minutes: number
   timeout_minutes: number | null
   retries: number
   overlap: string
@@ -593,7 +619,11 @@ export const cronEditStart = (
       playbook: job.playbook ?? '',
     },
     // an interval job has no time to show: empty keeps its interval
-    [s.when]: { when: job.cron ?? '', timezone: job.timezone ?? SERVER_ZONE },
+    [s.when]: {
+      when: job.cron ?? '',
+      timezone: job.timezone ?? SERVER_ZONE,
+      random_until: randomUntil(job.cron, job.random_minutes),
+    },
   }
 }
 

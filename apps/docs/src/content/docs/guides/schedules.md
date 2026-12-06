@@ -27,6 +27,14 @@ Every card saves a cron expression. Times are read on the server's clock, or on 
 
 **Cron** takes minute, hour, day of month, month and day of week. Each box takes `*`, numbers, ranges (`1-5`), lists (`2,4`) and steps (`*/10`); month and day names work too (`JAN`, `MON-FRI`). You can paste a whole expression, including `@hourly`, `@daily`, `@weekly` or `@monthly`. Day-of-week 0 and 7 are both Sunday. An expression that never comes (`0 0 31 2 *`) is refused.
 
+### A random time
+
+Below the cards, **Random time, until** makes the time a window. With **Days and time** at 09:00 and 13:00 here, the job runs once on each of its days, at a minute from 09:00 to 13:00 that is picked anew each time: a spot check nobody can time, or a job that should not always land on the same minute. A window may pass midnight (22:00 until 02:00). It needs one time a day to start from, so **Every few minutes** and **Every hour** do not take it.
+
+The list and the calendar show the minute picked for the next run; later days are marked where their window opens. A job saved while its window is open runs in what is left of it.
+
+Over the API the window is `random_minutes`, its length, and goes with any cron expression: `15 * * * *` with `"random_minutes": 30` runs once an hour, between :15 and :45. A window ends a minute before the expression's next time at the latest, so every time still has its one run.
+
 ### What it runs
 
 **Claude or Codex, with your prompt.** The agent runs once in the project directory. The run is on **Runs**, named after the cron job. Both agents reach the board through kammacron's MCP with a token limited to this project's cards.

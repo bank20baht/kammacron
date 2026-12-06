@@ -1,0 +1,1 @@
+ALTER TABLE "schedules" ADD COLUMN "random_minutes" integer DEFAULT 0 NOT NULL;

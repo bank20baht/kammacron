@@ -8,6 +8,7 @@ import {
   type ClaudeResult,
   type RunEvent,
 } from './claude'
+import { saysLimit } from './limit-text'
 
 /** One line of `codex exec --json`, as far as the worker reads it. */
 type CodexLine = {
@@ -102,7 +103,7 @@ export const classifyCodex = (
   if (stopped) return 'stopped'
   const text = (error ?? '').toLowerCase()
   if (/401|unauthori[sz]ed|not logged in|login|authenticat/.test(text)) return 'auth'
-  if (/429|rate.?limit|usage limit|quota/.test(text)) return 'rate_limit'
+  if (saysLimit(text)) return 'rate_limit'
   if (error !== null || exitCode !== 0 || !completed) return 'crash'
   return null
 }

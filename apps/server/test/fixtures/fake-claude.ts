@@ -160,6 +160,17 @@ switch (scenario) {
     result({ is_error: true, api_error_status: 429, result: 'API Error: 429 rate limit' })
     process.exit(1)
     break
+  case 'limit-words':
+    // the limit in words only: no 429, no window in the stream
+    result({ is_error: true, result: "You've hit your limit · resets 3am (Asia/Bangkok)" })
+    process.exit(1)
+    break
+  case 'rejected':
+    // the stream's last word on the windows is `rejected`, the result an unhelpful error
+    out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected' } })
+    result({ is_error: true, result: 'API Error' })
+    process.exit(1)
+    break
   case 'sleep':
     await Bun.sleep(60_000)
     result()

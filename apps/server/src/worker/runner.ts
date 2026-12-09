@@ -33,6 +33,7 @@ import { getSettings } from '../services/settings'
 import { spawnClaude, type ClaudeResult } from './claude'
 import { childEnv, holdClaude, passedSecrets, type RunHandle, type WorkerEnv } from './env'
 import { handBack, handoverNote, headOf } from './handoff'
+import { resetFromText } from './limit-text'
 import { approvedServers, type McpServer } from './mcp-approvals'
 import { indented, recentComments, taskPrompt, workerRules } from './prompt'
 import { spawnShell } from './shell'
@@ -317,7 +318,7 @@ const settleInterrupted = async (
     return updateRun(env.db, run.id, { status: 'failed', ended_at: new Date() })
   }
   if (result.errorKind === 'rate_limit') {
-    const until = resumeAt(claudeWindows(result.rateLimit))
+    const until = resumeAt(claudeWindows(result.rateLimit)) ?? resetFromText(result.error ?? '')
     holdClaude(env, 'Claude usage limit reached', until)
     const when = until === null ? 'in an hour' : `at ${localTime(until)}`
     // what it did so far, on the card, for the run that goes on with it

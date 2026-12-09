@@ -1,4 +1,5 @@
 import type { RunEventType } from '../db/schema'
+import { saysLimit } from './limit-text'
 import { createRedactor, redact } from './redact'
 
 /** One line of `claude -p --output-format stream-json`, as far as the worker reads it. */
@@ -130,7 +131,12 @@ export const eventsOf = (line: StreamLine): RunEvent[] => {
  * `api_error_status: 401` and an assistant line with `error: "authentication_failed"`).
  */
 export const classify = (
-  lines: { result: StreamLine | null; errors: string[] },
+  lines: {
+    result: StreamLine | null
+    errors: string[]
+    /** The last `rate_limit_event` said `rejected`: a window is used up. */
+    rejected?: boolean
+  },
   exitCode: number,
   stopped: boolean,
 ): ClaudeResult['errorKind'] => {
@@ -151,7 +157,8 @@ export const classify = (
   if (
     status === 429 ||
     lines.errors.includes('rate_limit') ||
-    /rate.?limit|usage limit|limit reached|quota/.test(text)
+    (failed && lines.rejected === true) ||
+    saysLimit(text)
   )
     return 'rate_limit'
   if (r?.subtype === 'error_max_turns' || r?.terminal_reason === 'max_turns') return 'max_turns'
@@ -282,7 +289,11 @@ export const spawnClaude = (options: ClaudeSpawn): ClaudeHandle => {
     eventsOf,
     finish: ({ exitCode, stderr, stopped }) => {
       const r: StreamLine | null = last
-      const errorKind = classify({ result: r, errors }, exitCode, stopped)
+      const rejected =
+        typeof rateLimit === 'object' &&
+        rateLimit !== null &&
+        (rateLimit as { status?: unknown }).status === 'rejected'
+      const errorKind = classify({ result: r, errors, rejected }, exitCode, stopped)
       return {
         exitCode,
         sessionId,

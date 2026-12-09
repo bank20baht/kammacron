@@ -217,6 +217,25 @@ describe('the default playbook: one Claude step', () => {
     expect(note).toContain(`Its last words: working on #${String(card.id)} (rate)`)
   })
 
+  test('a limit said only in words holds Claude until the time it names', async () => {
+    const card = await newCard()
+    await run('limit-words', card.id)
+    expect((await getCard(t.ctx.db, card.id)).status).toBe('todo')
+    const three = new Date()
+    three.setHours(3, 0, 0, 0)
+    if (three.getTime() <= Date.now()) three.setDate(three.getDate() + 1)
+    expect(must(t.ctx.worker.claude.hold).until).toBe(three.getTime())
+  })
+
+  test('a stream that says its windows are rejected is a usage limit', async () => {
+    const card = await newCard()
+    await run('rejected', card.id)
+    const back = await getCard(t.ctx.db, card.id)
+    expect(back.status).toBe('todo')
+    expect(back.last_run?.error_kind).toBe('rate_limit')
+    expect(must(t.ctx.worker.claude.hold).reason).toBe('Claude usage limit reached')
+  })
+
   test('a window used up holds Claude until it resets, and the person is told when', async () => {
     const resetsAt = Math.floor(Date.now() / 1000) + 3 * 60 * 60
     process.env['FAKE_RESETS_AT'] = String(resetsAt)

@@ -14,6 +14,7 @@ import { spawnClaude, type AgentSpawn, type ClaudeResult } from './claude'
 import { spawnCodex } from './codex'
 import { agentHeld, childEnv, holdAgent, type WorkerEnv } from './env'
 import { handBack, handoverNote, headOf } from './handoff'
+import { resetFromText } from './limit-text'
 import { agentPrompt, agentRules } from './prompt'
 import {
   claudeBaseArgs,
@@ -162,7 +163,9 @@ const holdIfOut = async (
   if (r.errorKind === 'auth') holdAgent(env, agent, `${NAMES[agent]} is not signed in`)
   else {
     const windows = agent === 'claude' ? claudeWindows(r.rateLimit) : (await codexLimits()).windows
-    holdAgent(env, agent, `${NAMES[agent]} usage limit reached`, resumeAt(windows))
+    // the windows' reset, else the one its message names, else an hour
+    const until = resumeAt(windows) ?? resetFromText(r.error ?? '')
+    holdAgent(env, agent, `${NAMES[agent]} usage limit reached`, until)
   }
   await addAlert(env.db, {
     level: 'warning',

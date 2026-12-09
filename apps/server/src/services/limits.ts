@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 
 import type { Executor } from '../db'
-import { settings, type AgentQuota } from '../db/schema'
+import { settings, type AgentQuota, type Leftover } from '../db/schema'
 
 /**
  * How much of each agent's usage limits is spent: Claude's from the `rate_limit_event` its
@@ -249,3 +249,53 @@ export const quotaHeld = async (db: Executor, agent: 'claude' | 'codex', now = D
   if (!quota?.enabled) return null
   return paceHeld(agent, (await claudeLimits(db)).windows, quota, now)
 }
+
+/** A window's name in a message: the 5-hour, the weekly. */
+const windowName = (w: LimitWindow) =>
+  w.minutes === WEEK_MINUTES ? 'weekly' : `${String(Math.round(w.minutes / 60))}-hour`
+
+/** The window a leftover job watches: the agent's shortest (its 5-hour one), or its weekly one. */
+const watched = (windows: readonly LimitWindow[], which: Leftover['window']) =>
+  which === 'week'
+    ? weeklyWindow(windows)
+    : ([...windows]
+        .filter((w) => w.minutes < WEEK_MINUTES)
+        .sort((a, b) => a.minutes - b.minutes)[0] ?? null)
+
+/**
+ * Why a leftover job does not run now; null when its window has at least `left` unspent and
+ * resets within `within_minutes`, so what it runs spends usage that would otherwise go unused.
+ */
+const leftoverWaits = (
+  agent: 'claude' | 'codex',
+  windows: readonly LimitWindow[],
+  leftover: Leftover,
+  now = Date.now(),
+) => {
+  const w = watched(windows, leftover.window)
+  const reset = w && resetMs(w)
+  const name = leftover.window === 'week' ? 'weekly' : '5-hour'
+  if (!w || reset === null) return `no reading of ${agent}'s ${name} window yet`
+  const of = `${agent}'s ${windowName(w)} window`
+  if (reset <= now) return `${of} has reset; a new one starts with use`
+  const left = Math.max(0, 1 - w.used)
+  if (left < leftover.left)
+    return `${of}: ${percent(left)} left, less than ${percent(leftover.left)}`
+  if (reset - now > leftover.within_minutes * 60_000)
+    return `${of}: ${percent(left)} left until ${localTime(reset)}, not yet within ${String(leftover.within_minutes)} min`
+  return null
+}
+
+/** The same, read from the agent's windows as they are now. */
+export const leftoverHeld = async (
+  db: Executor,
+  agent: 'claude' | 'codex',
+  leftover: Leftover,
+  now = Date.now(),
+) =>
+  leftoverWaits(
+    agent,
+    (agent === 'claude' ? await claudeLimits(db) : await codexLimits()).windows,
+    leftover,
+    now,
+  )

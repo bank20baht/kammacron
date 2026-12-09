@@ -67,6 +67,12 @@ const zoneOptions = (t: Translate) => {
 
 const OVERLAPS = ['skip', 'queue', 'parallel'] as const
 
+/** How often a leftover job looks at its agent's window. */
+const LEFTOVER_CHECK_MINUTES = 10
+/** How much unspent a leftover job waits for, and how close to the reset (minutes). */
+const LEFTOVER_LEFT = ['0.2', '0.3', '0.5', '0.7'] as const
+const LEFTOVER_WITHIN = ['30', '60', '120', '360', '1440', '2880'] as const
+
 /** A new job's time until one is picked: weekdays at 09:00. */
 const FIRST_WHEN = '0 9 * * 1-5'
 
@@ -317,6 +323,52 @@ export const cronWizard = (t: Translate, c: CronWizardInput): WorkflowDefinition
   ]
 
   const when: FieldDescriptor[] = [
+    choice(
+      { order: 0, key: 'trigger', value: 'time', label: t('forms.schedule.trigger') },
+      (['time', 'leftover'] as const).map((key) => ({
+        key,
+        label: t(`forms.schedule.triggerOption.${key}`),
+        description: t(`forms.schedule.triggerHelp.${key}`),
+        icon: key === 'time' ? 'clock' : 'hourglass',
+      })),
+    ),
+    choice(
+      {
+        order: 4,
+        key: 'leftover_window',
+        value: 'short',
+        label: t('forms.schedule.leftoverWindow'),
+      },
+      (['short', 'week'] as const).map((key) => ({
+        key,
+        label: t(`forms.schedule.leftoverWindowOption.${key}`),
+      })),
+    ),
+    {
+      order: 5,
+      type: 'dropdown',
+      key: 'leftover_left',
+      value: '0.3',
+      label: t('forms.schedule.leftoverLeft'),
+      width: '1/2',
+      options: LEFTOVER_LEFT.map((key) => ({
+        key,
+        label: t('forms.schedule.leftoverLeftOption', { percent: Math.round(Number(key) * 100) }),
+      })),
+    },
+    {
+      order: 6,
+      type: 'dropdown',
+      key: 'leftover_within',
+      value: '60',
+      label: t('forms.schedule.leftoverWithin'),
+      help: t('forms.schedule.leftoverHelp'),
+      width: '1/2',
+      options: LEFTOVER_WITHIN.map((key) => ({
+        key,
+        label: t(`forms.schedule.leftoverWithinOption.${key}`),
+      })),
+    },
     {
       order: 1,
       type: 'schedule',
@@ -367,7 +419,24 @@ export const cronWizard = (t: Translate, c: CronWizardInput): WorkflowDefinition
         }
       : runs('eq', kind)
 
+  const isAgent = runs('in', ['claude', 'codex'])
+  const leftover: Condition = {
+    and: [isAgent, { field: `${s.when}.trigger`, op: 'eq', value: 'leftover' }],
+  }
   const rules: Rule[] = [
+    showWhen('trigger', isAgent, s.when, ['trigger']),
+    showWhen('leftover', leftover, s.when, ['leftover_window', 'leftover_left', 'leftover_within']),
+    showWhen(
+      'time',
+      {
+        or: [
+          runs('in', ['command', 'url', 'playbook']),
+          { field: `${s.when}.trigger`, op: 'ne', value: 'leftover' },
+        ],
+      },
+      s.when,
+      ['when', 'random_until', 'timezone'],
+    ),
     showWhen('agent-task', runs('in', ['claude', 'codex']), s.task, [
       'prompt',
       'use_board',
@@ -466,7 +535,7 @@ export const cronStart = (
       retries: 0,
       overlap: 'skip',
     },
-    [s.when]: { when: FIRST_WHEN, timezone: SERVER_ZONE },
+    [s.when]: { trigger: 'time', when: FIRST_WHEN, timezone: SERVER_ZONE, ...LEFTOVER_START },
   }
 }
 
@@ -499,6 +568,19 @@ const jobOptions = (task: Record<string, unknown>, kind: 'command' | 'url') => {
   }
 }
 
+/** What a new job's leftover fields start from: the 5-hour window, 30% left, an hour to go. */
+const LEFTOVER_START = { leftover_window: 'short', leftover_left: '0.3', leftover_within: '60' }
+
+/** The leftover condition the When step holds, as the API takes it; null when it runs on its times. */
+const leftoverOf = (when: Record<string, unknown>) => {
+  if (when['trigger'] !== 'leftover') return null
+  return {
+    window: when['leftover_window'] === 'week' ? ('week' as const) : ('short' as const),
+    left: Number(text(when['leftover_left']) ?? '0.3'),
+    within_minutes: Number(text(when['leftover_within']) ?? '60'),
+  }
+}
+
 /** The new job as `POST /projects/:id/schedules` takes it, and the project it goes to. */
 export const cronJobBody = (data: Data) => {
   const s = CRON_STEPS
@@ -518,10 +600,21 @@ export const cronJobBody = (data: Data) => {
   }
   if (kind === 'claude' || kind === 'codex') {
     const agent = task['more'] === true && kind === 'claude' ? text(task['claude_agent']) : null
+    const spends = leftoverOf(when)
     return {
       project,
       body: {
         ...base,
+        // a leftover job looks at its window every few minutes, not at set times
+        ...(spends
+          ? {
+              cron: null,
+              interval_minutes: LEFTOVER_CHECK_MINUTES,
+              timezone: null,
+              random_minutes: 0,
+            }
+          : {}),
+        leftover: spends,
         agent: kind,
         prompt: text(task['prompt']),
         use_board: task['use_board'] === true,
@@ -562,6 +655,7 @@ export const cronJobBody = (data: Data) => {
  */
 export const randomProblem = (data: Data) => {
   const when = data[CRON_STEPS.when] ?? {}
+  if (leftoverOf(when)) return null // no time at all, so no window around one
   const until = text(when['random_until'])
   if (until === null) return null
   return randomMinutesUntil(text(when['when']) ?? '', until) === null
@@ -580,6 +674,7 @@ export type CronJob = {
   prompt: string | null
   use_board: boolean
   fallback_agent: string | null
+  leftover: { window: 'short' | 'week'; left: number; within_minutes: number } | null
   model: string | null
   claude_agent: string | null
   cron: string | null
@@ -642,9 +737,17 @@ export const cronEditStart = (
     },
     // an interval job has no time to show: empty keeps its interval
     [s.when]: {
+      trigger: job.leftover ? 'leftover' : 'time',
       when: job.cron ?? '',
       timezone: job.timezone ?? SERVER_ZONE,
       random_until: randomUntil(job.cron, job.random_minutes),
+      ...(job.leftover
+        ? {
+            leftover_window: job.leftover.window,
+            leftover_left: String(job.leftover.left),
+            leftover_within: String(job.leftover.within_minutes),
+          }
+        : LEFTOVER_START),
     },
   }
 }
@@ -657,6 +760,7 @@ const RUN_FIELDS = [
   'playbook',
   'agent',
   'fallback_agent',
+  'leftover',
   'prompt',
   'model',
   'claude_agent',

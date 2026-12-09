@@ -13,7 +13,7 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7420/api/cards?project_i
 
 การเขียนการ์ดรับ header `Idempotency-Key` ซึ่งกันไม่ให้การลองส่งซ้ำสร้างการ์ดสองใบ
 
-cron job รันอย่างใดอย่างหนึ่งเพียงอย่างเดียวจาก `command`, `playbook` หรือ `agent` (`claude` หรือ `codex` พร้อม `prompt`) ตามนิพจน์ `cron` หรือทุก `interval_minutes` ถ้าใส่ `random_minutes` เวลาของ cron แต่ละครั้งจะเปิดช่วงยาวเท่านั้น และ job รันหนึ่งครั้งในช่วง ที่นาทีซึ่งสุ่มใหม่ทุกครั้ง (`"cron":"0 9 * * *","random_minutes":240` คือเวลาใดเวลาหนึ่งระหว่าง 09:00 ถึง 13:00) ส่วน `fallback_agent` ของ job แบบ agent (agent อีกตัว) จะรันแทนขณะที่ `agent` ชนขีดจำกัดการใช้งานหรือยังไม่ได้ sign in:
+cron job รันอย่างใดอย่างหนึ่งเพียงอย่างเดียวจาก `command`, `playbook` หรือ `agent` (`claude` หรือ `codex` พร้อม `prompt`) ตามนิพจน์ `cron` หรือทุก `interval_minutes` ถ้าใส่ `random_minutes` เวลาของ cron แต่ละครั้งจะเปิดช่วงยาวเท่านั้น และ job รันหนึ่งครั้งในช่วง ที่นาทีซึ่งสุ่มใหม่ทุกครั้ง (`"cron":"0 9 * * *","random_minutes":240` คือเวลาใดเวลาหนึ่งระหว่าง 09:00 ถึง 13:00) ส่วน `fallback_agent` ของ job แบบ agent (agent อีกตัว) จะรันแทนขณะที่ `agent` ชนขีดจำกัดการใช้งานหรือยังไม่ได้ sign in และ `leftover` (`{"window":"short","left":0.3,"within_minutes":60}`) ทำให้ job รันเฉพาะตอนที่ช่วงโควตายังเหลือไม่น้อยกว่านั้นและจะรีเซ็ตภายในเวลานั้น:
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \

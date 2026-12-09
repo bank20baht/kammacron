@@ -13,7 +13,7 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7420/api/cards?project_i
 
 Card writes accept an `Idempotency-Key` header, which stops a retry from creating a card twice.
 
-A cron job runs exactly one of `command`, `playbook` or `agent` (`claude` or `codex`, with a `prompt`), on a `cron` expression or every `interval_minutes`. With `random_minutes`, each cron time opens a window that long and the job runs once in it, at a minute picked anew each time (`"cron":"0 9 * * *","random_minutes":240`: some time from 09:00 to 13:00). An agent job's `fallback_agent` (the other agent) runs it instead while `agent` is at its usage limit or signed out:
+A cron job runs exactly one of `command`, `playbook` or `agent` (`claude` or `codex`, with a `prompt`), on a `cron` expression or every `interval_minutes`. With `random_minutes`, each cron time opens a window that long and the job runs once in it, at a minute picked anew each time (`"cron":"0 9 * * *","random_minutes":240`: some time from 09:00 to 13:00). An agent job's `fallback_agent` (the other agent) runs it instead while `agent` is at its usage limit or signed out, and its `leftover` (`{"window":"short","left":0.3,"within_minutes":60}`) makes it run only while that much of the window is unspent and it resets that soon:
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \

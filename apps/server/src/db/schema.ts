@@ -76,6 +76,19 @@ export type AgentQuota = { enabled: boolean; weekly_target: number }
 
 export type QuotaSettings = { claude?: AgentQuota; codex?: AgentQuota }
 
+export const LEFTOVER_WINDOWS = ['short', 'week'] as const
+
+/**
+ * An agent job that spends what would go unused: it runs at its times only while its agent's
+ * window (`short`: the 5-hour one; `week`) has at least `left` (0 to 1) unspent and resets within
+ * `within_minutes`, and again at each time after while that still holds.
+ */
+export type Leftover = {
+  window: (typeof LEFTOVER_WINDOWS)[number]
+  left: number
+  within_minutes: number
+}
+
 /** A step that runs a shell command in the project's directory (ssh, tests, deploys: anything). */
 export type RunStep = {
   kind: 'run'
@@ -375,6 +388,8 @@ export const schedules = pgTable('schedules', {
   agent: text('agent', { enum: AGENTS }),
   /** The other agent, run instead while `agent` is at its usage limit (or signed out); null: none. */
   fallback_agent: text('fallback_agent', { enum: AGENTS }),
+  /** Runs only to spend a window's unused usage before it resets; null: at every time. */
+  leftover: jsonb('leftover').$type<Leftover>(),
   prompt: text('prompt'),
   /** An agent's prompt comes with the board: the auto-pilot cards and how to take one. */
   use_board: boolean('use_board').notNull().default(true),

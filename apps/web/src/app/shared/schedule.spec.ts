@@ -43,7 +43,15 @@ describe('schedule', () => {
       ['when', 'When'],
     ])
     expect(keys(none, 0)).toEqual(['project_id', 'name', 'runs'])
-    expect(keys(none, 2)).toEqual(['when', 'random_until', 'timezone'])
+    expect(keys(none, 2)).toEqual([
+      'trigger',
+      'leftover_window',
+      'leftover_left',
+      'leftover_within',
+      'when',
+      'random_until',
+      'timezone',
+    ])
     expect(keys(none, 1)).not.toContain('claude_agent')
     expect(keys(none, 1)).toContain('model_claude')
     expect(keys(none, 1)).not.toContain('model_codex')
@@ -90,6 +98,7 @@ describe('schedule', () => {
         prompt: 'Find bugs\nthen file cards',
         use_board: true,
         fallback_agent: null,
+        leftover: null,
         model: null,
         claude_agent: null,
       },

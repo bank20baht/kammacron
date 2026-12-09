@@ -8,7 +8,7 @@ import { addAlert } from '../services/alerts'
 import { autopilotCards } from '../services/cards'
 import type { Project } from '../services/projects'
 import { addRunEvent, createRun, endStep, startStep, updateRun, type Run } from '../services/runs'
-import { claudeWindows, codexLimits, quotaHeld, resumeAt } from '../services/limits'
+import { claudeWindows, codexLimits, leftoverHeld, quotaHeld, resumeAt } from '../services/limits'
 import { getSettings } from '../services/settings'
 import { spawnClaude, type AgentSpawn, type ClaudeResult } from './claude'
 import { spawnCodex } from './codex'
@@ -207,6 +207,11 @@ export const runAgentSchedule = async (
   const dir = project.repo_path
   if (!dir) return { run: null, result: 'skipped: no directory' }
   if (!(await isDir(dir))) return { run: null, result: `skipped: ${dir} does not exist` }
+  if (schedule.leftover) {
+    // only usage that would go unused: its window's reading says whether this is the time
+    const waits = await leftoverHeld(env.db, first, schedule.leftover)
+    if (waits) return { run: null, result: `waits: ${waits}` }
+  }
   const held = await heldFor(env, first)
   const ran = held ? null : await runAs(env, project, schedule, first, dir, null)
   if (ran && !outOfAgent(ran.errorKind)) return ran

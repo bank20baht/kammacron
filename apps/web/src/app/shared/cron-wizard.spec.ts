@@ -22,6 +22,7 @@ const job = (over: Partial<CronJob> = {}): CronJob => ({
   prompt: 'Look for bugs',
   use_board: true,
   fallback_agent: null,
+  leftover: null,
   model: null,
   claude_agent: null,
   cron: '0 9 * * 1-5',
@@ -63,6 +64,10 @@ describe('editing a cron job', () => {
       model_claude: 'claude-opus-5-5',
     })
     expect(start[CRON_STEPS.when]).toEqual({
+      trigger: 'time',
+      leftover_window: 'short',
+      leftover_left: '0.3',
+      leftover_within: '60',
       when: '0 9 * * 1-5',
       timezone: SERVER_ZONE,
       random_until: null,
@@ -92,7 +97,8 @@ describe('editing a cron job', () => {
   it('keeps an interval job on its interval unless a time is picked', () => {
     const interval = job({ cron: null, interval_minutes: 45 })
     const start = cronEditStart(interval, options)
-    expect(start[CRON_STEPS.when]).toEqual({
+    expect(start[CRON_STEPS.when]).toMatchObject({
+      trigger: 'time',
       when: '',
       timezone: SERVER_ZONE,
       random_until: null,
@@ -105,7 +111,9 @@ describe('editing a cron job', () => {
     })
     // its When may stay empty; a new job's may not
     const when = (interval: number | null) =>
-      cronWizard(t, { projects: null, options, playbooks: [], interval }).forms[2]?.fields[0]
+      cronWizard(t, { projects: null, options, playbooks: [], interval }).forms[2]?.fields.find(
+        (f) => f.key === 'when',
+      )
     expect(when(45)?.required).toBeFalsy()
     expect(when(null)?.required).toBe(true)
   })
@@ -121,6 +129,40 @@ describe('editing a cron job', () => {
     expect(cronJobPatch(codexJob, edited(codexJob, 'task', { fallback: false }))).toEqual({
       fallback_agent: null,
     })
+  })
+
+  it('runs before unused usage is lost: no time, a look every 10 minutes', () => {
+    const start = cronEditStart(job(), options)
+    const spends = cronJobPatch(
+      start,
+      edited(start, 'when', {
+        trigger: 'leftover',
+        leftover_window: 'week',
+        leftover_left: '0.5',
+        leftover_within: '1440',
+      }),
+    )
+    expect(spends).toEqual({
+      cron: null,
+      interval_minutes: 10,
+      leftover: { window: 'week', left: 0.5, within_minutes: 1440 },
+    })
+    // and back from such a job to set times
+    const leftoverJob = job({
+      cron: null,
+      interval_minutes: 10,
+      leftover: { window: 'short', left: 0.3, within_minutes: 60 },
+    })
+    const back = cronEditStart(leftoverJob, options)
+    expect(back[CRON_STEPS.when]).toMatchObject({
+      trigger: 'leftover',
+      leftover_window: 'short',
+      leftover_left: '0.3',
+      leftover_within: '60',
+    })
+    expect(
+      cronJobPatch(back, edited(back, 'when', { trigger: 'time', when: '0 9 * * *' })),
+    ).toEqual({ cron: '0 9 * * *', leftover: null })
   })
 
   it('offers the fallback only when this machine has both agents', () => {
@@ -141,6 +183,7 @@ describe('editing a cron job', () => {
     expect(cronJobPatch(start, data)).toMatchObject({
       agent: null,
       fallback_agent: null,
+      leftover: null,
       prompt: null,
       model: null,
       claude_agent: null,

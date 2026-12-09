@@ -2,7 +2,7 @@ import { liveMacro, liveRoute } from '@20baht/live/elysia'
 import { Elysia, t } from 'elysia'
 
 import type { AppContext } from '../context'
-import { AGENTS, OVERLAPS } from '../db/schema'
+import { AGENTS, LEFTOVER_WINDOWS, OVERLAPS } from '../db/schema'
 import { runService } from '../effect/run'
 import { scheduleService } from '../services/schedules'
 import { idParams, oneOf } from './params'
@@ -39,6 +39,29 @@ const scheduleFields = {
       description:
         'The other agent, run with the same prompt while `agent` is at its usage limit or signed out (its own default model); null: the job waits',
     }),
+  ),
+  leftover: t.Nullable(
+    t.Object(
+      {
+        window: oneOf(LEFTOVER_WINDOWS, {
+          description: "Which of the agent's windows: short (the 5-hour one) or week",
+        }),
+        left: t.Number({
+          minimum: 0.05,
+          maximum: 1,
+          description: 'At least this much of it unspent (0.3: 30%)',
+        }),
+        within_minutes: t.Integer({
+          minimum: 5,
+          maximum: 7 * 24 * 60,
+          description: 'And it resets within this many minutes',
+        }),
+      },
+      {
+        description:
+          "An agent job that spends usage before it goes unused: at each of its times (every 10 minutes suits it) it runs only while the agent's window has `left` unspent and resets within `within_minutes`; null: it runs at every time",
+      },
+    ),
   ),
   prompt: t.Nullable(t.String({ maxLength: 20_000, description: "The agent's task" })),
   use_board: t.Boolean({

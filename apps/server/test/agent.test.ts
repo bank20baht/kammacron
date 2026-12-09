@@ -619,6 +619,71 @@ describe('agent schedules', () => {
     expect(back.comments[0]?.body).toContain('**Handover:** Codex stopped')
   })
 
+  /** A Codex session file whose 5-hour window is `used` spent and resets in `minutes`. */
+  const codexWindow = async (used: number, minutes: number) => {
+    const now = new Date()
+    const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) =>
+      String(n).padStart(2, '0'),
+    )
+    const resets = Math.floor(Date.now() / 1000) + minutes * 60
+    await Bun.write(
+      join(dir, '.codex', 'sessions', ...day, 'rollout-a.jsonl'),
+      `${JSON.stringify({
+        timestamp: now.toISOString(),
+        payload: {
+          rate_limits: {
+            primary: { used_percent: used, window_minutes: 300, resets_at: resets },
+          },
+        },
+      })}\n`,
+    )
+    return resets * 1000
+  }
+
+  test('a leftover job runs only while unused usage would be lost at the reset', async () => {
+    const mine = await card('fix the typo', ['auto-pilot'])
+    const s = await schedule({
+      cron: null,
+      interval_minutes: 10,
+      leftover: { window: 'short', left: 0.5, within_minutes: 60 },
+    })
+    const result = async () =>
+      (await t.ctx.db.select().from(schedules).where(eq(schedules.id, s.id)))[0]?.last_result
+
+    await fire('take')
+    expect(await result()).toBe("waits: no reading of codex's 5-hour window yet")
+
+    // plenty left, but the reset is hours away: it may still be used the ordinary way
+    const later = await codexWindow(40, 180)
+    await fire('take')
+    expect(await result()).toBe(
+      `waits: codex's 5-hour window: 60% left until ${new Date(later).toLocaleString('sv-SE').slice(0, 16)}, not yet within 60 min`,
+    )
+
+    // close to the reset, but little left
+    await codexWindow(70, 30)
+    await fire('take')
+    expect(await result()).toBe("waits: codex's 5-hour window: 30% left, less than 50%")
+    expect(await listRuns(t.ctx.db, { project_id: projectId })).toEqual([])
+
+    // close to the reset with half or more unspent: it runs
+    await codexWindow(40, 30)
+    await fire('take')
+    expect((await getCard(t.ctx.db, mine.id)).status).toBe('done')
+    expect(await result()).toMatch(/^run \d+ succeeded$/)
+  })
+
+  test('the weekly window too, and only for an agent job', async () => {
+    const post = (body: Record<string, unknown>) =>
+      t.call('POST', `/api/projects/${String(projectId)}/schedules`, { name: 'x', ...body })
+    const leftover = { window: 'week', left: 0.3, within_minutes: 24 * 60 }
+    expect((await post({ command: 'true', leftover })).status).toBe(422)
+    expect(
+      (await post({ agent: 'codex', prompt: 'p', leftover: { ...leftover, left: 2 } })).status,
+    ).toBe(422)
+    expect((await post({ agent: 'codex', prompt: 'p', leftover })).status).toBe(200)
+  })
+
   test('a fallback is the other agent, of an agent job only', async () => {
     const post = (body: Record<string, unknown>) =>
       t.call('POST', `/api/projects/${String(projectId)}/schedules`, { name: 'x', ...body })

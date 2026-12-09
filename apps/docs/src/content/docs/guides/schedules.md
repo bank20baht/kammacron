@@ -35,6 +35,12 @@ The list and the calendar show the minute picked for the next run; later days ar
 
 Over the API the window is `random_minutes`, its length, and goes with any cron expression: `15 * * * *` with `"random_minutes": 30` runs once an hour, between :15 and :45. A window ends a minute before the expression's next time at the latest, so every time still has its one run.
 
+### Before unused usage is lost
+
+An agent job can run on its agent's usage instead of the clock: in the When step pick **Runs: Before unused usage is lost**, the **Window** (the 5-hour one, or the weekly one), how much must be **unspent** (20% to 70%) and how close the reset must be (30 minutes to 2 days). kammacron looks every 10 minutes and runs the job each time that holds, so it keeps going until less is left; a window that has reset waits for a new one to start with use. Point it at the board ("Take one auto-pilot card…") and the hour before a reset finishes cards with usage you pay for anyway.
+
+The numbers are the ones under **Usage limits** below: Codex's come from its session files here, Claude's from kammacron's own last Claude run, so with only this job using Claude kammacron starts it once its last run left a window open. The list says when such a job runs (`before the 5-hour window resets with 30% unspent`) and, while it waits, why. Over the API it is `leftover`.
+
 ### What it runs
 
 **Claude or Codex, with your prompt.** The agent runs once in the project directory. The run is on **Runs**, named after the cron job. Both agents reach the board through kammacron's MCP with a token limited to this project's cards.

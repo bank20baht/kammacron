@@ -344,7 +344,16 @@ export class CronJobsComponent {
   }
 
   /** When a listed job runs, in a few words. */
-  protected whenOf(s: { cron: string | null; interval_minutes: number }): string {
+  protected whenOf(s: {
+    cron: string | null
+    interval_minutes: number
+    leftover: { window: 'short' | 'week'; left: number } | null
+  }): string {
+    if (s.leftover)
+      return this.t('project.schedules.leftover', {
+        window: this.t(`project.schedules.leftoverWindow.${s.leftover.window}`),
+        percent: Math.round(s.leftover.left * 100),
+      })
     return s.cron ?? this.t('project.schedules.every', { minutes: s.interval_minutes })
   }
 }

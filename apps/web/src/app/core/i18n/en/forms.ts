@@ -172,6 +172,28 @@ export const forms = {
     timezone: 'Time zone',
     timezoneHelp: 'The clock these times are read on',
     timezoneServer: 'The server’s own ({zone})',
+    trigger: 'Runs',
+    triggerOption: { time: 'At set times', leftover: 'Before unused usage is lost' },
+    triggerHelp: {
+      time: 'Every few minutes, hourly, on days at a time, or a cron expression',
+      leftover:
+        'Whenever the agent’s usage window resets soon with much of it unspent, so it is not lost',
+    },
+    leftoverWindow: 'Window',
+    leftoverWindowOption: { short: 'The 5-hour window', week: 'The weekly window' },
+    leftoverLeft: 'With at least',
+    leftoverLeftOption: '{percent}% unspent',
+    leftoverWithin: 'And it resets within',
+    leftoverWithinOption: {
+      '30': '30 minutes',
+      '60': '1 hour',
+      '120': '2 hours',
+      '360': '6 hours',
+      '1440': '1 day',
+      '2880': '2 days',
+    },
+    leftoverHelp:
+      'Looked at every 10 minutes: it runs each time this holds, so it keeps going until less is left. Claude’s numbers come from kammacron’s own last Claude run; Codex’s from its session files here.',
     randomUntil: 'Random time, until',
     randomUntilHelp:
       'Empty: on the time above. With 13:00 here and 09:00 above, each run comes once, at a minute between the two picked anew each time.',

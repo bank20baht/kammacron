@@ -64,6 +64,7 @@ export const buildContext = async (options: ContextOptions): Promise<AppContext>
     handles: new Map(),
     runTokens,
     claude: { hold: null, told: false },
+    codex: { hold: null },
   }
   return {
     db: database.db,

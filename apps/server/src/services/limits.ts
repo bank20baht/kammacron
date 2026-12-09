@@ -221,11 +221,31 @@ export const resumeAt = (windows: readonly LimitWindow[], now = Date.now()) => {
   return resets.length ? Math.max(...resets) : null
 }
 
-/** Why the agent's runs wait for the weekly pace the person set; null when they need not. */
+/** A time as the app shows it, local: 2026-11-25 23:51 ('sv-SE' writes it so). */
+export const localTime = (ms: number) => new Date(ms).toLocaleString('sv-SE').slice(0, 16)
+
+/** Why an agent waits for a window it used up to start over; null while every window has room. */
+const spentHeld = (
+  agent: 'claude' | 'codex',
+  windows: readonly LimitWindow[],
+  now = Date.now(),
+) => {
+  const until = resumeAt(windows, now)
+  return until === null ? null : `${agent} usage limit reached, until ${localTime(until)}`
+}
+
+/**
+ * Why the agent's runs wait: Codex for a window its files say is used up (by kammacron's runs or
+ * the person's own), and either for the weekly pace the person set; null when they need not.
+ * Claude's spent windows hold it in the worker (`env.claude.hold`), where Run now can lift them.
+ */
 export const quotaHeld = async (db: Executor, agent: 'claude' | 'codex', now = Date.now()) => {
   const [row] = await db.select({ quota: settings.quota }).from(settings)
   const quota = row?.quota?.[agent]
+  if (agent === 'codex') {
+    const limits = await codexLimits()
+    return spentHeld(agent, limits.windows, now) ?? paceHeld(agent, limits.windows, quota, now)
+  }
   if (!quota?.enabled) return null
-  const limits = agent === 'claude' ? await claudeLimits(db) : await codexLimits()
-  return paceHeld(agent, limits.windows, quota, now)
+  return paceHeld(agent, (await claudeLimits(db)).windows, quota, now)
 }

@@ -206,8 +206,15 @@ describe('the default playbook: one Claude step', () => {
   test('a usage limit holds Claude for an hour without counting against the card', async () => {
     const card = await newCard()
     await run('rate', card.id)
-    expect((await getCard(t.ctx.db, card.id)).status).toBe('todo')
+    const back = await getCard(t.ctx.db, card.id)
+    expect(back.status).toBe('todo')
+    expect(back.stale_count).toBe(0)
     expect(must(t.ctx.worker.claude.hold).until).toBeGreaterThan(Date.now() + 55 * 60_000)
+    // where it stopped, for the run that goes on with the card
+    const note = must(back.comments.at(-1)).body
+    expect(note).toContain('**Handover:** Claude stopped before it finished (its usage limit')
+    expect(note).toContain('The directory has no change from this run.')
+    expect(note).toContain(`Its last words: working on #${String(card.id)} (rate)`)
   })
 
   test('a window used up holds Claude until it resets, and the person is told when', async () => {

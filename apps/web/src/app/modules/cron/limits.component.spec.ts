@@ -8,6 +8,21 @@ import { UsageLimitsComponent } from './limits.component'
 const HOUR = 60 * 60_000
 const DAY = 24 * HOUR
 
+/** Codex's windows, as its session files give them. */
+const codex = {
+  windows: [
+    {
+      key: 'primary',
+      minutes: 300,
+      used: 1,
+      resets_at: new Date(Date.now() + HOUR).toISOString(),
+    },
+  ],
+  plan: 'plus',
+  as_of: new Date().toISOString(),
+  run_id: null,
+}
+
 /** Claude's windows, the weekly one resetting at `resets`, with the quota and hold given. */
 const limits = (
   resets: number,
@@ -29,9 +44,10 @@ const limits = (
     as_of: new Date().toISOString(),
     run_id: 1,
   },
-  codex: null,
+  codex: null as typeof codex | null,
   quota,
   claude_hold: hold,
+  codex_hold: null as { until: number; reason: string } | null,
 })
 
 const settle = async (fixture: ComponentFixture<UsageLimitsComponent>) => {
@@ -107,6 +123,18 @@ describe('the limits bar: the weekly pace marker', () => {
     expect(root.querySelector('.holding')?.textContent.trim()).toBe(
       'Waiting until 2026-11-30 09:05: Claude usage limit reached',
     )
+    fixture.destroy()
+  })
+
+  it('while Codex is held, until when, under Codex', async () => {
+    const until = new Date('2026-11-30T09:05:00').getTime()
+    const { fixture, root } = await show({
+      ...limits(Date.now() + DAY, 0.2, {}),
+      codex,
+      codex_hold: { until, reason: 'Codex usage limit reached' },
+    })
+    const held = [...root.querySelectorAll('.holding')].map((p) => p.textContent.trim())
+    expect(held).toEqual(['Waiting until 2026-11-30 09:05: Codex usage limit reached'])
     fixture.destroy()
   })
 })

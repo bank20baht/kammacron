@@ -39,10 +39,12 @@ cron job รันในไดเรกทอรีของโปรเจก�
 
 **Claude หรือ Codex กับ prompt ของคุณ** agent รันหนึ่งครั้งในไดเรกทอรีของโปรเจกต์ run อยู่ในหน้า **Runs** ใช้ชื่อเดียวกับ cron job ทั้งสอง agent เข้าถึงบอร์ดผ่าน MCP ของ kammacron ด้วย token ที่จำกัดเฉพาะการ์ดของโปรเจกต์นี้
 
-ถ้าติ๊ก **Use the Kanban board** prompt จะได้การ์ด `auto-pilot` ที่เปิดอยู่ด้วย (ใน To do, ไม่ใช่ของคน, ไม่รออะไร) พร้อมกฎการหยิบการ์ด: ย้ายไป doing, comment ผลลัพธ์ แล้วย้ายไป done หรือไป review พร้อมเหตุผล การ์ดที่ run ทิ้งไว้ใน doing จะกลับไป To do
+ถ้าติ๊ก **Use the Kanban board** prompt จะได้การ์ด `auto-pilot` ที่เปิดอยู่ด้วย (ใน To do, ไม่ใช่ของคน, ไม่รออะไร) พร้อมกฎการหยิบการ์ด: ย้ายไป doing, comment ผลลัพธ์ แล้วย้ายไป done หรือไป review พร้อมเหตุผล การ์ดที่ run ทิ้งไว้ใน doing จะกลับไป To do ส่วนการ์ดที่ run ถืออยู่ตอนชนขีดจำกัดการใช้งาน จะกลับไปพร้อม comment **handover** ที่บอกว่า run commit อะไรไปแล้ว อะไรยังไม่ได้ commit และสิ่งสุดท้ายที่มันพูด run ถัดไปจึงทำต่อจากตรงนั้นได้โดยไม่ต้องเริ่มใหม่
 
-- **Claude** รันเป็น `claude -p` ด้วยคำสั่งที่อนุญาต, MCP server และ model ของโปรเจกต์ (หรือของ job เอง) ขณะที่ Claude ยังไม่ได้ sign in หรือใช้โควตาหมด cron job ของมันจะรอ 1 ชั่วโมง
-- **Codex** รันเป็น `codex exec --json` ใน sandbox แบบ `workspace-write` ที่ไม่หยุดถาม sign in ครั้งเดียวด้วย `codex` บนเครื่องนี้ ในฐานะผู้ใช้ที่ kammacron รันอยู่
+- **Claude** รันเป็น `claude -p` ด้วยคำสั่งที่อนุญาต, MCP server และ model ของโปรเจกต์ (หรือของ job เอง) ขณะที่ Claude ยังไม่ได้ sign in หรือใช้โควตาหมด cron job ของมันจะรอ 1 ชั่วโมง หรือจนกว่าช่วงโควตาที่ใช้หมดจะรีเซ็ต
+- **Codex** รันเป็น `codex exec --json` ใน sandbox แบบ `workspace-write` ที่ไม่หยุดถาม sign in ครั้งเดียวด้วย `codex` บนเครื่องนี้ ในฐานะผู้ใช้ที่ kammacron รันอยู่ ขณะที่ Codex ยังไม่ได้ sign in หรือใช้ช่วงโควตาหมด (ไฟล์ session บนเครื่องนี้บอกไว้ พร้อมเวลารีเซ็ต) cron job ของมันก็จะรอเช่นกัน
+
+**If it hits its usage limit, the other agent takes over** (แสดงเมื่อเครื่องนี้มีทั้งสอง agent) เมื่อ agent ของ job กำลังรอ sign in หรือรอช่วงโควตา หรือ run ของมันจบลงเพราะเรื่องนั้น agent อีกตัวจะรัน prompt เดิมทันทีด้วย model เริ่มต้นของตัวเอง และ prompt จะบอกว่ามันรับงานต่อจากใครและเพราะอะไร ในรายการ job แบบนี้จะมีป้าย **else codex** (หรือ **else claude**) ผ่าน API คือ `fallback_agent`
 
 ใต้ **More options**:
 

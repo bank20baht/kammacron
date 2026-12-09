@@ -28,10 +28,11 @@ import {
   updateRun,
   type Run,
 } from '../services/runs'
-import { claudeWindows, recordClaudeLimits, resumeAt } from '../services/limits'
+import { claudeWindows, localTime, recordClaudeLimits, resumeAt } from '../services/limits'
 import { getSettings } from '../services/settings'
 import { spawnClaude, type ClaudeResult } from './claude'
 import { childEnv, holdClaude, passedSecrets, type RunHandle, type WorkerEnv } from './env'
+import { handBack, handoverNote, headOf } from './handoff'
 import { approvedServers, type McpServer } from './mcp-approvals'
 import { indented, recentComments, taskPrompt, workerRules } from './prompt'
 import { spawnShell } from './shell'
@@ -276,6 +277,8 @@ type Context = {
   steps: readonly PlaybookStep[]
   runDir: { dir: string; cardFile: string; attachments: Attachment[] }
   childEnvironment: Record<string, string>
+  /** The commit checked out when the run began, for a handover note. */
+  head: string | null
   logFile: string
   staleMinutes: number
   /** Events so far (one sequence across the run's Claude steps). */
@@ -316,10 +319,22 @@ const settleInterrupted = async (
   if (result.errorKind === 'rate_limit') {
     const until = resumeAt(claudeWindows(result.rateLimit))
     holdClaude(env, 'Claude usage limit reached', until)
-    await returnCard(env, card.id, false, '')
-    // local time, as the app shows it ('sv-SE' writes 2026-11-25 23:51)
-    const when =
-      until === null ? 'in an hour' : `at ${new Date(until).toLocaleString('sv-SE').slice(0, 16)}`
+    const when = until === null ? 'in an hour' : `at ${localTime(until)}`
+    // what it did so far, on the card, for the run that goes on with it
+    await handBack(
+      env,
+      run.id,
+      () =>
+        handoverNote(env, {
+          runId: run.id,
+          agent: 'claude',
+          why: `its usage limit; it is back ${when}`,
+          dir: ctx.dir,
+          began: ctx.head,
+          childEnv: ctx.childEnvironment,
+        }),
+      [card.id],
+    )
     await addAlert(env.db, {
       level: 'info',
       project_id: project.id,
@@ -625,6 +640,7 @@ export const runCard = async (
   env.runTokens.set(token, { runId: run.id, cardId: card.id })
   try {
     const runDir = await prepareRunDir(env, run.id, card.id)
+    const environment = await childEnv(env)
     return await play({
       env,
       project,
@@ -633,7 +649,8 @@ export const runCard = async (
       run,
       steps: chosen.steps,
       runDir,
-      childEnvironment: await childEnv(env),
+      childEnvironment: environment,
+      head: await headOf(dir, environment),
       logFile: run.log_path ?? join(logDir, `${String(run.id)}.jsonl`),
       staleMinutes: (await getSettings(env.db)).stale_minutes,
       seq: { value: 0 },

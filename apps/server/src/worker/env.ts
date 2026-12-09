@@ -1,5 +1,6 @@
 import type { RunScope } from '../auth'
 import type { Db } from '../db'
+import type { Agent } from '../db/schema'
 import { getSettings } from '../services/settings'
 
 /** What Stop reaches of the step a run is in: `claude -p` or a shell command. */
@@ -10,9 +11,12 @@ export type RunHandle = {
   pid?: number | undefined
 }
 
+/** Until when an agent's runs wait, and why. */
+type Hold = { until: number; reason: string }
+
 /** Claude's trouble is Claude's alone: not signed in, or out of quota, holds its steps only. */
 type ClaudeState = {
-  hold: { until: number; reason: string } | null
+  hold: Hold | null
   /** The person has been told it is not signed in; again only after it has worked. */
   told: boolean
 }
@@ -20,19 +24,35 @@ type ClaudeState = {
 const HOLD_MS = 60 * 60_000
 
 /** Until the time given (a spent window's reset), else for an hour. */
+export const holdAgent = (
+  env: WorkerEnv,
+  agent: Agent,
+  reason: string,
+  until: number | null = null,
+) => {
+  env[agent].hold = { until: until ?? Date.now() + HOLD_MS, reason }
+}
+
 export const holdClaude = (env: WorkerEnv, reason: string, until: number | null = null) => {
-  env.claude.hold = { until: until ?? Date.now() + HOLD_MS, reason }
+  holdAgent(env, 'claude', reason, until)
+}
+
+/** The reason, while the agent's runs are held. */
+export const agentHeld = (env: WorkerEnv, agent: Agent) => {
+  const hold = env[agent].hold
+  return hold && hold.until > Date.now() ? hold.reason : null
 }
 
 /** The reason, while Claude steps are held. */
-export const claudeHeld = (env: WorkerEnv) =>
-  env.claude.hold && env.claude.hold.until > Date.now() ? env.claude.hold.reason : null
+export const claudeHeld = (env: WorkerEnv) => agentHeld(env, 'claude')
 
 export type WorkerEnv = {
   db: Db
   dataDir: string
   /** Why Claude steps are waiting, when they are; commands never wait for this. */
   claude: ClaudeState
+  /** Why Codex runs are waiting (not signed in, a spent window), when they are. */
+  codex: { hold: Hold | null }
   /** Tokens of the runs going now: each reaches the MCP tools, for its own card. */
   runTokens: Map<string, RunScope>
   /** Where the worker's MCP client reaches this server. */

@@ -89,6 +89,7 @@ describe('schedule', () => {
         agent: 'claude',
         prompt: 'Find bugs\nthen file cards',
         use_board: true,
+        fallback_agent: null,
         model: null,
         claude_agent: null,
       },

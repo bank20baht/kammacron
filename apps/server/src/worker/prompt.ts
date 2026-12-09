@@ -185,8 +185,16 @@ export const agentPrompt = (input: {
   prompt: string
   /** The auto-pilot cards open now, best first; null when the schedule does not use the board. */
   cards: readonly Card[] | null
+  /** This run stands in for the schedule's own agent, and why that one is not running. */
+  takingOver?: { agent: string; why: string } | null
 }) => {
   const parts = ['# The task', input.prompt.trim() || '(no prompt)']
+  if (input.takingOver)
+    parts.push(
+      '',
+      '## Taking over',
+      `This job is ${input.takingOver.agent}'s, and you run it in its place: ${input.takingOver.why}. A card with a handover note from it is work it began: read the note and the directory, and go on from where it stopped rather than start over.`,
+    )
   if (input.cards !== null) {
     parts.push('', `## Cards tagged "${AUTOPILOT_TAG}" open now (best first)`)
     if (input.cards.length === 0) parts.push('(none: there is no card for you to take)')

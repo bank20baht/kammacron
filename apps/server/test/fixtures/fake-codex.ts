@@ -6,7 +6,8 @@
  */
 const args = process.argv.slice(2)
 const prompt = await new Response(Bun.stdin.stream()).text()
-const scenario = process.env['FAKE_SCENARIO'] ?? 'take'
+// FAKE_CODEX_SCENARIO, when a test runs Claude too and each needs its own
+const scenario = process.env['FAKE_CODEX_SCENARIO'] ?? process.env['FAKE_SCENARIO'] ?? 'take'
 const urlArg = args.find((a) => a.startsWith('mcp_servers.kammacron.url=')) ?? ''
 const url = JSON.parse(urlArg.slice(urlArg.indexOf('=') + 1)) as string
 const token = process.env['KAMMACRON_RUN_TOKEN'] ?? ''
@@ -70,6 +71,22 @@ switch (scenario) {
   case 'fail':
     out({ type: 'turn.failed', error: { message: 'stream disconnected' } })
     process.exit(1)
+    break
+  case 'limit':
+    out({ type: 'turn.failed', error: { message: "You've hit your usage limit." } })
+    process.exit(1)
+    break
+  case 'take-limit': {
+    // takes the first card, leaves a file half done, and runs out of its window
+    if (listed) await tool('move_card', { id: listed, status: 'doing' })
+    await Bun.write('halfway.txt', 'half\n')
+    out({
+      type: DONE_ITEM,
+      item: { type: 'agent_message', text: `halfway through #${listed ?? '?'}` },
+    })
+    out({ type: 'turn.failed', error: { message: "You've hit your usage limit." } })
+    process.exit(1)
+  }
 }
 out({
   type: 'turn.completed',

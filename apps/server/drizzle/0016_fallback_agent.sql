@@ -1,0 +1,1 @@
+ALTER TABLE "schedules" ADD COLUMN "fallback_agent" text;

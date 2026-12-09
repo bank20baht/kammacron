@@ -39,10 +39,12 @@ Over the API the window is `random_minutes`, its length, and goes with any cron 
 
 **Claude or Codex, with your prompt.** The agent runs once in the project directory. The run is on **Runs**, named after the cron job. Both agents reach the board through kammacron's MCP with a token limited to this project's cards.
 
-With **Use the Kanban board** ticked, the prompt also gets the open `auto-pilot` cards (in To do, not a person's, waiting on nothing) and the rules for taking one: move it to doing, comment the result, then move it to done, or to review with the reason. A card a run left in doing goes back to To do.
+With **Use the Kanban board** ticked, the prompt also gets the open `auto-pilot` cards (in To do, not a person's, waiting on nothing) and the rules for taking one: move it to doing, comment the result, then move it to done, or to review with the reason. A card a run left in doing goes back to To do. A card it held when it reached its usage limit goes back with a **handover** comment: what the run committed, what it left uncommitted, and the last thing it said, so the next run goes on from there instead of starting over.
 
-- **Claude** runs as `claude -p` with the project's allowed commands, MCP servers and model (or the job's own). While Claude is not signed in or is out of usage, its cron jobs wait an hour.
-- **Codex** runs as `codex exec --json` in a `workspace-write` sandbox that never stops to ask. Sign in once with `codex` on this machine, as the user kammacron runs as.
+- **Claude** runs as `claude -p` with the project's allowed commands, MCP servers and model (or the job's own). While Claude is not signed in or is out of usage, its cron jobs wait an hour, or until the used-up window resets.
+- **Codex** runs as `codex exec --json` in a `workspace-write` sandbox that never stops to ask. Sign in once with `codex` on this machine, as the user kammacron runs as. While Codex is not signed in or a window is used up (its session files here say so, and when it resets), its cron jobs wait too.
+
+**If it hits its usage limit, the other agent takes over** (shown when this machine has both). When the job's agent is waiting for its sign-in or a usage window, or its run ends at one, the other agent runs the same prompt at once, with its own default model; the prompt tells it whose job it is taking over and why. The list marks such a job **else codex** (or **else claude**). Over the API it is `fallback_agent`.
 
 Under **More options**:
 

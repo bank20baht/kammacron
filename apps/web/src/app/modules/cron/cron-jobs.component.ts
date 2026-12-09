@@ -108,6 +108,12 @@ import '@20baht/ui/components/skeleton'
           @if (s.model) {
             <baht-badge tone="neutral" [label]="s.model"></baht-badge>
           }
+          @if (s.fallback_agent) {
+            <baht-badge
+              tone="neutral"
+              [label]="t('cron.fallback', { agent: s.fallback_agent })"
+            ></baht-badge>
+          }
           @if (s.agent && s.use_board) {
             <baht-badge tone="info" [label]="t('project.schedules.board')"></baht-badge>
           }

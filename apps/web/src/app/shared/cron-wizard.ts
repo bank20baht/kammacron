@@ -123,6 +123,8 @@ export const cronWizard = (t: Translate, c: CronWizardInput): WorkflowDefinition
   const agents = c.options?.claude?.agents ?? []
   const claudeModels = c.options?.claude?.models ?? []
   const codexModels = c.options?.codex?.models ?? []
+  /** Both agents are on this machine: either may take over the other's job. */
+  const both = Boolean(c.options?.claude && c.options.codex)
 
   const what: FieldDescriptor[] = [
     ...(c.projects && c.projects.length > 1
@@ -181,6 +183,18 @@ export const cronWizard = (t: Translate, c: CronWizardInput): WorkflowDefinition
       label: t('forms.schedule.useBoard'),
       help: t('forms.schedule.useBoardHelp'),
     },
+    ...(both
+      ? [
+          {
+            order: 2,
+            type: 'checkbox' as const,
+            key: 'fallback',
+            value: false,
+            label: t('forms.schedule.fallback'),
+            help: t('forms.schedule.fallbackHelp'),
+          },
+        ]
+      : []),
     { order: 3, type: 'toggle', key: 'more', value: false, label: t('cron.wizard.more') },
     ...(agents.length
       ? [
@@ -357,6 +371,7 @@ export const cronWizard = (t: Translate, c: CronWizardInput): WorkflowDefinition
     showWhen('agent-task', runs('in', ['claude', 'codex']), s.task, [
       'prompt',
       'use_board',
+      ...(both ? ['fallback'] : []),
       'more',
     ]),
     showWhen('command-task', runs('eq', 'command'), s.task, ['command']),
@@ -423,6 +438,9 @@ export const cronWizard = (t: Translate, c: CronWizardInput): WorkflowDefinition
 
 type Data = Record<string, Record<string, unknown> | undefined>
 
+/** The agent that takes over the other's job at its usage limit. */
+const OTHER_AGENT = { claude: 'codex', codex: 'claude' } as const
+
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null)
 
 /** What a new job runs first: the first agent this machine has, else a command. */
@@ -439,6 +457,7 @@ export const cronStart = (
     [s.what]: { project_id: projectId, runs: firstKind(options) },
     [s.task]: {
       use_board: true,
+      fallback: false,
       more: false,
       model_claude: MODEL_DEFAULT,
       model_codex: MODEL_DEFAULT,
@@ -506,6 +525,7 @@ export const cronJobBody = (data: Data) => {
         agent: kind,
         prompt: text(task['prompt']),
         use_board: task['use_board'] === true,
+        fallback_agent: task['fallback'] === true ? OTHER_AGENT[kind] : null,
         model: modelOf(task, kind),
         claude_agent: agent === NO_AGENT ? null : agent,
       },
@@ -559,6 +579,7 @@ export type CronJob = {
   agent: string | null
   prompt: string | null
   use_board: boolean
+  fallback_agent: string | null
   model: string | null
   claude_agent: string | null
   cron: string | null
@@ -602,6 +623,7 @@ export const cronEditStart = (
     [s.task]: {
       prompt: job.prompt ?? '',
       use_board: job.use_board,
+      fallback: job.fallback_agent !== null,
       // the folded options open when the job uses one, so what it has is in sight
       more: job.model !== null || job.claude_agent !== null,
       ...modelStart(job, options),
@@ -634,6 +656,7 @@ const RUN_FIELDS = [
   'expect_status',
   'playbook',
   'agent',
+  'fallback_agent',
   'prompt',
   'model',
   'claude_agent',

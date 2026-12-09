@@ -34,6 +34,12 @@ const scheduleFields = {
   agent: t.Nullable(
     oneOf(AGENTS, { description: 'Run this agent with `prompt`: claude or codex' }),
   ),
+  fallback_agent: t.Nullable(
+    oneOf(AGENTS, {
+      description:
+        'The other agent, run with the same prompt while `agent` is at its usage limit or signed out (its own default model); null: the job waits',
+    }),
+  ),
   prompt: t.Nullable(t.String({ maxLength: 20_000, description: "The agent's task" })),
   use_board: t.Boolean({
     description: "The agent's prompt comes with the open auto-pilot cards and how to take one",

@@ -593,7 +593,9 @@ export const createScheduler = (
     },
     /** "Run now": a round for this project whatever its next_run_at says (still not when paused). */
     runNow: (projectId: number) => {
-      env.claude.hold = null // the person asks: try Claude again too
+      // the person asks: try the agents again too
+      env.claude.hold = null
+      env.codex.hold = null
       enqueue(projectId)
       pump()
       // and its commands and URL checks that are due, which no round runs

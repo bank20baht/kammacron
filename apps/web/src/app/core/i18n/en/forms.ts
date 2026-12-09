@@ -120,6 +120,9 @@ export const forms = {
     useBoard: 'Use the Kanban board',
     useBoardHelp:
       'The prompt comes with the open auto-pilot cards and how to take one, and write the result on it',
+    fallback: 'If it hits its usage limit, the other agent takes over',
+    fallbackHelp:
+      'Claude for Codex, or Codex for Claude: the same prompt, with its own default model. A card it was working on gets a note of where it stopped, and the other goes on from there.',
     model: 'Model',
     modelHelp: 'Empty: the agent’s default',
     modelDefault: 'Default',

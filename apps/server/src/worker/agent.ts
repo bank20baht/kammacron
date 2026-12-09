@@ -1,18 +1,19 @@
 import { appendFile, mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import type { schedules } from '../db/schema'
+import type { Agent, schedules } from '../db/schema'
 import { newToken } from '../secrets'
 import { claudeAgents, type ClaudeAgent } from '../services/agents'
 import { addAlert } from '../services/alerts'
 import { autopilotCards } from '../services/cards'
 import type { Project } from '../services/projects'
 import { addRunEvent, createRun, endStep, startStep, updateRun, type Run } from '../services/runs'
-import { claudeWindows, quotaHeld, resumeAt } from '../services/limits'
+import { claudeWindows, codexLimits, quotaHeld, resumeAt } from '../services/limits'
 import { getSettings } from '../services/settings'
 import { spawnClaude, type AgentSpawn, type ClaudeResult } from './claude'
 import { spawnCodex } from './codex'
-import { childEnv, claudeHeld, holdClaude, type WorkerEnv } from './env'
+import { agentHeld, childEnv, holdAgent, type WorkerEnv } from './env'
+import { handBack, handoverNote, headOf } from './handoff'
 import { agentPrompt, agentRules } from './prompt'
 import {
   claudeBaseArgs,
@@ -144,26 +145,30 @@ const codexSpawn = (
     ],
   })
 
+const NAMES = { claude: 'Claude', codex: 'Codex' } as const
+
 /**
- * Claude's sign-in or usage limit: its schedules wait as its cards do, an hour or until the spent
- * window resets.
+ * The agent's sign-in or usage limit: its schedules wait as Claude's cards do, an hour or until the
+ * spent window resets (Claude's from its stream, Codex's from its own session files).
  */
-const holdIfClaude = async (
+const holdIfOut = async (
   env: WorkerEnv,
   project: Project,
   schedule: Schedule,
+  agent: Agent,
   r: ClaudeResult,
 ) => {
-  if (schedule.agent !== 'claude') return
-  if (r.errorKind === 'auth') holdClaude(env, 'Claude is not signed in')
-  if (r.errorKind === 'rate_limit')
-    holdClaude(env, 'Claude usage limit reached', resumeAt(claudeWindows(r.rateLimit)))
-  if (r.errorKind === 'auth' || r.errorKind === 'rate_limit')
-    await addAlert(env.db, {
-      level: 'warning',
-      project_id: project.id,
-      message: `${project.name}: schedule "${schedule.name}": ${r.error ?? r.errorKind}`,
-    })
+  if (r.errorKind !== 'auth' && r.errorKind !== 'rate_limit') return
+  if (r.errorKind === 'auth') holdAgent(env, agent, `${NAMES[agent]} is not signed in`)
+  else {
+    const windows = agent === 'claude' ? claudeWindows(r.rateLimit) : (await codexLimits()).windows
+    holdAgent(env, agent, `${NAMES[agent]} usage limit reached`, resumeAt(windows))
+  }
+  await addAlert(env.db, {
+    level: 'warning',
+    project_id: project.id,
+    message: `${project.name}: schedule "${schedule.name}": ${r.error ?? r.errorKind}`,
+  })
 }
 
 const statusOf = (r: ClaudeResult, stoppedByUser: boolean): Run['status'] => {
@@ -171,24 +176,59 @@ const statusOf = (r: ClaudeResult, stoppedByUser: boolean): Run['status'] => {
   return r.errorKind ? 'failed' : 'succeeded'
 }
 
+/** Why the agent's runs wait now: its sign-in or limit as the worker saw it, a spent window, the pace. */
+const heldFor = async (env: WorkerEnv, agent: Agent) =>
+  agentHeld(env, agent) ?? (await quotaHeld(env.db, agent))
+
+/** A run that ended for want of the agent itself, which the other agent may take over. */
+const outOfAgent = (kind: ClaudeResult['errorKind']) => kind === 'rate_limit' || kind === 'auth'
+
 /**
  * One time of an agent schedule: Claude or Codex in the project directory with the schedule's
  * prompt, as one run with one step and no card of its own. With `use_board`, the prompt carries
  * the open auto-pilot cards and how to take one; the board's MCP tools are there either way, so
  * a prompt can ask for the board in its own words.
+ *
+ * With a `fallback_agent`, the other agent runs the same prompt when the schedule's own is held
+ * (its usage limit, its sign-in) or its run ends at one; the cards that run held are handed over
+ * with a note of where it stopped.
  */
 export const runAgentSchedule = async (
   env: WorkerEnv,
   project: Project,
   schedule: Schedule,
 ): Promise<AgentOutcome> => {
-  const agent = schedule.agent ?? 'claude'
+  const first = schedule.agent ?? 'claude'
+  const other =
+    schedule.fallback_agent && schedule.fallback_agent !== first ? schedule.fallback_agent : null
   const dir = project.repo_path
   if (!dir) return { run: null, result: 'skipped: no directory' }
   if (!(await isDir(dir))) return { run: null, result: `skipped: ${dir} does not exist` }
-  const held = (agent === 'claude' ? claudeHeld(env) : null) ?? (await quotaHeld(env.db, agent))
-  if (held) return { run: null, result: `waits: ${held}` }
+  const held = await heldFor(env, first)
+  const ran = held ? null : await runAs(env, project, schedule, first, dir, null)
+  if (ran && !outOfAgent(ran.errorKind)) return ran
+  if (!other) return ran ?? { run: null, result: `waits: ${String(held)}` }
+  const otherHeld = await heldFor(env, other)
+  if (otherHeld) return ran ?? { run: null, result: `waits: ${String(held)}; ${otherHeld}` }
+  const why = agentHeld(env, first) ?? held ?? `${NAMES[first]} could not run`
+  const taken = await runAs(env, project, schedule, other, dir, why)
+  return { ...taken, result: `${other} for ${first}: ${taken.result}` }
+}
 
+/**
+ * One run of the schedule by one agent. The fallback agent runs with its own default model and
+ * as itself: the schedule's model and Claude Code agent are the first agent's.
+ */
+const runAs = async (
+  env: WorkerEnv,
+  project: Project,
+  schedule: Schedule,
+  agent: Agent,
+  dir: string,
+  /** Why the schedule's own agent is not running it, when this is the fallback. */
+  takingOver: string | null,
+): Promise<AgentOutcome & { errorKind: ClaudeResult['errorKind'] }> => {
+  const as = takingOver === null ? schedule : { ...schedule, model: null, claude_agent: null }
   const logDir = join(env.dataDir, 'logs', 'runs')
   await mkdir(logDir, { recursive: true, mode: 0o700 })
   const created = await createRun(env.db, {
@@ -217,12 +257,15 @@ export const runAgentSchedule = async (
       useBoard: schedule.use_board,
     })
     let seq = 0
+    const environment = await childEnv(env)
     const common: Common = {
       cwd: dir,
-      env: await childEnv(env),
+      env: environment,
       prompt: agentPrompt({
         prompt: schedule.prompt ?? '',
         cards: schedule.use_board ? await autopilotCards(env.db, project.id) : null,
+        takingOver:
+          takingOver === null ? null : { agent: schedule.agent ?? 'claude', why: takingOver },
       }),
       secrets: secretsOf(env, run.id),
       timeoutMs: (await getSettings(env.db)).stale_minutes * 60_000,
@@ -232,12 +275,26 @@ export const runAgentSchedule = async (
         await addRunEvent(env.db, run.id, seq, event)
       },
     }
+    const head = await headOf(dir, environment)
     const handle =
       agent === 'codex'
-        ? codexSpawn(env, schedule, dir, token, rules, common)
-        : await claudeSpawn(env, project, schedule, dir, token, rules, common)
+        ? codexSpawn(env, as, dir, token, rules, common)
+        : await claudeSpawn(env, project, as, dir, token, rules, common)
     const { result, stoppedByUser } = await trackRun(env, run.id, handle)
-    await holdIfClaude(env, project, schedule, result)
+    await holdIfOut(env, project, schedule, agent, result)
+    if (result.errorKind === 'rate_limit') {
+      // the cards it took: where it stopped, on each, and each back to todo for the next run
+      await handBack(env, run.id, async () =>
+        handoverNote(env, {
+          runId: run.id,
+          agent,
+          why: agentHeld(env, agent) ?? 'its usage limit',
+          dir,
+          began: head,
+          childEnv: environment,
+        }),
+      )
+    }
     const status = statusOf(result, stoppedByUser)
     run = await updateRun(env.db, run.id, {
       status,
@@ -261,7 +318,7 @@ export const runAgentSchedule = async (
         `${schedule.name} failed`,
         `${project.name}: run ${String(run.id)}, ${result.errorKind ?? 'error'}`,
       )
-    return { run, result: `run ${String(run.id)} ${status}` }
+    return { run, result: `run ${String(run.id)} ${status}`, errorKind: result.errorKind }
   } catch (error) {
     // the executable is not there, or the directory went away under it
     const message = error instanceof Error ? error.message : String(error)
@@ -272,7 +329,7 @@ export const runAgentSchedule = async (
       error_kind: 'crash',
     })
     await endStep(env.db, step.id, { status: 'failed' })
-    return { run, result: `run ${String(run.id)} failed` }
+    return { run, result: `run ${String(run.id)} failed`, errorKind: 'crash' }
   } finally {
     env.runTokens.delete(token)
     if (agent === 'claude') await rm(mcpConfigPath(env, project), { force: true })

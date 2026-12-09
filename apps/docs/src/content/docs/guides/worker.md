@@ -26,12 +26,12 @@ Every run, the worker's and a cron job's, is on the **Runs** page. Its **Timelin
 
 ## When a run does not finish
 
-| What happened                               | What kammacron does                                                                                          |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Claude is not signed in                     | Gives the card back untouched and holds cards that need Claude; everything else runs. Sign in with `claude`. |
-| A usage limit                               | Gives the card back and holds cards that need Claude for an hour.                                            |
-| Stopped by hand, or ran past the stale time | Gives the card back to To do; the second time, to Review for a person.                                       |
-| The directory is gone                       | Skips the round and says why (once), without claiming a card.                                                |
+| What happened                               | What kammacron does                                                                                                                                                                 |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude is not signed in                     | Gives the card back untouched and holds cards that need Claude; everything else runs. Sign in with `claude`.                                                                        |
+| A usage limit                               | Gives the card back with a handover comment (what the run committed, what is uncommitted, its last words) and holds cards that need Claude until the window resets, or for an hour. |
+| Stopped by hand, or ran past the stale time | Gives the card back to To do; the second time, to Review for a person.                                                                                                              |
+| The directory is gone                       | Skips the round and says why (once), without claiming a card.                                                                                                                       |
 
 A held card is one whose playbook has a Claude step and the whole playbook waits. Command-only playbooks are never held. Held cards are tried again after an hour, or at once with **Run now**.
 

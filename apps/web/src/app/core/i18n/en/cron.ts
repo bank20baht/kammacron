@@ -8,6 +8,8 @@ export const cron = {
   listHeadingOf: 'Jobs of {name}',
   addHeading: 'Add a cron job',
   asAgent: 'as {agent}',
+  /** The job's badge: the agent that takes over at the usage limit. */
+  fallback: 'else {agent}',
   on: 'On',
   off: 'Off',
   noProject: 'No project yet',

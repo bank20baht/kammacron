@@ -17,6 +17,7 @@ type ScheduleShape = {
   command?: string | null | undefined
   playbook?: string | null | undefined
   agent?: string | null | undefined
+  fallback_agent?: string | null | undefined
   prompt?: string | null | undefined
   claude_agent?: string | null | undefined
   cron?: string | null | undefined
@@ -43,6 +44,8 @@ const shapeProblem = (s: ScheduleShape) => {
     )
   if (s.url && !fetchable(s.url))
     return invalid('BAD_SCHEDULE', `"${s.url}" is not an http or https URL`)
+  if (s.fallback_agent && (!s.agent || s.fallback_agent === s.agent))
+    return invalid('BAD_SCHEDULE', 'the agent to fall back on is the other agent of an agent job')
   if (s.timezone && !knownTimezone(s.timezone))
     return invalid('BAD_TIMEZONE', `"${s.timezone}" is not a time zone (try Asia/Bangkok)`)
   if ((s.random_minutes ?? 0) > 0 && !s.cron)

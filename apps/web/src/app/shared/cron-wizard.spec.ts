@@ -21,6 +21,7 @@ const job = (over: Partial<CronJob> = {}): CronJob => ({
   agent: 'claude',
   prompt: 'Look for bugs',
   use_board: true,
+  fallback_agent: null,
   model: null,
   claude_agent: null,
   cron: '0 9 * * 1-5',
@@ -109,6 +110,28 @@ describe('editing a cron job', () => {
     expect(when(null)?.required).toBe(true)
   })
 
+  it('the other agent takes over: Codex for a Claude job, and back', () => {
+    const start = cronEditStart(job(), options)
+    expect(start[CRON_STEPS.task]?.['fallback']).toBe(false)
+    expect(cronJobPatch(start, edited(start, 'task', { fallback: true }))).toEqual({
+      fallback_agent: 'codex',
+    })
+    const codexJob = cronEditStart(job({ agent: 'codex', fallback_agent: 'claude' }), options)
+    expect(codexJob[CRON_STEPS.task]?.['fallback']).toBe(true)
+    expect(cronJobPatch(codexJob, edited(codexJob, 'task', { fallback: false }))).toEqual({
+      fallback_agent: null,
+    })
+  })
+
+  it('offers the fallback only when this machine has both agents', () => {
+    const keys = (o: typeof options | { claude: (typeof options)['claude']; codex: null }) =>
+      (cronWizard(t, { projects: null, options: o, playbooks: [] }).forms[1]?.fields ?? []).map(
+        (f) => f.key,
+      )
+    expect(keys(options)).toContain('fallback')
+    expect(keys({ claude: options.claude, codex: null })).not.toContain('fallback')
+  })
+
   it('clears what the old kind ran when the kind changes', () => {
     const start = cronEditStart(job({ model: 'claude-opus-5-5' }), options)
     const data = {
@@ -117,6 +140,7 @@ describe('editing a cron job', () => {
     }
     expect(cronJobPatch(start, data)).toMatchObject({
       agent: null,
+      fallback_agent: null,
       prompt: null,
       model: null,
       claude_agent: null,

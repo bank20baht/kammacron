@@ -373,6 +373,8 @@ export const schedules = pgTable('schedules', {
   expect_status: integer('expect_status'),
   /** An agent to run with `prompt`. */
   agent: text('agent', { enum: AGENTS }),
+  /** The other agent, run instead while `agent` is at its usage limit (or signed out); null: none. */
+  fallback_agent: text('fallback_agent', { enum: AGENTS }),
   prompt: text('prompt'),
   /** An agent's prompt comes with the board: the auto-pilot cards and how to take one. */
   use_board: boolean('use_board').notNull().default(true),

@@ -18,6 +18,7 @@ import {
 } from '../src/services/cron'
 import { getRunWithEvents, listRuns } from '../src/services/runs'
 import { classifyCodex, codexEventsOf } from '../src/worker/codex'
+import { exec } from '../src/worker/git'
 import { createScheduler } from '../src/worker/scheduler'
 import { must, testApp, type TestApp } from './helpers'
 
@@ -330,13 +331,15 @@ describe('agent schedules', () => {
   let listening: { stop: () => unknown }
   let dir: string
   let projectId: number
+  let savedCodexHome: string | undefined
 
   beforeAll(() => {
-    process.env['KAMMACRON_PASS_ENV'] = 'FAKE_SCENARIO,FAKE_CARD'
+    process.env['KAMMACRON_PASS_ENV'] = 'FAKE_SCENARIO,FAKE_CODEX_SCENARIO,FAKE_CARD'
   })
   afterAll(() => {
     delete process.env['KAMMACRON_PASS_ENV']
     delete process.env['FAKE_SCENARIO']
+    delete process.env['FAKE_CODEX_SCENARIO']
     delete process.env['FAKE_CARD']
   })
 
@@ -350,6 +353,9 @@ describe('agent schedules', () => {
     port.value = must(server.server).port ?? 0
     listening = { stop: () => server.stop() }
     dir = await mkdtemp(join(tmpdir(), 'kammacron-agent-'))
+    // Codex's windows are read from its session files: these, not the machine's own
+    savedCodexHome = process.env['CODEX_HOME']
+    process.env['CODEX_HOME'] = join(dir, '.codex')
     // the worker is off: a schedule runs on its own time all the same
     const project = await t.json<{ id: number }>('POST', '/api/projects', {
       slug: 'demo',
@@ -363,6 +369,9 @@ describe('agent schedules', () => {
     await listening.stop()
     await t.close()
     await rm(dir, { recursive: true, force: true })
+    if (savedCodexHome === undefined) delete process.env['CODEX_HOME']
+    else process.env['CODEX_HOME'] = savedCodexHome
+    delete process.env['FAKE_CODEX_SCENARIO']
   })
 
   const card = async (title: string, tags: string[], project = projectId) =>
@@ -499,6 +508,123 @@ describe('agent schedules', () => {
       if (saved === undefined) delete process.env['CODEX_HOME']
       else process.env['CODEX_HOME'] = saved
     }
+  })
+
+  test('at its usage limit Codex is held for an hour, and its next time waits', async () => {
+    const s = await schedule({})
+    await fire('limit')
+    const [run] = await listRuns(t.ctx.db, { project_id: projectId })
+    expect(run).toMatchObject({ agent: 'codex', status: 'failed', error_kind: 'rate_limit' })
+    const hold = must(t.ctx.worker.codex.hold)
+    expect(hold.reason).toBe('Codex usage limit reached')
+    expect(hold.until).toBeGreaterThan(Date.now() + 55 * 60_000)
+    const limits = await t.json<{ codex_hold: { reason: string } | null }>('GET', '/api/limits')
+    expect(limits.codex_hold?.reason).toBe('Codex usage limit reached')
+
+    await fire('take')
+    expect(await listRuns(t.ctx.db, { project_id: projectId })).toHaveLength(1)
+    const [row] = await t.ctx.db.select().from(schedules).where(eq(schedules.id, s.id))
+    expect(row?.last_result).toBe('waits: Codex usage limit reached')
+  })
+
+  test('a Codex window its files say is used up waits for its reset', async () => {
+    const resets = Math.floor(Date.now() / 1000) + 2 * 60 * 60
+    const now = new Date()
+    const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) =>
+      String(n).padStart(2, '0'),
+    )
+    await Bun.write(
+      join(dir, '.codex', 'sessions', ...day, 'rollout-a.jsonl'),
+      `${JSON.stringify({
+        timestamp: now.toISOString(),
+        payload: {
+          rate_limits: { primary: { used_percent: 100, window_minutes: 300, resets_at: resets } },
+        },
+      })}\n`,
+    )
+    const s = await schedule({})
+    await fire('take')
+    expect(await listRuns(t.ctx.db, { project_id: projectId })).toEqual([])
+    const [row] = await t.ctx.db.select().from(schedules).where(eq(schedules.id, s.id))
+    const when = new Date(resets * 1000).toLocaleString('sv-SE').slice(0, 16)
+    expect(row?.last_result).toBe(`waits: codex usage limit reached, until ${when}`)
+  })
+
+  test('a card the run held at its limit goes back to todo with where it stopped', async () => {
+    await exec(['git', 'init', '-q'], { cwd: dir })
+    const mine = await card('fix the typo', ['auto-pilot'])
+    await schedule({})
+    await fire('take-limit')
+
+    const back = await getCard(t.ctx.db, mine.id)
+    expect(back.status).toBe('todo')
+    expect(back.stale_count).toBe(0) // the agent's limit is not the card's fault
+    const [note] = back.comments
+    expect(note?.author).toBe('claude-worker')
+    expect(note?.body).toContain('**Handover:** Codex stopped before it finished')
+    expect(note?.body).toContain('?? halfway.txt')
+    expect(note?.body).toContain(`Its last words: halfway through #${String(mine.id)}`)
+  })
+
+  test('with a fallback, Codex runs a Claude job while Claude is held', async () => {
+    t.ctx.worker.claudeBin = FAKE_CLAUDE
+    t.ctx.worker.claude.hold = {
+      until: Date.now() + 60 * 60_000,
+      reason: 'Claude is not signed in',
+    }
+    const s = await schedule({ agent: 'claude', fallback_agent: 'codex', model: 'opus' })
+    await fire('echo')
+
+    const [run] = await listRuns(t.ctx.db, { project_id: projectId })
+    expect(run).toMatchObject({ agent: 'codex', status: 'succeeded' })
+    expect(run?.summary).toContain('## Taking over')
+    expect(run?.summary).toContain("This job is claude's")
+    expect(run?.summary).toContain('Claude is not signed in')
+    const [row] = await t.ctx.db.select().from(schedules).where(eq(schedules.id, s.id))
+    expect(row?.last_result).toBe(`codex for claude: run ${String(must(run).id)} succeeded`)
+  })
+
+  test('without one, a held agent waits; with both held, the job waits for both', async () => {
+    t.ctx.worker.claude.hold = {
+      until: Date.now() + 60 * 60_000,
+      reason: 'Claude is not signed in',
+    }
+    t.ctx.worker.codex.hold = { until: Date.now() + 60 * 60_000, reason: 'Codex is not signed in' }
+    const alone = await schedule({ agent: 'claude' })
+    const paired = await schedule({ name: 'paired', agent: 'claude', fallback_agent: 'codex' })
+    await fire('echo')
+    expect(await listRuns(t.ctx.db, { project_id: projectId })).toEqual([])
+    const results = await t.ctx.db.select().from(schedules)
+    const result = (id: number) => results.find((r) => r.id === id)?.last_result
+    expect(result(alone.id)).toBe('waits: Claude is not signed in')
+    expect(result(paired.id)).toBe('waits: Claude is not signed in; Codex is not signed in')
+  })
+
+  test('Codex at its limit mid-run: Claude takes over at once, and the card has the note', async () => {
+    t.ctx.worker.claudeBin = FAKE_CLAUDE
+    const mine = await card('fix the typo', ['auto-pilot'])
+    const s = await schedule({ fallback_agent: 'claude' })
+    process.env['FAKE_CODEX_SCENARIO'] = 'take-limit'
+    await fire('silent')
+
+    const runs = await listRuns(t.ctx.db, { project_id: projectId })
+    const codexRun = must(runs.find((r) => r.agent === 'codex'))
+    const claudeRun = must(runs.find((r) => r.agent === 'claude'))
+    expect(codexRun).toMatchObject({ status: 'failed', error_kind: 'rate_limit' })
+    expect(claudeRun.status).toBe('succeeded')
+    const [row] = await t.ctx.db.select().from(schedules).where(eq(schedules.id, s.id))
+    expect(row?.last_result).toBe(`claude for codex: run ${String(claudeRun.id)} succeeded`)
+    expect(row?.last_run_id).toBe(claudeRun.id)
+    const back = await getCard(t.ctx.db, mine.id)
+    expect(back.comments[0]?.body).toContain('**Handover:** Codex stopped')
+  })
+
+  test('a fallback is the other agent, of an agent job only', async () => {
+    const post = (body: Record<string, unknown>) =>
+      t.call('POST', `/api/projects/${String(projectId)}/schedules`, { name: 'x', ...body })
+    expect((await post({ agent: 'codex', prompt: 'p', fallback_agent: 'codex' })).status).toBe(422)
+    expect((await post({ command: 'true', fallback_agent: 'claude' })).status).toBe(422)
+    expect((await post({ agent: 'codex', prompt: 'p', fallback_agent: 'claude' })).status).toBe(200)
   })
 
   test('a schedule runs exactly one thing; an agent needs a prompt; a cron must come', async () => {

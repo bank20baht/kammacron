@@ -34,6 +34,7 @@ type Limits = {
   codex: AgentLimits | null
   quota: { claude?: Quota; codex?: Quota }
   claude_hold: { until: number; reason: string } | null
+  codex_hold: { until: number; reason: string } | null
 }
 /** The weekly pace on a window: how much is allowed by now, and whether the runs wait for it. */
 type Pace = { allowed: number; waits: boolean }
@@ -162,7 +163,7 @@ export class UsageLimitsComponent {
               key,
               limits,
               name: this.t(`cron.limits.${key}`),
-              hold: key === 'claude' ? l.claude_hold : null,
+              hold: key === 'claude' ? l.claude_hold : l.codex_hold,
               none: this.t(`cron.limits.none.${key}`),
             },
           ]

@@ -5,7 +5,7 @@
     "": {
       "name": "kammacron",
       "devDependencies": {
-        "@20baht/strict": "0.6.0",
+        "@20baht/strict": "0.6.6",
         "@commitlint/cli": "^21.2.2",
         "@commitlint/config-conventional": "^21.2.2",
         "@eslint/css": "^2.0.0",
@@ -65,13 +65,13 @@
       "name": "web",
       "version": "0.0.0",
       "dependencies": {
-        "@20baht/angular": "0.6.0",
+        "@20baht/angular": "0.6.6",
         "@20baht/dashboard": "^0.2.13",
         "@20baht/formats": "^0.1.1",
         "@20baht/live": "^0.1.4",
         "@20baht/ngx-eden": "^0.1.0",
         "@20baht/stickers": "0.1.4",
-        "@20baht/ui": "0.6.0",
+        "@20baht/ui": "0.6.6",
         "@angular/common": "^22.2.0",
         "@angular/compiler": "^22.2.0",
         "@angular/core": "^22.2.0",
@@ -110,7 +110,7 @@
     },
   },
   "packages": {
-    "@20baht/angular": ["@20baht/angular@0.6.0", "", { "peerDependencies": { "@20baht/app": ">=0.1.1 <0.2.0", "@20baht/dashboard": ">=0.2.10 <0.3.0", "@20baht/live": ">=0.1.0 <0.2.0", "@20baht/script-editor": ">=0.4.0 <0.5.0", "@20baht/sheet": ">=0.1.0 <0.2.0", "@20baht/stickers": ">=0.1.0 <0.2.0", "@20baht/store": ">=0.6.0 <0.7.0", "@20baht/ui": ">=0.6.0 <0.7.0", "@angular/core": ">=20.0.0", "@angular/router": ">=20.0.0" }, "optionalPeers": ["@20baht/app", "@20baht/dashboard", "@20baht/live", "@20baht/script-editor", "@20baht/sheet", "@20baht/stickers", "@20baht/store", "@angular/router"] }, "sha512-eIyIDV27LfqV6jm4MSpXzPG/3iOty1BI4q+HxAk2DY7ElFJ7rlVMBWIkTajIib1QfPhzP6me58cmNWvorZo1ow=="],
+    "@20baht/angular": ["@20baht/angular@0.6.6", "", { "peerDependencies": { "@20baht/app": ">=0.1.1 <0.2.0", "@20baht/dashboard": ">=0.2.10 <0.3.0", "@20baht/live": ">=0.1.0 <0.2.0", "@20baht/script-editor": ">=0.4.0 <0.5.0", "@20baht/sheet": ">=0.1.0 <0.2.0", "@20baht/shell": ">=0.1.0 <0.2.0", "@20baht/stickers": ">=0.1.0 <0.2.0", "@20baht/store": ">=0.6.6 <0.7.0", "@20baht/ui": ">=0.6.6 <0.7.0", "@angular/core": ">=20.0.0", "@angular/router": ">=20.0.0" }, "optionalPeers": ["@20baht/app", "@20baht/dashboard", "@20baht/live", "@20baht/script-editor", "@20baht/sheet", "@20baht/shell", "@20baht/stickers", "@20baht/store", "@angular/router"] }, "sha512-JI7KzBbMRlWUEeXKY3IM/n4UH6qWcGaKcmXfgx7+W4MhYpn8YhcfORdeYQ5c2+gHMKFlppNguTZ5BX8jpAFNMw=="],
 
     "@20baht/dashboard": ["@20baht/dashboard@0.2.13", "", { "dependencies": { "@20baht/element": ">=0.1.0 <0.2.0", "@20baht/table-query": ">=0.4.0 <0.5.0", "lit": "^3.3.0" }, "peerDependencies": { "elysia": ">=1.4.0 <2.0.0" }, "optionalPeers": ["elysia"] }, "sha512-4O5Rg89Y1AHDAyEt+D1grPsoeL7jZfZSjevbiQdrnaUXu9INfzt/Mj+xwRq8LL7wxiyA6J2xkrykiBAElUM1Bg=="],
 
@@ -124,7 +124,7 @@
 
     "@20baht/elysia-resource-server": ["@20baht/elysia-resource-server@0.1.0", "", { "dependencies": { "jose": "^6.0.0" }, "peerDependencies": { "elysia": "^1.4.0" }, "optionalPeers": ["elysia"] }, "sha512-bNLz4E5WD9kW8/IOXb4TNgeWfhyuh4gxY1TivYqyo8RxtreLhqDRXmnEr7AmO3WBC2FOjXV5gs9G4vDWOqYTPQ=="],
 
-    "@20baht/engine": ["@20baht/engine@0.6.0", "", {}, "sha512-5SHJAFEu5/2Wo5kD9o92UBSh+n2wQPnEZgE5S8SIoqq3HzzGWjcRm3NI+FYNipCamKHIXBnEbEvIrX3EocWafg=="],
+    "@20baht/engine": ["@20baht/engine@0.6.6", "", {}, "sha512-EsBxQPD9hqu4b0ywMOez25eSSeA6KMWZOZru6qQbx5Jj8VXSYIxJZtnQw13Ld0JW01nXS6VIRzkjcYX+sNp1Iw=="],
 
     "@20baht/formats": ["@20baht/formats@0.1.1", "", {}, "sha512-qhRzf8QdWAb2Y6DAidlUKJ2tcKrLTg9hlgBc2KrRWgKQescTzJrs+N61+v1USfcR8YYideHT7Gk3fOA/fTLqxw=="],
 
@@ -136,11 +136,11 @@
 
     "@20baht/stickers": ["@20baht/stickers@0.1.4", "", { "dependencies": { "lit": "^3.3.0" } }, "sha512-xSybgMovWUpt8fJBsA/jraawWPg16CGm5xhUkCbtdQPTRWOGb4zLhb4w/0yu1yOawiW/3p19zaZch5xxKO3M2w=="],
 
-    "@20baht/strict": ["@20baht/strict@0.6.0", "", { "peerDependencies": { "@20baht/ui": ">=0.1.0 <1", "@eslint/css": "^1 || ^2", "@eslint/js": "^9 || ^10", "angular-eslint": "^20 || ^21 || ^22", "eslint": "^9 || ^10", "eslint-config-prettier": "^10", "eslint-plugin-sonarjs": "^3 || ^4", "typescript-eslint": "^8" }, "optionalPeers": ["@20baht/ui", "angular-eslint"], "bin": { "20baht-strict": "bin/cli.js" } }, "sha512-qleiiFkVGCIg+9IaDiyXhnCMnvfmcT+S2fVoPsc9bvHgVEleKxmq0ZpokLmlaxmekztoKXiSHZ/iuSXYlXSlBg=="],
+    "@20baht/strict": ["@20baht/strict@0.6.6", "", { "peerDependencies": { "@20baht/ui": ">=0.1.0 <1", "@eslint/css": "^1 || ^2", "@eslint/js": "^9 || ^10", "angular-eslint": "^20 || ^21 || ^22", "eslint": "^9 || ^10", "eslint-config-prettier": "^10", "eslint-plugin-sonarjs": "^3 || ^4", "typescript-eslint": "^8" }, "optionalPeers": ["@20baht/ui", "angular-eslint"], "bin": { "20baht-strict": "bin/cli.js" } }, "sha512-ZQ9D4x3lLUIdClKt6UfeOp6QrcgpvbLXiguFBn3LfqqdVXFNljjgD/GlZBF8COxQZYQphzRP/1RBRx3y3098uA=="],
 
     "@20baht/table-query": ["@20baht/table-query@0.4.3", "", { "peerDependencies": { "elysia": ">=1.4.0 <2.0.0" }, "optionalPeers": ["elysia"] }, "sha512-N+OJ7T1AwBexQhbtWrjB6rDY6qq7SMkwQ8N8kXMVxLlG3v2/JQn2Reyi2ZbwdejAslx1mDqfdZZo24TO3vmFug=="],
 
-    "@20baht/ui": ["@20baht/ui@0.6.0", "", { "dependencies": { "@20baht/element": ">=0.1.1 <0.2.0", "@20baht/engine": ">=0.6.0 <0.7.0", "@20baht/icon": ">=0.2.0 <0.3.0", "@lit-labs/ssr-client": "^1", "lit": "^3.3.0" }, "peerDependencies": { "@lit-labs/ssr": "^4", "dompurify": "^3", "marked": ">=16", "react": ">=18" }, "optionalPeers": ["@lit-labs/ssr", "dompurify", "marked", "react"] }, "sha512-9au1C+BnXuKDYn4nQ2vaJWt3C/nzY+0gGk+ArX1pZhYql9CcEgADr5W7DFubnLq4Uz0gaB9OKerBQKfq1EUJqQ=="],
+    "@20baht/ui": ["@20baht/ui@0.6.6", "", { "dependencies": { "@20baht/element": ">=0.1.1 <0.2.0", "@20baht/engine": ">=0.6.6 <0.7.0", "@20baht/icon": ">=0.2.0 <0.3.0", "@lit-labs/ssr-client": "^1", "lit": "^3.3.0" }, "peerDependencies": { "@lit-labs/ssr": "^4", "dompurify": "^3", "marked": ">=16", "react": ">=18" }, "optionalPeers": ["@lit-labs/ssr", "dompurify", "marked", "react"] }, "sha512-XvbRvVOFFMnGuBqdpk4S+WibrUs9IwDP3S7eofB821M1qz77R0BVdQZEJ2L3nyGfH1T9Py/3P2VYG38goZKdpQ=="],
 
     "@ampproject/remapping": ["@ampproject/remapping@2.3.0", "", { "dependencies": { "@jridgewell/gen-mapping": "^0.3.5", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-30iZtAPgz+LTIYoeivqYo853f02jBYSd5uGnGpkFV0M3xOt9aN73erkgYAmZU43x4VfqcnLxW9Kpg3R5LC4YYw=="],
 

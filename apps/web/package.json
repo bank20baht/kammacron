@@ -13,13 +13,13 @@
     "prebuild": "bun run --filter server build:types"
   },
   "dependencies": {
-    "@20baht/angular": "0.6.0",
+    "@20baht/angular": "0.6.6",
     "@20baht/dashboard": "^0.2.13",
     "@20baht/formats": "^0.1.1",
     "@20baht/live": "^0.1.4",
     "@20baht/ngx-eden": "^0.1.0",
     "@20baht/stickers": "0.1.4",
-    "@20baht/ui": "0.6.0",
+    "@20baht/ui": "0.6.6",
     "@angular/common": "^22.2.0",
     "@angular/compiler": "^22.2.0",
     "@angular/core": "^22.2.0",

@@ -5,6 +5,7 @@
 @import '@20baht/ui/css/tokens.css';
 @import '@20baht/dashboard/dashboard.css';
 @import '@20baht/ui/css/components/base.css';
+@import '@20baht/ui/css/components/tabs.css';
 @import '@20baht/ui/css/components/currency.css';
 @import '@20baht/ui/css/components/icon.css';
 @import '@20baht/ui/css/components/datepicker.css';
@@ -28,7 +29,6 @@
 @import '@20baht/ui/css/components/save-bar.css';
 @import '@20baht/ui/css/components/image-preview.css';
 @import '@20baht/ui/css/components/split-button.css';
-@import '@20baht/ui/css/components/tabs.css';
 @import '@20baht/ui/css/components/alert.css';
 @import '@20baht/ui/css/components/rating.css';
 @import '@20baht/ui/css/components/range.css';

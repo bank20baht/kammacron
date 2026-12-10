@@ -7,7 +7,7 @@ Set Padding 36
 Set Theme "Catppuccin Mocha"
 Set TypingSpeed 45ms
 Hide
-Type "export PATH=@WORK@/bin:$PATH BASH_SILENCE_DEPRECATION_WARNING=1 PS1='\[\e[1;36m\]\W\[\e[0m\] \$ ' && cd @WORK@/shop && export GIT_PAGER=cat && clear"
+Type `export PATH=@WORK@/bin:$PATH LANG=en_US.UTF-8 BASH_SILENCE_DEPRECATION_WARNING=1 PS1='\[\e[1;36m\]\W\[\e[0m\] \$ ' && export KAMMACRON_TOKEN=$(jq -r .api_token @WORK@/data/secrets.json 2>/dev/null) && cd @WORK@/shop && export GIT_PAGER=cat && claude() { command claude "$@" 2>/dev/null; } && clear`
 Enter
 Sleep 500ms
 Show

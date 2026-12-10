@@ -90,6 +90,8 @@ def piece(x, y, w, h, color, inner='', cls='', delay=0.0, seed=1, extra='', jag=
 
 # The owner's landscapes (docs/design/video-backgrounds), one a scene
 BACKGROUNDS = {
+    'start': 'hills', 'project': 'field', 'connect': 'waterfall', 'skill': 'waterfall',
+    'rules': 'waterfall', 'board': 'beach',
     'hunt_setup': 'hills', 'hunt': 'waterfall', 'fix_setup': 'field', 'fix': 'beach',
     'git': 'hills', 'factory': 'field', 'end': 'beach',
 }
@@ -513,7 +515,7 @@ def factory(stats):
                   inner=f'<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;color:{INK}">'
                         f'<div style="font-size:84px;font-weight:800;line-height:1">{stats["fixed"]} Done</div>'
                         f'<div class="label" style="margin-top:16px;padding:6px 18px 10px;border-radius:6px;font-size:27px;font-weight:800">{extra}</div></div>')
-    facts = [(f'AI เปิดการ์ดบัค {stats["cards"]} ใบ', CORAL), (f'แก้ + commit {stats.get("commits", stats["fixed"])} ใบ', GREEN),
+    facts = [(f'AI เปิดการ์ดบัค {stats.get("bugs", stats["cards"])} ใบ', CORAL), (f'แก้ + commit {stats.get("commits", stats["fixed"])} ใบ', GREEN),
              (f'{stats["runs"]} รอบ ใน {stats["minutes"]:g} นาที', BLUE), (f'${stats["cost"]:.3f} (haiku)', YELLOW),
              ('ไม่มีใครกดอะไรเลย', PINK)]
     row = ''.join(f'<div class="pop" style="animation-delay:{1.0 + k * 0.14:.2f}s;white-space:nowrap">{tag(t, c, 34, c in (BLUE, PURPLE, CORAL))}</div>'
@@ -526,7 +528,7 @@ def factory(stats):
 
 def topbar(label, label_color, c):
     """The split scene's top strip: which run (or the fast-forward) and the factory's counts."""
-    parts = [(label, label_color), (f'🐞 การ์ดบัค {c["found"]}', CORAL), (f'🔧 กำลังแก้ {c["doing"]}', YELLOW),
+    parts = [(label, label_color), (f'📋 การ์ด auto pilot {c["found"]}', CORAL), (f'🔧 กำลังแก้ {c["doing"]}', YELLOW),
              (f'✅ Done {c["done"]}', GREEN)] + ([(f'👀 รอคนเช็ค {c["review"]}', PURPLE)] if c.get('review') else [])
     chips = ''.join(tag(t, col, 24, col in (BLUE, PURPLE, INK, CORAL)) for t, col in parts)
     body = f'<div style="position:absolute;left:0;right:0;top:10px;display:flex;justify-content:center;gap:14px">{chips}</div>'

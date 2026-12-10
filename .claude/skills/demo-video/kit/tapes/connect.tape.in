@@ -1,0 +1,12 @@
+Output "clips/connect.mp4"
+Source "tapes/setup.tape"
+Set TypingSpeed 25ms
+Type `claude mcp add --scope project --transport http kammacron http://127.0.0.1:@PORT@/mcp --header 'Authorization: Bearer ${KAMMACRON_TOKEN}'`
+Sleep 300ms
+Enter
+Wait+Line@30s /shop \$\s*$/
+Sleep 1s
+Type "cat .mcp.json"
+Sleep 300ms
+Enter
+Sleep 4s

@@ -1,10 +1,13 @@
 """
-python3 compose.py   (after make.sh recorded the clips)
+python3 compose.py [factory|journey]   (after make.sh recorded the clips)
 
-The "AI factory" cut: a cron job hunts bugs and files them as cards, a second one fixes them one
-a minute, both shown side by side (board left, Runs right) with live counts; then the commits,
-a paper conveyor of the real numbers, and the end. Storybook paper style, light music.
-Writes out/kammacron-cron-agents.mp4.
+factory (the default): the "AI factory" cut. A cron job hunts bugs and files them as cards, a
+second one fixes them one a minute, both shown side by side (board left, Runs right) with live
+counts; then the commits, a paper conveyor of the real numbers, and the end.
+journey: install → set up → use. `bunx kammacron start`, a project on the welcome page, the MCP
+server added to the repo, the add-card skill filing a card, the repo's CLAUDE.md, that card on the
+board; then the factory, cut shorter so the whole stays under two minutes.
+Storybook paper style, light music. Writes out/kammacron-cron-agents.mp4 or out/kammacron-journey.mp4.
 """
 import json, os, subprocess, sys
 
@@ -17,8 +20,10 @@ from playwright.sync_api import sync_playwright
 SP = paper.SP
 CLIPS = os.path.join(SP, 'clips')
 P = paper.OUT
-PARTS = os.path.join(SP, 'parts5')
-OUT = os.path.join(SP, 'out', 'kammacron-cron-agents.mp4')
+STORY = sys.argv[1] if len(sys.argv) > 1 else 'factory'
+JOURNEY = STORY == 'journey'
+PARTS = os.path.join(SP, 'parts-' + STORY)
+OUT = os.path.join(SP, 'out', 'kammacron-journey.mp4' if JOURNEY else 'kammacron-cron-agents.mp4')
 M = json.load(open(os.path.join(CLIPS, 'marks.json')))
 STATS = json.load(open(os.path.join(CLIPS, 'stats.json')))
 STARTS = STATS['starts']  # every run's local start, in order: the hunt first
@@ -49,13 +54,16 @@ def ffmpeg(*args):
 H, F = M['hunt'], M['fix']
 FOUND = STATS['found']
 READY = STATS['ready']
+# the cards the add-card skill filed before the hunt: not the hunt's
+SKILLED = json.load(open(os.path.join(CLIPS, 'skill.json'))) if os.path.exists(os.path.join(CLIPS, 'skill.json')) else []
+HUNT_READY = READY - sum('auto-pilot' in c['tags'] and not c['human'] for c in SKILLED)
 
 
 def hunt_result():
     """What the hunt left, in words that fit whatever this recording's agent did."""
-    text = f'AI เปิดการ์ดบัค {STATS["cards"]} ใบ'
+    text = f'AI เปิดการ์ดบัค {STATS.get("bugs", STATS["cards"])} ใบ'
     if STATS['human']:
-        text += f': {READY} ใบให้ AI แก้ได้ ส่วนอีก {STATS["human"]} ใบ AI ส่งให้คนตัดสินใจเอง'
+        text += f': {HUNT_READY} ใบให้ AI แก้ได้ ส่วนอีก {STATS["human"]} ใบ AI ส่งให้คนตัดสินใจเอง'
     else:
         text += ' ติดแท็ก auto pilot พร้อมให้ AI ตัวต่อไปหยิบไปแก้'
     return text
@@ -77,19 +85,92 @@ while F['runs'] > 1 and f'run{F["runs"]}_end' in F and F[f'run{F["runs"]}_end'] 
     F['end'] = F[f'run{F["runs"] - 1}_end'] + 1.5
     F['runs'] -= 1
 
+def freezes(path, least=3.0):
+    """[(from, to)] where a terminal clip stands still for `least` s or more (an agent at work),
+    but not the still at its end, which is there to be read."""
+    err = subprocess.run(['ffmpeg', '-hide_banner', '-i', path, '-vf', f'freezedetect=n=-60dB:d={least}',
+                          '-f', 'null', '-'], capture_output=True, text=True).stderr
+    starts = [float(l.split('freeze_start: ')[1]) for l in err.splitlines() if 'freeze_start: ' in l]
+    ends = [float(l.split('freeze_end: ')[1]) for l in err.splitlines() if 'freeze_end: ' in l]
+    return [(a, b) for a, b in zip(starts, ends)]
+
+
+# segments(start, end, path) -> [(from, to, speed)] over a single clip
+
+def even(speed):
+    return lambda start, end, path: [(start, end, speed)]
+
+
+def waits_short(speed, keep=0.9):
+    """A terminal clip at `speed`, each still while an agent works squeezed to `keep` seconds."""
+    def segs(start, end, path):
+        out, at = [], start
+        for a, b in freezes(path):
+            a, b = a + 0.3, b - 0.3  # a beat of the still on each side
+            if a > at:
+                out.append((at, a, speed))
+            out.append((a, b, max(speed, (b - a) / keep)))
+            at = b
+        out.append((at, end, speed))
+        return out
+    return segs
+
+
+def skip(speed, marks, frm, to, fast=10.0):
+    """A web clip at `speed`, the part from mark `frm` to mark `to` fast-forwarded."""
+    return lambda start, end, path: [(start, marks[frm], speed), (marks[frm], marks[to], fast), (marks[to], end, speed)]
+
+
+# key: (clip, kind, colour, start, end, segments(start, end[, path]), captions (from, to, tag, text) on the clip's timeline)
 SINGLE = {
-    'hunt_setup': ('hunt_setup.webm', 'web', TEAL, M['hunt_setup']['start'], end_of('hunt_setup.webm'), 1.5, [
+    'hunt_setup': ('hunt_setup.webm', 'web', TEAL, M['hunt_setup']['start'], end_of('hunt_setup.webm'),
+                   skip(2.4, M['hunt_setup'], 'days', 'cron') if JOURNEY and 'days' in M['hunt_setup'] else even(1.5), [
         (0, M['hunt_setup']['prompt'], 'โจทย์', 'ให้ AI หาบัคเอง แล้วแก้เอง ทุกนาที · เริ่มจากตั้ง cron job “หาบัค”'),
         (M['hunt_setup']['prompt'], 99, 'Cron job #1',
          'prompt: อ่านโค้ดทั้งโปรเจกต์ หาบัค แล้วสร้างการ์ด auto pilot ใบละเรื่อง · ทุก 1 นาที'),
     ]),
-    'fix_setup': ('fix_setup.webm', 'web', YELLOW, M['fix_setup']['start'], end_of('fix_setup.webm'), 1.7, [
-        (0, 99, 'Cron job #2', f'การ์ดที่ AI แก้ได้รออยู่ {READY} ใบ · ตั้ง cron job ตัวที่สอง หยิบมาแก้ทีละใบ ทุกนาที'),
+    'fix_setup': ('fix_setup.webm', 'web', YELLOW, M['fix_setup']['start'], end_of('fix_setup.webm'), even(2.3 if JOURNEY else 1.7), [
+        (0, 99, 'Cron job #2', f'การ์ดที่ AI ทำได้รออยู่ {READY} ใบ · ตั้ง cron job ตัวที่สอง หยิบมาทำทีละใบ ทุกนาที'),
     ]),
-    'git': ('git.mp4', 'term', PURPLE, 0, end_of('git.mp4'), 1.2, [
+    'git': ('git.mp4', 'term', PURPLE, 0, end_of('git.mp4'), even(1.4 if JOURNEY else 1.2), [
         (0, 99, 'Terminal', 'ผลงานจริงในโฟลเดอร์โปรเจกต์: commit ที่ AI ทำ ทีละรอบ'),
     ]),
 }
+if JOURNEY:
+    J = M['project']
+    SINGLE = {
+        'start': ('start.mp4', 'term', TEAL, 0, end_of('start.mp4'), waits_short(1.3), [
+            (0, 99, 'ติดตั้ง', 'คำสั่งเดียว: bunx kammacron start · ได้บอร์ดกับ cron บนเครื่องตัวเอง พร้อมลิงก์ล็อกอิน'),
+        ]),
+        'project': ('project.webm', 'web', YELLOW, J['start'], end_of('project.webm'), skip(1.6, J, 'folder', 'access', 3.0), [
+            (0, J['folder'], 'เปิดครั้งแรก', 'หน้า Welcome เช็คเครื่องมือในเครื่องให้: claude, codex, git, bun'),
+            (J['folder'], J['board'], 'เพิ่มโปรเจกต์', 'ชี้ไปที่โฟลเดอร์ของโปรเจกต์ · ให้ AI ทำงานแบบ Autopilot · cron job ค่อยตั้งทีหลัง'),
+            (J['board'], 99, 'บอร์ด', 'ได้บอร์ดของโปรเจกต์ shop · ยังว่างอยู่'),
+        ]),
+        'connect': ('connect.mp4', 'term', BLUE, 0, end_of('connect.mp4'), waits_short(1.5), [
+            (0, 99, 'ต่อ MCP', 'ในโฟลเดอร์โปรเจกต์: claude mcp add ให้ Claude Code เห็นบอร์ด · token อยู่ใน env ไม่ลงไฟล์'),
+        ]),
+        'skill': ('skill.mp4', 'term', PINK, 0, end_of('skill.mp4'), waits_short(1.4), [
+            (0, 99, 'สกิล add-card', 'เล่าไอเดียเป็นภาษาคน สกิลเขียนเป็นการ์ดขึ้นบอร์ดผ่าน MCP · ไม่แตะโค้ด'),
+        ]),
+        'rules': ('rules.mp4', 'term', PURPLE, 0, end_of('rules.mp4'), even(1.0), [
+            (0, 99, 'CLAUDE.md', 'กติกาของโปรเจกต์: งานมาจากบอร์ดเท่านั้น · ทำเสร็จเขียนผลลงการ์ด · การ์ดละ commit'),
+        ]),
+        'board': ('board.webm', 'web', GREEN, M['board']['start'], end_of('board.webm'), even(1.5), [
+            (0, 99, 'การ์ดใบแรก', 'การ์ดจากสกิลขึ้นบอร์ดแล้ว ติดแท็ก auto pilot · บอกไฟล์และเงื่อนไข Done when'),
+        ]),
+        **SINGLE,
+    }
+
+
+def single_segs(key):
+    clip, _, _, start, end, segs, _ = SINGLE[key]
+    return segs(start, end, os.path.join(CLIPS, clip))
+
+
+# a wait between runs lasts this long on screen; the end of a split scene plays at this speed
+FF_LEN = 1.0 if JOURNEY else 1.5
+TAIL_SPEED = 1.6 if JOURNEY else 1.0
 
 
 def segments(mk, first_target, later_target):
@@ -102,24 +183,24 @@ def segments(mk, first_target, later_target):
     for n in range(1, mk['runs'] + 1):
         wait_end = mk[f'run{n}_start'] - 0.6
         if wait_end - at > 0.5:
-            segs.append((at, wait_end, max(1.0, (wait_end - at) / 1.5), 'ff', n))
+            segs.append((at, wait_end, max(1.0, (wait_end - at) / FF_LEN), 'ff', n))
             at = wait_end
         run_end = mk[f'run{n}_end'] + 1.6
         target = first_target if n == 1 else later_target
         segs.append((at, run_end, max(1.0, (run_end - at) / target), 'run', n))
         at = run_end
-    segs.append((at, mk['end'] + 0.8, 1.0, 'tail', 0))
+    segs.append((at, mk['end'] + 0.8, TAIL_SPEED, 'tail', 0))
     return segs
 
 
 SPLITS = {
-    'hunt': dict(mk=H, color=BLUE, first=16, later=6, start_index=0, job='Cron หาบัค', text={
+    'hunt': dict(mk=H, color=BLUE, first=10 if JOURNEY else 16, later=6, start_index=0, job='Cron หาบัค', text={
         'intro': 'หุบ sidebar ด้วยปุ่มบนหัวแอป บอร์ดได้พื้นที่เต็ม เห็น To do ถึง Done ในแถวเดียว',
         'ff': 'รอถึงรอบของ cron · ซ้ายคือบอร์ดที่ยังว่าง ขวาคือหน้า Runs · ไม่มีใครกดอะไร',
         'run': 'AI อ่านโค้ดทั้งโปรเจกต์ แล้วสร้างการ์ดบัคขึ้นบอร์ดเองผ่าน MCP · ดูการ์ดทางซ้ายเกิดขึ้นทีละใบ',
         'tail': hunt_result(),
     }),
-    'fix': dict(mk=F, color=GREEN, first=13, later=5.5, start_index=1, job='แก้บัค', text={
+    'fix': dict(mk=F, color=GREEN, first=8 if JOURNEY else 13, later=3.0 if JOURNEY else 5.5, start_index=1, job='แก้บัค', text={
         'ff': 'รอรอบถัดไปของ cron (ทุก 1 นาที)',
         'run1': 'รอบที่ 1: AI หยิบการ์ดบัค แก้โค้ด commit แล้วย้ายการ์ดไป Done เอง',
         'run': 'ทุกนาที รอบใหม่เริ่มเอง หยิบการ์ดใบถัดไป · โหมดโรงงาน เร่งให้ดู',
@@ -203,7 +284,7 @@ def graphics(browser):
              ('two-tape', paper.tape([box(w) for w in TWO]), True, None),
              ('term-top', paper.terminal_bar(ONE['w'], ONE['bar'], 'shop — bash'), False, (ONE['w'], ONE['bar']))]
     urls = {}
-    for key, (clip, kind, color, start, end, speed, caps) in SINGLE.items():
+    for key, (clip, kind, color, start, end, _, caps) in SINGLE.items():
         items.append((f'back-{key}', paper.backdrop(color, [box(ONE)], scene=key), False, None))
         if kind == 'web':
             for _, _, u in url_spans(clip.split('.')[0], start, end):
@@ -251,28 +332,37 @@ def mascot(chain, inputs, base, index, out_label):
 
 
 def single(key, urls, out):
-    clip, kind, color, start, end, speed, caps = SINGLE[key]
-    length = (end - start) / speed
-    at = lambda t: max(0.0, (t - start) / speed)
+    """One window over its landscape: the clip, its address or title bar, tape and captions laid on
+    the clip's own timeline; then each segment at its speed; the mascot and the fades last."""
+    clip, kind, color, start, end, _, caps = SINGLE[key]
+    segs = single_segs(key)
+    length = end - start
+    rel = lambda t: max(0.0, t - start)
     inputs = ['-loop', '1', '-t', f'{length:.3f}', '-i', png(f'back-{key}'),
               '-ss', f'{start:.3f}', '-to', f'{end:.3f}', '-i', os.path.join(CLIPS, clip)]
     chain = ['[0:v]fps=30,format=yuv420p[bg]',
-             f"[1:v]setpts=(PTS-STARTPTS)/{speed},fps=30,scale={ONE['w']}:{ONE['h']}:flags=lanczos[rec]",
+             f"[1:v]setpts=PTS-STARTPTS,fps=30,scale={ONE['w']}:{ONE['h']}:flags=lanczos[rec]",
              f"[bg][rec]overlay={ONE['x']}:{ONE['y'] + ONE['bar']}:shortest=1[v0]"]
     layers = []
     if kind == 'term':
         layers.append((png('term-top'), ONE['x'], ONE['y'], 0, length))
     else:
         for a, b, u in url_spans(clip.split('.')[0], start, end):
-            layers.append((png(urls[('one', u)]), ONE['x'], ONE['y'], at(a), min(length, at(b))))
+            layers.append((png(urls[('one', u)]), ONE['x'], ONE['y'], rel(a), min(length, rel(b))))
     layers.append((png('one-tape'), 0, 0, 0, length))
     for j, (a, b, _, _) in enumerate(caps):
-        layers.append((png(f'cap-{key}-{j}'), 0, 0, at(max(a, start)), min(length, at(b))))
+        layers.append((png(f'cap-{key}-{j}'), 0, 0, rel(max(a, start)), min(length, rel(b))))
     last = overlay_chain(chain, inputs, 'v0', layers, 2)
-    mascot(chain, inputs, last, 2 + len(layers), 'm')
-    chain.append(f'[m]fade=in:st=0:d={FADE},fade=out:st={length - FADE:.2f}:d={FADE}[out]')
+    chain.append(f'[{last}]split={len(segs)}' + ''.join(f'[p{k}]' for k in range(len(segs))))
+    total = 0.0
+    for k, (a, b, speed) in enumerate(segs):
+        chain.append(f'[p{k}]trim=start={rel(a):.3f}:end={rel(b):.3f},setpts=(PTS-STARTPTS)/{speed:.4f},fps=30[q{k}]')
+        total += (rel(b) - rel(a)) / speed
+    chain.append(''.join(f'[q{k}]' for k in range(len(segs))) + f'concat=n={len(segs)}:v=1:a=0[cc]')
+    mascot(chain, inputs, 'cc', 2 + len(layers), 'm')
+    chain.append(f'[m]fade=in:st=0:d={FADE},fade=out:st={total - FADE:.2f}:d={FADE}[out]')
     ffmpeg(*inputs, '-filter_complex', ';'.join(chain), '-map', '[out]', *ENCODE, out)
-    return length
+    return total
 
 
 def split(key, urls, bars, out):
@@ -339,11 +429,15 @@ def main():
         parts.append(p(name))
         print(f'{name}: {secs:.1f} s')
 
-    add('01-hunt_setup.mp4', single('hunt_setup', urls, p('01-hunt_setup.mp4')))
-    secs, starts = split('hunt', urls, bars, p('02-hunt.mp4')); add('02-hunt.mp4', secs, starts)
-    add('03-fix_setup.mp4', single('fix_setup', urls, p('03-fix_setup.mp4')))
-    secs, starts = split('fix', urls, bars, p('04-fix.mp4')); add('04-fix.mp4', secs, starts)
-    add('05-git.mp4', single('git', urls, p('05-git.mp4')))
+    n = 0
+    for key in [k for k in SINGLE if k not in ('hunt_setup', 'fix_setup', 'git')]:
+        n += 1
+        add(f'0{n}-{key}.mp4', single(key, urls, p(f'0{n}-{key}.mp4')))
+    add('11-hunt_setup.mp4', single('hunt_setup', urls, p('11-hunt_setup.mp4')))
+    secs, starts = split('hunt', urls, bars, p('12-hunt.mp4')); add('12-hunt.mp4', secs, starts)
+    add('13-fix_setup.mp4', single('fix_setup', urls, p('13-fix_setup.mp4')))
+    secs, starts = split('fix', urls, bars, p('14-fix.mp4')); add('14-fix.mp4', secs, starts)
+    add('15-git.mp4', single('git', urls, p('15-git.mp4')))
     for name in ('factory', 'end'):
         subprocess.run(['cp', os.path.join(P, name + '.mp4'), p(f'9-{name}.mp4')], check=True)
         add(f'9-{name}.mp4', cards[name][1], [t + 0.12 for t in cards[name][2]])

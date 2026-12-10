@@ -1,0 +1,12 @@
+Output "clips/skill.mp4"
+Source "tapes/setup.tape"
+Type "ls .claude/skills"
+Sleep 300ms
+Enter
+Sleep 1.2s
+Set TypingSpeed 30ms
+Type `claude -p --model haiku '/add-card show our opening hours, 07:00-13:00, on the home page. Answer your own questions with the answer you recommend, then file the card.'`
+Sleep 300ms
+Enter
+Wait+Line@300s /shop \$\s*$/
+Sleep 5s

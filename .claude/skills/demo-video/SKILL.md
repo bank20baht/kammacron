@@ -1,6 +1,6 @@
 ---
 name: demo-video
-description: Make (or remake) kammacron's "AI factory" demo video from the real app and a real terminal — a bug-hunting cron job files cards, a second cron job fixes them one a minute, shown side by side — in the approved look: the owner's Thai landscapes behind paper windows and captions, the owner's ลายฉลุ buffalo mascot as a jointed หนังตะลุง puppet in the corner like a vtuber, Thai captions and light music. Use when the user asks for a demo, intro or promo video of kammacron, or to update it after a new feature.
+description: Make (or remake) kammacron's "AI factory" demo video from the real app and a real terminal — a bug-hunting cron job files cards, a second cron job fixes them one a minute, shown side by side — or the install → set up → use journey that leads into it, in the approved look: the owner's Thai landscapes behind paper windows and captions, the owner's ลายฉลุ buffalo mascot as a jointed หนังตะลุง puppet in the corner like a vtuber, Thai captions and light music. Use when the user asks for a demo, intro or promo video of kammacron, or to update it after a new feature.
 ---
 
 # kammacron demo video ("AI factory")
@@ -37,6 +37,30 @@ app changes; change the story or the look only when asked.
 5. **Terminal**: `git log --oneline` and `git diff --stat` of the shop: the agent's real commits.
 6. **Paper conveyor card** (machines "Cron หาบัค" → belt → "Cron แก้บัค" → Done, the mascot
    in its corner) with the real numbers, then the **end card** (`bunx kammacron start`, kammacron.pages.dev).
+
+## The second story: install → set up → use (`compose.py journey`)
+
+Asked for on 2026-11-28 and made on 2026-12-10: the walkthrough (`apps/docs/.../start/walkthrough.mdx`)
+as a video, in the same look. `make.sh` records its scenes every time (about $0.01 more);
+`python3 scripts/compose.py journey` cuts `out/kammacron-journey.mp4`:
+
+1. **Terminal** `bunx kammacron start`: the real first start (it creates the database), the
+   banner, the sign-in link, Ctrl+C. `bin/bunx` sends `bunx kammacron` to this repo's code.
+2. **Welcome page** (`/welcome`): the tools found, **Add a project**: the shop's folder (the name
+   follows it), **Autopilot**, **Not now**, then the empty board.
+3. **Terminal** `claude mcp add --scope project … 'Bearer ${KAMMACRON_TOKEN}'` and `.mcp.json`.
+4. **Terminal** the shop's `add-card` skill (`kit/shop/.claude/skills/add-card`):
+   `claude -p --model haiku '/add-card …'` files one card. The wait is squeezed (`waits_short`).
+5. **Terminal** `cat CLAUDE.md`: work comes from the board, one card one commit.
+6. **The board** with that card, opened. Then the factory, cut shorter (the day chips
+   fast-forwarded, later fix runs at ~4 s), git, the conveyor card and the end card.
+
+- The terminal prompts are in English: a terminal draws Thai's leading vowels (เ ไ) a cell
+  apart. Captions stay Thai.
+- `claude`'s stderr is dropped in the tapes (a hidden shell function): it printed a warning
+  about the owner's sign-in.
+- What answering "yes" to the project's MCP server does is `shop/.claude/settings.local.json`
+  (`setup.sh`, kept out of git). Worker runs use `--setting-sources user` and ignore it.
 
 ## What the owner asked for (keep it so)
 
@@ -83,9 +107,10 @@ bun run --filter web build                                  # the server serves 
 .claude/skills/demo-video/kit/setup.sh "$SCRATCH/video"     # a work dir (your scratchpad)
 "$SCRATCH/video/make.sh"                                    # records: ~8 min, ~$0.05 of haiku
 python3 "$SCRATCH/video/scripts/compose.py"                 # -> out/kammacron-cron-agents.mp4
+python3 "$SCRATCH/video/scripts/compose.py" journey         # -> out/kammacron-journey.mp4
 ```
 
-- `make.sh` starts a **separate** kammacron (own data dir, port 7431, `DEMO_PORT` to change)
+- `make.sh` records both stories' scenes. It starts a **separate** kammacron (own data dir, port 7431, `DEMO_PORT` to change)
   and stops it at the end; the owner's own install (port 7420) is never touched. It turns each
   cron job off as soon as its runs are shown, so nothing keeps running or spending.
 - Run `make.sh` in the background; it waits for real minutes.
@@ -163,7 +188,8 @@ kit/scripts/paper.py    paper style: cards (factory, end, …), backdrops, tape,
                         where the mascot (docs/design/mascot.png) stands
 kit/scripts/music.py    the synthesised track and the pop
 kit/scripts/common.py   work dir, API, sign-in, visible cursor
-kit/tapes/              vhs: shell setup (template) and the git scene
+kit/tapes/              vhs templates (@WORK@, @PORT@): shell setup, start, connect, skill, rules, git
 kit/shop/               the demo site with five bugs (typo, missing alt, broken link,
-                        getElementByID, string total); CLAUDE.md.in becomes its CLAUDE.md
+                        getElementByID, string total); CLAUDE.md.in becomes its CLAUDE.md;
+                        .claude/skills/add-card turns an idea into a card
 ```

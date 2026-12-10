@@ -1,4 +1,14 @@
 # Baan Kanom
 
 A static site: index.html, menu.html and app.js. No build, no tests.
-Commit each change on main with a short message. Do not push (there is no remote).
+
+## Work comes from the kammacron board
+
+The board (MCP server `kammacron`, project `shop`) is the only list of what to do.
+
+- Work only from a card. No card yet? Make one with the `add-card` skill.
+- `move_card` to doing when you start. Anything else you notice becomes a new card.
+- `add_comment` with what changed, then `move_card` to done.
+- Unsure, or it is a product decision: `move_card` to review with the question.
+- One card, one commit on main: `fix: <what> (#<card>)`. Do not push (there is no remote).
+- A card tagged `human` is a person's: do not take it.

@@ -3,8 +3,11 @@ Records the web scenes of the "AI factory" demo against the real app, one video 
 writes when each moment happened (seconds from the scene's start), the URL the page showed, and
 the board's card counts over time to clips/marks.json.
 
-  python3 record.py hunt_setup hunt fix_setup fix
+  python3 record.py project            (then the terminal scenes file a card)
+  python3 record.py board hunt_setup hunt fix_setup fix
 
+- project: the welcome page, Add a project: the shop's folder, Autopilot, no first job yet
+- board: the board with the card the add-card skill filed, opened
 - hunt_setup / fix_setup: the Cron jobs page, a Claude cron job (`* * * * *`) is added
 - hunt / fix: the board (left) and Runs (right) side by side through that job's runs; the job is
   turned off when its runs are shown
@@ -159,6 +162,7 @@ def schedule_scene(b, name, job, first):
     s.click(wizard.get_by_role('button', name='Next'), 700)
     # step 3, When
     if first:
+        s.mark('days')
         # the alarm-clock way, once: Days and time, Tuesday and Thursday ("Runs on Tue and Thu")
         s.click(schedule_card(s.page, 'date'), 600)
         for day in (2, 4, 1):
@@ -176,6 +180,53 @@ def schedule_scene(b, name, job, first):
     s.click(wizard.get_by_role('button', name='Add cron job'), 600)
     s.mark('added')
     s.wait(1800)
+    s.done()
+
+
+SHOP = os.path.join(SP, 'shop')
+
+
+def project_scene(b):
+    """The welcome page (the tools it found), then Add a project: folder, what agents may do, no job yet."""
+    s = Scene(b, 'project')
+    s.go('/welcome')
+    # the tools on the PATH (claude, codex, git, bun): the first look after a start takes a moment
+    s.page.locator('baht-card baht-badge').nth(1).wait_for(timeout=20000)
+    s.wait(300)
+    s.mark('start')
+    s.wait(1600)
+    s.click(s.page.get_by_role('button', name='Add a project'), 900)
+    wizard = s.page.locator('web-project-wizard')
+    s.mark('folder')
+    # the name follows the folder: "shop"
+    s.type(field(wizard, 'repo_path'), SHOP, delay=12)
+    s.wait(900)
+    s.click(wizard.get_by_role('button', name='Next'), 700)
+    s.mark('access')
+    s.click(wizard.locator('label', has=s.page.locator('input[value="autopilot"]')).first, 900)
+    s.click(wizard.get_by_role('button', name='Next'), 700)
+    s.mark('first')
+    s.move_to(wizard.get_by_text('Not now', exact=True).first)
+    s.wait(1000)
+    s.click(wizard.get_by_role('button', name='Create project'), 600)
+    s.page.wait_for_url('**/board/**', timeout=15000)
+    s.mark('board')
+    s.wait(2200)
+    s.done()
+
+
+def board_scene(b):
+    """The board: the card the add-card skill filed from the terminal, opened."""
+    s = Scene(b, 'board')
+    s.go('/board/shop')
+    s.mark('start')
+    s.wait(1200)
+    title = api('GET', '/api/cards?project_id=1')[0]['title']
+    s.click(s.page.get_by_text(title).first, 900)
+    s.mark('open')
+    s.wait(3500)
+    s.page.keyboard.press('Escape')
+    s.wait(800)
     s.done()
 
 
@@ -277,7 +328,11 @@ def main():
             ctx.storage_state(path=STATE)
             ctx.close()
         for name in sys.argv[1:]:
-            if name == 'hunt_setup':
+            if name == 'project':
+                project_scene(b)
+            elif name == 'board':
+                board_scene(b)
+            elif name == 'hunt_setup':
                 schedule_scene(b, 'hunt_setup', HUNT, True)
             elif name == 'hunt':
                 split_scene(b, 'hunt', HUNT, 1, lambda: False)

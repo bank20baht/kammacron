@@ -1,0 +1,9 @@
+Output "clips/start.mp4"
+Source "tapes/setup.tape"
+Type "bunx kammacron start"
+Sleep 300ms
+Enter
+Wait+Screen@90s /signs you in/
+Sleep 3.5s
+Ctrl+C
+Sleep 1.5s

@@ -61,6 +61,15 @@ export const createScheduler = (
   /** Shutting down: nothing new starts. */
   let stopping = false
   /** Commands and URL checks going now, for Stop; how many of each schedule; and their promises. */
+  // Keep the final chunk briefly so followers can catch the last few lines after exit.
+  const finalTails = new Map<number, { text: string; offset: number }>()
+  const finished = (id: number, tail: { text: string; offset: number }) => {
+    if (finalTails.size >= 32) finalTails.delete(finalTails.keys().next().value ?? 0)
+    finalTails.set(id, tail)
+    setTimeout(() => {
+      finalTails.delete(id)
+    }, 15000).unref()
+  }
   const jobs: Jobs = new Map()
   const byProject = new Map<number, number>()
   const going = new Map<number, number>()
@@ -454,7 +463,7 @@ export const createScheduler = (
     if (!(await claimJob(env, schedule, started))) return
     byProject.set(project.id, (byProject.get(project.id) ?? 0) + 1)
     going.set(schedule.id, (going.get(schedule.id) ?? 0) + 1)
-    const job: Promise<void> = runJob(env, jobs, project, schedule, started)
+    const job: Promise<void> = runJob(env, jobs, project, schedule, started, finished)
       .catch(async (error: unknown) => {
         const message = (error instanceof Error ? error.message : String(error)).slice(0, 500)
         await env.db
@@ -649,6 +658,7 @@ export const createScheduler = (
       return true
     },
     /** Stop for a command or URL check: every time of that schedule going now. */
+    jobTail: (id: number) => jobs.get(id)?.tail() ?? finalTails.get(id) ?? null,
     stopJob: (id: number) => {
       const job = jobs.get(id)
       job?.stop()

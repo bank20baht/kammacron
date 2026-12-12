@@ -20,6 +20,7 @@ type JobProject = { id: number; name: string; repo_path: string | null }
 
 /** A job going now, as Stop and shutdown reach it. */
 type JobHandle = {
+  tail: () => { text: string; offset: number }
   scheduleId: number
   /** Ends the try going now (SIGTERM, then SIGKILL after 10 s) and gives up the retries. */
   stop: () => void
@@ -100,6 +101,7 @@ const commandOnce = async (
   env: WorkerEnv,
   schedule: Schedule,
   dir: string,
+  onChunk: (text: string) => void,
   hold: (running: { stop: () => void; kill: () => void }) => void,
 ): Promise<Attempt> => {
   const began = performance.now()
@@ -111,7 +113,7 @@ const commandOnce = async (
       env: await childEnv(env),
       timeoutMs: minutes * 60_000,
       secrets: [env.apiToken(), ...passedSecrets()].filter(Boolean),
-      onChunk: () => undefined,
+      onChunk,
     })
     hold(shell)
     const r = await shell.result
@@ -315,6 +317,7 @@ const pause = (ms: number, onStop: (wake: () => void) => void) =>
 
 /** What Stop reaches of a job: the try going now, and the wait before the next. */
 type Control = {
+  onChunk: (text: string) => void
   halted: boolean
   current: { stop: () => void; kill: () => void } | null
   wakePause: (() => void) | null
@@ -340,7 +343,7 @@ const tryJob = async (env: WorkerEnv, schedule: Schedule, dir: string, control: 
   for (let attempts = 1; ; attempts++) {
     const last =
       schedule.url === null
-        ? await commandOnce(env, schedule, dir, hold)
+        ? await commandOnce(env, schedule, dir, control.onChunk, hold)
         : await urlOnce(schedule, hold)
     control.current = null
     if (last.ok || halted() || attempts > schedule.retries) return { last, attempts }
@@ -425,6 +428,7 @@ export const runJob = async (
   project: JobProject,
   schedule: Schedule,
   started: Date,
+  onEnd?: (id: number, tail: { text: string; offset: number }) => void,
 ) => {
   const [time] = await env.db
     .insert(scheduleRuns)
@@ -432,13 +436,24 @@ export const runJob = async (
     .returning({ id: scheduleRuns.id })
   if (!time) throw new Error('expected a row back from the database')
 
-  const control: Control = { halted: false, current: null, wakePause: null }
+  let text = ''
+  let offset = 0
+  const onChunk = (chunk: string) => {
+    text = (text + chunk).slice(-16000)
+    offset += chunk.length
+  }
+  const control: Control = { onChunk, halted: false, current: null, wakePause: null }
   const end = (how: 'stop' | 'kill') => () => {
     control.halted = true
     control.current?.[how]()
     control.wakePause?.()
   }
-  jobs.set(time.id, { scheduleId: schedule.id, stop: end('stop'), kill: end('kill') })
+  jobs.set(time.id, {
+    tail: () => ({ text, offset }),
+    scheduleId: schedule.id,
+    stop: end('stop'),
+    kill: end('kill'),
+  })
 
   let tried = { last: NOT_TRIED, attempts: 0 }
   try {
@@ -449,6 +464,7 @@ export const runJob = async (
       last: { ...NOT_TRIED, output: `kammacron could not run it: ${messageOf(error)}` },
     }
   } finally {
+    if (offset) onEnd?.(time.id, { text, offset })
     jobs.delete(time.id)
   }
   const status = statusOf(tried.last, control.halted)

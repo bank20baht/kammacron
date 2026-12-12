@@ -98,3 +98,13 @@ test('terminal workflow uses the authenticated HTTP server', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 }, 30000)
+
+import { frame, completion } from '../src/cli/terminal'
+
+test('terminal fits compact and full boards and completes subcommands', () => {
+  const state = { column: 1, row: 0, details: false, quit: false }
+  const b = { project: 'Demo', cards: [] }
+  expect(frame(b, state, 48, 10)).toContain('> DOING')
+  expect(frame(b, state, 120, 10)).toContain('REVIEW')
+  for (const shell of ['bash', 'zsh', 'fish']) expect(completion(shell)).toContain('explain')
+})

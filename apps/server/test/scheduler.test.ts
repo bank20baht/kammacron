@@ -492,3 +492,20 @@ test('switching from annual to interval replaces the next date and rejects inval
     await t.close()
   }
 })
+
+test('followers read redacted live output and the final chunk', async () => {
+  const t = await testApp({ worker: true })
+  try {
+    const p = await project(t)
+    const job = await schedule(t, p.id, 'log', new Date(), 'echo begin; sleep 0.5; echo end')
+    const loop = must(t.ctx.scheduler)
+    await loop.tick()
+    await Bun.sleep(150)
+    const id = must((await timesOf(t, job.id))[0]).id
+    expect(loop.jobTail(id)?.text).toContain('begin')
+    await loop.idle()
+    expect(loop.jobTail(id)?.text).toContain('end')
+  } finally {
+    await t.close()
+  }
+})

@@ -44,17 +44,13 @@ export const runs = async (ctx: Context) => {
     print(v, { stopping: ref }, 'Stopping ' + ref, ref)
     return
   }
+  if (key === 'run logs') return logs(ctx, job, id)
   const row = job
     ? await request('get', 'jobs/:id', { id })
     : await request('get', 'runs/:id', { id })
   if (key === 'run retry') {
     await retry(ctx, ref, row)
     print(v, { retry: ref }, 'Requested retry for ' + ref, ref)
-    return
-  }
-  if (key === 'run logs') {
-    const lines = 'events' in row ? row.events.map((e) => e.summary) : [row.output ?? '']
-    print(v, lines, lines.map(clean).join('\n'), lines.map(clean).join('\n'))
     return
   }
   print(v, row, undefined, ref)
@@ -80,3 +76,45 @@ const retry = async (
     await request('post', 'projects/:id/run-now', { id: row.project_id })
   } else return usage('This run has no schedule or card')
 }
+
+const logs = async (ctx: Context, job: boolean, id: number) => {
+  const { values: v, request } = ctx
+  let cursor = 0
+  for (;;) {
+    const row = job
+      ? await request('get', 'jobs/:id', { id })
+      : await request('get', 'runs/:id', { id, query: { after: cursor } })
+    const batch = 'events' in row ? agentOutput(row.events, cursor) : jobOutput(row, cursor)
+    if (batch.text || !v.follow) {
+      if (v.json) console.log(JSON.stringify({ text: batch.text, status: row.status }))
+      else process.stdout.write(batch.text.split('\n').map(clean).join('\n'))
+    }
+    cursor = batch.cursor
+    if (batch.more) continue
+    if (!v.follow || row.status !== 'running') return
+    await Bun.sleep(500)
+  }
+}
+
+const jobOutput = (
+  row: { output: string | null; live: { text: string; offset: number } | null },
+  cursor: number,
+) => {
+  const tail = row.live
+  if (!tail)
+    return { cursor, text: cursor === 0 && row.output ? row.output + '\n' : '', more: false }
+  const start = tail.offset - tail.text.length
+  return {
+    cursor: tail.offset,
+    text:
+      (cursor < start ? '[earlier output omitted]\n' : '') +
+      tail.text.slice(Math.max(0, cursor - start)),
+    more: false,
+  }
+}
+
+const agentOutput = (events: { summary: string; seq: number }[], cursor: number) => ({
+  text: events.map((event) => event.summary).join('\n') + (events.length ? '\n' : ''),
+  cursor: events.at(-1)?.seq ?? cursor,
+  more: events.length === 200,
+})

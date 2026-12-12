@@ -21,7 +21,14 @@ export const runRoutes = (ctx: AppContext) =>
         limit: t.Optional(t.Numeric({ minimum: 1, maximum: 200 })),
       }),
     })
-    .get('/jobs/:id', ({ params }) => jobById(ctx.db, Number(params.id)), { params: idParams() })
+    .get(
+      '/jobs/:id',
+      async ({ params }) => ({
+        ...(await jobById(ctx.db, Number(params.id))),
+        live: ctx.scheduler?.jobTail(Number(params.id)) ?? null,
+      }),
+      { params: idParams() },
+    )
     .post(
       '/jobs/:id/stop',
       ({ params, status }) =>

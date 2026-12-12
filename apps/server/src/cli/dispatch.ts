@@ -1,6 +1,7 @@
 import { stat } from 'node:fs/promises'
 import { serviceInstalled } from '../service'
 import { connect } from './client'
+import { terminal, completion } from './terminal'
 import { cards } from './cards'
 import { numberOf, projects, projectOf, type Context } from './context'
 import { cron, explain } from './cron'
@@ -50,6 +51,10 @@ const worker = async (ctx: Context) => {
 }
 export const dispatch = async (input: Args, dataDir: string) => {
   const { key, values: v } = input
+  if (key === 'completion') {
+    console.log(completion(input.args[0]))
+    return
+  }
   if (key === 'cron explain') {
     explain(input)
     return
@@ -60,6 +65,7 @@ export const dispatch = async (input: Args, dataDir: string) => {
   if (['plan', 'apply', 'export'].includes(key)) return configuration(ctx)
   if (key === 'doctor') return doctor(ctx)
   if (group === 'project' || group === 'init') return projects(ctx)
+  if (key === 'tui' || v.watch) return terminal(ctx)
   if (group === 'card' || group === 'board') return cards(ctx)
   if (group === 'run' || key === 'stop' || key === 'cron history') return runs(ctx)
   if (group === 'cron') return cron(ctx)

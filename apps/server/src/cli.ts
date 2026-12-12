@@ -33,7 +33,9 @@ Usage: kammacron <command> [options]
   init [slug]         link this directory to a project
   project             add, list, show, use or archive projects
   card                add, list, move, assign, comment and manage dependencies
-  board               view the project's Kanban board
+  board [--watch]     view the project's Kanban board
+  tui                 interactive board and card details
+  completion          generate bash, zsh or fish completion
   cron                schedule, explain, run and inspect jobs
   run                 list, show, log, stop or retry executions
   worker              status, limits, pause, resume, enable, disable, run-now

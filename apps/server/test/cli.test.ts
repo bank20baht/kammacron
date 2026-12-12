@@ -28,3 +28,18 @@ test('help never executes a command and typos fail', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+import { parse, helpFor } from '../src/cli/args'
+import { table } from '../src/cli/output'
+test('help, argument errors and safe output', () => {
+  expect(helpFor('start')).toContain('--no-worker')
+  expect(parse(['status', '--json']).values.json).toBe(true)
+  expect(() => parse(['status', '--host', 'localhost'])).toThrow('Unexpected')
+  expect(() => parse(['status', 'extra'])).toThrow('Usage')
+  expect(
+    table([
+      ['ID', 'Name'],
+      [1, 'a\nb'],
+    ]),
+  ).toContain('a b')
+})

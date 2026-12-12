@@ -1,0 +1,89 @@
+import type { App } from '../app'
+import { identityProof } from '../auth'
+import { newToken, readSecrets, sameSecret, secretsPath } from '../secrets'
+import { clientHost, readLock, type ServerLock } from '../server'
+import { CliError } from './errors'
+
+export const urlOf = (lock: ServerLock) => `http://${clientHost(lock.host)}:${String(lock.port)}`
+export const proves = async (url: string, token: string) => {
+  const nonce = newToken()
+  const proof = await fetch(`${url}/api/identity?nonce=${nonce}`, {
+    redirect: 'error',
+    signal: AbortSignal.timeout(5000),
+  })
+    .then(async (r) => ((await r.json()) as { proof?: string }).proof)
+    .catch(() => undefined)
+  return typeof proof === 'string' && sameSecret(proof, identityProof(token, nonce))
+}
+
+type Routes = App['~Routes']['api']
+type Wire<T> = T extends Date ? string : T extends object ? { [K in keyof T]: Wire<T[K]> } : T
+type ResolvePath<T, P extends string> = P extends `${infer K}/${infer Tail}`
+  ? ResolvePath<T[K & keyof T], Tail>
+  : T[P & keyof T]
+type Endpoint<P extends string, M extends string> = ResolvePath<Routes, `${P}/${M}`>
+type Result<T> = T extends { response: { 200: infer Value } } ? Wire<Value> : never
+type Input<T> = T extends { body: infer Body } ? Body : never
+type Params<T> = T extends { query: infer Q } ? Q : never
+
+const exitCode = (status: number) => {
+  if (status === 401 || status === 403) return 5
+  if (status === 404) return 4
+  if (status === 409) return 6
+  if (status === 400 || status === 422) return 2
+  return 1
+}
+
+/** Verify the listener before sending a credential, including after a restart during --watch. */
+export const connect = async (dataDir: string) => {
+  const lock = await readLock(dataDir)
+  if (!lock)
+    throw new CliError(
+      3,
+      `kammacron is not running (data dir ${dataDir}). Run kammacron start or setup`,
+    )
+  const secrets = await readSecrets(secretsPath(dataDir))
+  if (!secrets) throw new CliError(5, 'No local credentials in ' + dataDir)
+  const url = urlOf(lock)
+  const token = secrets.api_token
+  const request = async <P extends string, M extends 'get' | 'post' | 'patch' | 'delete'>(
+    method: M,
+    path: P,
+    options: {
+      id?: number
+      body?: Input<Endpoint<P, M>>
+      query?: Params<Endpoint<P, M>>
+      requestKey?: string
+    } = {},
+  ): Promise<Result<Endpoint<P, M>>> => {
+    if (!(await proves(url, token)))
+      throw new CliError(5, 'Could not verify the kammacron server at ' + url)
+    const target = new URL('/api/' + path.replace(':id', String(options.id)), url)
+    for (const [k, v] of Object.entries(options.query ?? {}))
+      if (typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean')
+        target.searchParams.set(k, String(v))
+    const response = await fetch(target, {
+      method: method.toUpperCase(),
+      redirect: 'error',
+      signal: AbortSignal.timeout(30000),
+      headers: {
+        authorization: 'Bearer ' + token,
+        ...(options.requestKey ? { 'idempotency-key': options.requestKey } : {}),
+        ...(options.body ? { 'content-type': 'application/json' } : {}),
+      },
+      ...(options.body ? { body: JSON.stringify(options.body) } : {}),
+    }).catch(() => {
+      throw new CliError(3, 'Could not reach ' + url)
+    })
+    if (!response.ok) {
+      const error = (await response.json().catch(() => null)) as { message?: string } | null
+      throw new CliError(
+        exitCode(response.status),
+        error?.message ?? `${path} failed (HTTP ${String(response.status)})`,
+      )
+    }
+    return response.json() as Promise<Result<Endpoint<P, M>>>
+  }
+  return { request, lock, token, url }
+}
+export type Client = Awaited<ReturnType<typeof connect>>

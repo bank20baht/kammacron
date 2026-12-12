@@ -12,9 +12,9 @@ import { statusService } from '../services/status'
 export const statusRoutes = (ctx: AppContext) =>
   new Elysia()
     .use(liveMacro(ctx.live))
-    .get('/status', () => runService(statusService.overview(ctx.db)), {
+    .get('/status', () => runService(statusService.overview(ctx.db, ctx.scheduler !== null)), {
       live: liveRoute(ctx.live, {
-        topics: () => ['settings', 'runs', 'cards', 'projects', 'alerts'],
+        topics: () => ['settings', 'schedule_runs', 'runs', 'cards', 'projects', 'alerts'],
       }),
       detail: {
         operationId: 'get_status',

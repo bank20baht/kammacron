@@ -176,8 +176,17 @@ export const scheduleService = {
           .set({
             ...patch,
             // another time, zone or window: its next time is read again
-            ...('cron' in patch || 'timezone' in patch || 'random_minutes' in patch
-              ? firstRun({ ...current, ...patch })
+            ...('interval_minutes' in patch ||
+            'cron' in patch ||
+            'timezone' in patch ||
+            'random_minutes' in patch
+              ? patch.cron === null || (patch.cron === undefined && !current.cron)
+                ? {
+                    next_run_at: new Date(
+                      Date.now() + (patch.interval_minutes ?? current.interval_minutes) * 60000,
+                    ),
+                  }
+                : firstRun({ ...current, ...patch })
               : {}),
           })
           .where(eq(schedules.id, id))

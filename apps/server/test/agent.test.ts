@@ -466,6 +466,18 @@ describe('agent schedules', () => {
     expect(run?.summary).toContain('NOT_YOUR_CARD')
   })
 
+  test('a disconnected agent releases its claim and pause prevents the second schedule', async () => {
+    const mine = await card('work', ['auto-pilot'])
+    await schedule({})
+    await schedule({ name: 'second' })
+    t.ctx.worker.notify = async () => {
+      await t.json('PATCH', '/api/settings', { paused: true })
+    }
+    await fire('take-crash')
+    expect(await listRuns(t.ctx.db, { project_id: projectId })).toHaveLength(1)
+    expect(await getCard(t.ctx.db, mine.id)).toMatchObject({ status: 'todo', claimed_by_run: null })
+  })
+
   test('a failed run is recorded as failed, with what Codex said', async () => {
     await schedule({})
     await fire('fail')

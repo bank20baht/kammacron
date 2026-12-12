@@ -13,6 +13,7 @@ import { cleanUp } from '../services/retention'
 import { claudeLimits, quotaHeld, resumeAt } from '../services/limits'
 import { getSettings } from '../services/settings'
 import { claudeHeld, type WorkerEnv } from './env'
+import { releaseRunClaims } from './handoff'
 import { runAgentSchedule } from './agent'
 import { claimJob, JOB_RUNNING, runJob, skipJob, type Jobs } from './jobs'
 import { needsClaude, runCard } from './runner'
@@ -76,7 +77,7 @@ export const createScheduler = (
       const runId = card.claimed_by_run
       if (runId !== null && live.has(runId)) continue
       // a card a person moved to doing (no run) is theirs, unless it sat there past the stale time
-      if (runId === null && card.updated_at > cutoff) continue
+      if (runId === null && (card.human || card.updated_at > cutoff)) continue
       const staleCount = card.stale_count + 1
       await env.db.update(cards).set({ stale_count: staleCount }).where(eq(cards.id, card.id))
       if (runId !== null)
@@ -203,8 +204,16 @@ export const createScheduler = (
       .orderBy(sql`${schedules.next_run_at} asc nulls first`, asc(schedules.id))
     let opened = false
     if (due.length === 0 || !project.repo_path) return opened
-    for (const schedule of due) {
-      if (stopping) return opened
+    for (const candidate of due) {
+      if (stopping || (await getSettings(env.db)).paused) return opened
+      const fresh = await getProject(env.db, project.id)
+      if (!schedulable(fresh)) return opened
+      const [schedule] = await env.db
+        .select()
+        .from(schedules)
+        .where(and(eq(schedules.id, candidate.id), inRound))
+      if (!schedule?.enabled || (schedule.next_run_at && schedule.next_run_at > new Date()))
+        continue
       const started = new Date()
       // the next time first: a run that takes long does not make the next tick start it again
       await env.db
@@ -214,7 +223,7 @@ export const createScheduler = (
           next_run_at: nextScheduleRun(schedule, started, schedule.next_run_at),
         })
         .where(eq(schedules.id, schedule.id))
-      const done = await runSchedule(project, schedule)
+      const done = await runSchedule(fresh, schedule)
       if (schedule.playbook && done.last_card_id !== null) opened = true
       await env.db.update(schedules).set(done).where(eq(schedules.id, schedule.id))
     }
@@ -490,6 +499,7 @@ export const createScheduler = (
         nextWake = Math.min(nextWake, at)
         continue
       }
+      if ((await getSettings(env.db)).paused) break
       const running = going.get(schedule.id) ?? 0
       if (running > 0 && schedule.overlap === 'queue') continue
       if (running > 0 && schedule.overlap === 'skip') await skipJob(env, schedule)
@@ -553,12 +563,13 @@ export const createScheduler = (
         .update(schedules)
         .set({ last_result: 'stale' })
         .where(eq(schedules.last_result, JOB_RUNNING))
-      for (const gone of await markInterruptedRuns(env.db)) {
-        if (gone.card_id === null) continue
-        const [card] = await env.db.select().from(cards).where(eq(cards.id, gone.card_id))
-        if (card?.status === 'doing' && card.claimed_by_run === gone.id)
-          await moveCard(env.db, card.id, { status: 'todo' })
-      }
+      await markInterruptedRuns(env.db)
+      // Including agent runs with no direct card and crashes just after the run ended.
+      const orphaned = await env.db
+        .selectDistinct({ id: cards.claimed_by_run })
+        .from(cards)
+        .where(and(isNotNull(cards.claimed_by_run), eq(cards.status, 'doing')))
+      for (const { id } of orphaned) if (id !== null) await releaseRunClaims(env.db, id)
       started = true
       unlisten = listenForChanges?.(wake)
       housekeepingTimer = setInterval(runHousekeeping, HOUSEKEEPING_MINUTES * 60_000)

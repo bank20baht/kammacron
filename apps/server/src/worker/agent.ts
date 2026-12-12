@@ -13,7 +13,7 @@ import { getSettings } from '../services/settings'
 import { spawnClaude, type AgentSpawn, type ClaudeResult } from './claude'
 import { spawnCodex } from './codex'
 import { agentHeld, childEnv, holdAgent, type WorkerEnv } from './env'
-import { handBack, handoverNote, headOf } from './handoff'
+import { handBack, handoverNote, releaseRunClaims, headOf } from './handoff'
 import { resetFromText } from './limit-text'
 import { agentPrompt, agentRules } from './prompt'
 import {
@@ -216,6 +216,7 @@ export const runAgentSchedule = async (
   const ran = held ? null : await runAs(env, project, schedule, first, dir, null)
   if (ran && !outOfAgent(ran.errorKind)) return ran
   if (!other) return ran ?? { run: null, result: `waits: ${String(held)}` }
+  if ((await getSettings(env.db)).paused) return ran ?? { run: null, result: 'paused' }
   const otherHeld = await heldFor(env, other)
   if (otherHeld) return ran ?? { run: null, result: `waits: ${String(held)}; ${otherHeld}` }
   const why = agentHeld(env, first) ?? held ?? `${NAMES[first]} could not run`
@@ -340,6 +341,7 @@ const runAs = async (
     return { run, result: `run ${String(run.id)} failed`, errorKind: 'crash' }
   } finally {
     env.runTokens.delete(token)
+    await releaseRunClaims(env.db, run.id)
     if (agent === 'claude') await rm(mcpConfigPath(env, project), { force: true })
   }
 }

@@ -68,7 +68,10 @@ switch (scenario) {
   case 'echo':
     out({ type: DONE_ITEM, item: { type: 'agent_message', text: prompt } })
     break
+  case 'take-crash':
   case 'fail':
+    if (scenario === 'take-crash' && listed)
+      await tool('move_card', { id: listed, status: 'doing' })
     out({ type: 'turn.failed', error: { message: 'stream disconnected' } })
     process.exit(1)
     break

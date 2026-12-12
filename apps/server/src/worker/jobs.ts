@@ -1,5 +1,6 @@
 import { and, desc, eq, like } from 'drizzle-orm'
 
+import type { Executor } from '../db'
 import { cards, comments, scheduleRuns, schedules } from '../db/schema'
 import { addComment, createCards, moveCard } from '../services/cards'
 import { nextScheduleRun } from '../services/cron'
@@ -203,9 +204,10 @@ const failureLine = (schedule: Schedule, last: Attempt) => {
 }
 
 /** The card a schedule opened last, while it is still open. */
-const openCard = async (env: WorkerEnv, cardId: number | null) => {
+type Settlement = { db: Executor; notify: (title: string, message: string) => void }
+const openCard = async (env: Settlement, cardId: number | null) => {
   if (cardId === null) return null
-  const [card] = await env.db.select().from(cards).where(eq(cards.id, cardId))
+  const [card] = await env.db.select().from(cards).where(eq(cards.id, cardId)).for('update')
   return card && card.status !== 'done' && !card.archived ? card : null
 }
 
@@ -217,7 +219,7 @@ const minute = () => new Date().toISOString().slice(0, 16)
  * which on a job every minute was 1440 comments a day. The card it is said on.
  */
 const failing = async (
-  env: WorkerEnv,
+  env: Settlement,
   project: JobProject,
   schedule: Schedule,
   last: Attempt,
@@ -257,7 +259,7 @@ const failing = async (
   if (!created) return null
   await addComment(env.db, created.id, { author: WORKER, body: printed })
   // once, when it starts failing; and without the output, which may hold anything
-  await env.notify(
+  env.notify(
     `${schedule.name} fails`,
     `${project.name}: card #${String(created.id)}, ${resultText(schedule, 'failed', last)}`,
   )
@@ -269,7 +271,7 @@ const failing = async (
  * To do, not a person's) is done; one being worked or reviewed stays where it is.
  */
 const recovered = async (
-  env: WorkerEnv,
+  env: Settlement,
   project: JobProject,
   schedule: Schedule,
   streak: number,
@@ -287,7 +289,7 @@ const recovered = async (
       cardId = null
     }
   }
-  await env.notify(`${schedule.name} passes again`, `${project.name}: after ${times}`)
+  env.notify(`${schedule.name} passes again`, `${project.name}: after ${times}`)
   return cardId
 }
 
@@ -354,22 +356,38 @@ const settle = async (
   status: RunStatus,
   last: Attempt,
 ) => {
-  // read again: it may have been changed, or removed, while this went
-  const [fresh] = await env.db.select().from(schedules).where(eq(schedules.id, scheduleId))
-  if (!fresh) return
-  const said = { last_exit_code: last.exitCode, last_result: resultText(fresh, status, last) }
-  if (status === 'stopped') {
-    await env.db.update(schedules).set(said).where(eq(schedules.id, fresh.id))
-    return
-  }
-  const streak = last.ok ? 0 : fresh.fail_streak + 1
-  let cardId = fresh.last_card_id
-  if (!last.ok) cardId = await failing(env, project, fresh, last, streak)
-  else if (fresh.fail_streak > 0) cardId = await recovered(env, project, fresh, fresh.fail_streak)
-  await env.db
-    .update(schedules)
-    .set({ ...said, fail_streak: streak, last_card_id: cardId })
-    .where(eq(schedules.id, fresh.id))
+  // Serialize by completion, keeping slow notifications outside the row lock.
+  const pending: [string, string][] = []
+  await env.db.transaction(async (db) => {
+    const context: Settlement = {
+      db,
+      notify: (title, message) => {
+        pending.push([title, message])
+      },
+    }
+    // read again: it may have been changed, or removed, while this went
+    const [fresh] = await db
+      .select()
+      .from(schedules)
+      .where(eq(schedules.id, scheduleId))
+      .for('update')
+    if (!fresh) return
+    const said = { last_exit_code: last.exitCode, last_result: resultText(fresh, status, last) }
+    if (status === 'stopped') {
+      await db.update(schedules).set(said).where(eq(schedules.id, fresh.id))
+      return
+    }
+    const streak = last.ok ? 0 : fresh.fail_streak + 1
+    let cardId = fresh.last_card_id
+    if (!last.ok) cardId = await failing(context, project, fresh, last, streak)
+    else if (fresh.fail_streak > 0)
+      cardId = await recovered(context, project, fresh, fresh.fail_streak)
+    await db
+      .update(schedules)
+      .set({ ...said, fail_streak: streak, last_card_id: cardId })
+      .where(eq(schedules.id, fresh.id))
+  })
+  for (const [title, message] of pending) await env.notify(title, message)
 }
 
 /**

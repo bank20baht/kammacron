@@ -444,3 +444,51 @@ test('a URL job passes on the status expected and keeps how long the answer took
     await t.close()
   }
 })
+
+test('concurrent failures share the card, streak and notification', async () => {
+  const t = await testApp({ worker: true })
+  try {
+    const { id } = await project(t)
+    const job = await schedule(t, id, 'parallel', new Date(), 'sleep 0.1; exit 2')
+    await t.ctx.db.update(schedules).set({ overlap: 'parallel' }).where(eq(schedules.id, job.id))
+    let notified = 0
+    t.ctx.worker.notify = async () => {
+      notified++
+      await Bun.sleep(300)
+    }
+    const loop = must(t.ctx.scheduler)
+    await loop.tick()
+    await t.json('POST', '/api/schedules/' + String(job.id) + '/run-now')
+    await loop.tick()
+    await loop.idle()
+    expect(await timesOf(t, job.id)).toHaveLength(2)
+    expect(await t.ctx.db.select().from(cards)).toHaveLength(1)
+    expect((await t.ctx.db.select().from(schedules))[0]?.fail_streak).toBe(2)
+    expect(notified).toBe(1)
+  } finally {
+    await t.close()
+  }
+})
+
+test('switching from annual to interval replaces the next date and rejects invalid cron syntax', async () => {
+  const t = await testApp()
+  try {
+    const { id } = await project(t)
+    const path = '/api/projects/' + String(id) + '/schedules'
+    for (const cron of ['*/5/7 * * * *', '1-5-9 * * * *']) {
+      expect((await t.call('POST', path, { name: 'test', command: 'true', cron })).status).toBe(422)
+    }
+    const job = await t.json<{ id: number }>('POST', path, {
+      name: 'test',
+      command: 'true',
+      cron: '@yearly',
+    })
+    const row = await t.json<{ next_run_at: string }>('PATCH', '/api/schedules/' + String(job.id), {
+      cron: null,
+      interval_minutes: 5,
+    })
+    expect(Math.abs(Date.parse(row.next_run_at) - Date.now() - 300000)).toBeLessThan(5000)
+  } finally {
+    await t.close()
+  }
+})

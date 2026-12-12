@@ -3,7 +3,7 @@ import { Effect } from 'effect'
 
 import type { AppContext } from '../context'
 import type { Executor } from '../db'
-import { cards, projects, runs, schedules, type QuotaSettings } from '../db/schema'
+import { cards, projects, runs, scheduleRuns, schedules, type QuotaSettings } from '../db/schema'
 import { childEnv } from '../worker/env'
 import { hasCli } from './agents'
 import { alertService } from './alerts'
@@ -12,7 +12,7 @@ import { runLabels } from './runs'
 import { getSettings } from './settings'
 
 export const statusService = {
-  overview: (db: Executor) =>
+  overview: (db: Executor, workerEnabled: boolean) =>
     Effect.gen(function* () {
       const settings = yield* Effect.promise(() => getSettings(db))
       const [review] = yield* Effect.promise(async () =>
@@ -44,6 +44,20 @@ export const statusService = {
       )
       const unread = yield* alertService.unreadCount(db)
       return {
+        worker_enabled: workerEnabled,
+        jobs: yield* Effect.promise(async () =>
+          db
+            .select({
+              id: scheduleRuns.id,
+              schedule_id: schedules.id,
+              name: schedules.name,
+              project_id: schedules.project_id,
+              started_at: scheduleRuns.started_at,
+            })
+            .from(scheduleRuns)
+            .innerJoin(schedules, eq(schedules.id, scheduleRuns.schedule_id))
+            .where(eq(scheduleRuns.status, 'running')),
+        ),
         paused: settings.paused,
         running,
         review: review?.n ?? 0,

@@ -1,6 +1,16 @@
-import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  readFile,
+  rm,
+  writeFile,
+  mkdtemp,
+  readdir,
+  rename,
+  rmdir,
+} from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { buildApp } from './app'
@@ -22,7 +32,7 @@ export type ServerOptions = {
 export const DEFAULT_PORT = 7420
 
 export const resolveDataDir = (dataDir?: string) =>
-  dataDir ?? process.env['KAMMACRON_DATA_DIR'] ?? join(homedir(), '.kammacron')
+  resolve(dataDir ?? process.env['KAMMACRON_DATA_DIR'] ?? join(homedir(), '.kammacron'))
 
 /** `<data>/server.json`: who holds the data dir, so a second process (and the CLI) can tell. */
 export type ServerLock = {
@@ -100,61 +110,106 @@ export const startServer = async (options: ServerOptions = {}) => {
       `${dataDir} is in use by kammacron pid ${String(held.pid)} on port ${String(held.port)}`,
     )
 
+  const release = await reserve(dataDir)
+  try {
+    return await listen(options, dataDir, host, port, release)
+  } catch (error) {
+    await release()
+    throw error
+  }
+}
+
+// Publishing a nonempty directory by rename is atomic on macOS and Linux.
+// A stale owner can only unlink its own unique marker, even with concurrent restarts.
+const reserve = async (dataDir: string) => {
+  const lock = join(dataDir, '.owner')
+  const temp = await mkdtemp(join(dataDir, '.starting-'))
+  const marker = String(process.pid) + '-' + crypto.randomUUID()
+  await writeFile(join(temp, marker), '')
+  try {
+    const [old] = await readdir(lock).catch(() => [])
+    if (old && !isAlive(Number(old.split('-')[0]))) {
+      await rm(join(lock, old), { force: true })
+    }
+    await rename(temp, lock)
+  } catch {
+    await rm(temp, { recursive: true, force: true })
+    throw new Error(dataDir + ' is in use or cannot be locked')
+  }
+  return async () => {
+    await rm(join(lock, marker), { force: true })
+    await rmdir(lock).catch(() => undefined)
+  }
+}
+
+const listen = async (
+  options: ServerOptions,
+  dataDir: string,
+  host: string,
+  port: number,
+  release: () => Promise<void>,
+) => {
   // DATABASE_URL: Postgres; otherwise PGlite in the data dir
   const url = options.databaseUrl ?? process.env['DATABASE_URL']
   const database = url ? await openPostgres(url) : await openDatabase(join(dataDir, 'db'))
-  const listening: { port?: number } = {} // filled once listening
-  const ctx = await buildContext({
-    database,
-    dataDir,
-    worker: options.worker,
-    webDir: await findWebDir(options.webDir),
-    serverUrl: () => `http://${clientHost(host)}:${String(listening.port ?? port)}`,
-    bindHost: new URL(`http://${clientHost(host)}`).hostname,
-  })
+  try {
+    const listening: { port?: number } = {} // filled once listening
+    const ctx = await buildContext({
+      database,
+      dataDir,
+      worker: options.worker,
+      webDir: await findWebDir(options.webDir),
+      serverUrl: () => `http://${clientHost(host)}:${String(listening.port ?? port)}`,
+      bindHost: new URL(`http://${clientHost(host)}`).hostname,
+    })
 
-  // the largest honest request is a 10 MB image as base64; anyone can send a body
-  const app = buildApp(ctx).listen({
-    hostname: host,
-    port,
-    // Elysia turns it on: a second kammacron would share the port and get some of the requests
-    reusePort: false,
-    maxRequestBodySize: 20 * 1024 * 1024,
-  })
-  const actualPort = app.server?.port ?? port
-  listening.port = actualPort
-  await ctx.scheduler?.start()
-  const lock: ServerLock = {
-    pid: process.pid,
-    host,
-    port: actualPort,
-    started_at: new Date().toISOString(),
-  }
-  await writeFile(lockPath(dataDir), JSON.stringify(lock), { mode: 0o600 })
+    // the largest honest request is a 10 MB image as base64; anyone can send a body
+    const app = buildApp(ctx).listen({
+      hostname: host,
+      port,
+      // Elysia turns it on: a second kammacron would share the port and get some of the requests
+      reusePort: false,
+      maxRequestBodySize: 20 * 1024 * 1024,
+    })
+    const actualPort = app.server?.port ?? port
+    listening.port = actualPort
+    await ctx.scheduler?.start()
+    const lock: ServerLock = {
+      pid: process.pid,
+      host,
+      port: actualPort,
+      started_at: new Date().toISOString(),
+    }
+    await writeFile(lockPath(dataDir), JSON.stringify(lock), { mode: 0o600 })
 
-  return {
-    ctx,
-    url: `http://${clientHost(host)}:${String(actualPort)}`,
-    /**
-     * In order, each step guarded so one failing cannot keep the rest (and the lock) from going:
-     * runs stop, then HTTP with its open live streams, then the hub, then the database.
-     */
-    stop: async () => {
-      const quietly = async (step: () => unknown) => {
-        try {
-          await step()
-        } catch {
-          // shutting down: nothing left to tell
+    return {
+      ctx,
+      url: `http://${clientHost(host)}:${String(actualPort)}`,
+      /**
+       * In order, each step guarded so one failing cannot keep the rest (and the lock) from going:
+       * runs stop, then HTTP with its open live streams, then the hub, then the database.
+       */
+      stop: async () => {
+        const quietly = async (step: () => unknown) => {
+          try {
+            await step()
+          } catch {
+            // shutting down: nothing left to tell
+          }
         }
-      }
-      await quietly(() => ctx.scheduler?.stop())
-      await quietly(() => app.stop(true))
-      await quietly(() => {
-        ctx.live.close()
-      })
-      await Bun.sleep(100) // a live run that was mid-query sees the hub closed before the DB goes
-      await quietly(() => database.close())
-      await rm(lockPath(dataDir), { force: true })
-    },
+        await quietly(() => ctx.scheduler?.stop())
+        await quietly(() => app.stop(true))
+        await quietly(() => {
+          ctx.live.close()
+        })
+        await Bun.sleep(100) // a live run that was mid-query sees the hub closed before the DB goes
+        await quietly(() => database.close())
+        await rm(lockPath(dataDir), { force: true })
+        await release()
+      },
+    }
+  } catch (error) {
+    await database.close()
+    throw error
   }
 }

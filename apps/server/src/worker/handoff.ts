@@ -1,5 +1,6 @@
 import { and, desc, eq } from 'drizzle-orm'
 
+import type { Executor } from '../db'
 import { cards, runEvents, type Agent } from '../db/schema'
 import { addComment, moveCard } from '../services/cards'
 import type { WorkerEnv } from './env'
@@ -97,9 +98,26 @@ export const handBack = async (
   const ids = held.map((c) => c.id).filter((id) => !cardIds || cardIds.includes(id))
   if (ids.length === 0) return []
   const body = await note()
-  for (const id of ids) {
-    await addComment(env.db, id, { author: 'claude-worker', body, run_id: runId })
-    await moveCard(env.db, id, { status: 'todo' })
-  }
+  await releaseRunClaims(env.db, runId, body, ids)
   return ids
 }
+
+/** Lock and recheck ownership after any slow handover work. */
+export const releaseRunClaims = (
+  db: Executor,
+  runId: number,
+  body?: string,
+  ids?: readonly number[],
+) =>
+  db.transaction(async (tx) => {
+    const held = await tx
+      .select({ id: cards.id })
+      .from(cards)
+      .where(and(eq(cards.claimed_by_run, runId), eq(cards.status, 'doing')))
+      .for('update')
+    for (const { id } of held) {
+      if (ids && !ids.includes(id)) continue
+      if (body) await addComment(tx, id, { author: 'claude-worker', body, run_id: runId })
+      await moveCard(tx, id, { status: 'todo' })
+    }
+  })

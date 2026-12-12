@@ -45,18 +45,31 @@ Usage: kammacron <command> [options]
   version             the installed version
 `
 
-const { values, positionals } = parseArgs({
-  args: Bun.argv.slice(2),
-  allowPositionals: true,
-  options: {
-    port: { type: 'string' },
-    host: { type: 'string' },
-    'data-dir': { type: 'string' },
-    'no-worker': { type: 'boolean' },
-    help: { type: 'boolean', short: 'h' },
-  },
-})
-const command = positionals[0] ?? (values.help ? 'help' : 'help')
+const parse = () =>
+  parseArgs({
+    args: Bun.argv.slice(2),
+    allowPositionals: true,
+    options: {
+      port: { type: 'string' },
+      host: { type: 'string' },
+      'data-dir': { type: 'string' },
+      'no-worker': { type: 'boolean' },
+      help: { type: 'boolean', short: 'h' },
+    },
+  })
+const { values, positionals } = (() => {
+  try {
+    return parse()
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exit(2)
+  }
+})()
+const command = values.help ? 'help' : (positionals[0] ?? 'help')
+if (!values.help && positionals.length > 1) {
+  console.error('Unexpected argument', positionals[1])
+  process.exit(2)
+}
 const dataDir = resolveDataDir(values['data-dir'])
 
 const die = (message: string): never => {
@@ -197,7 +210,7 @@ const installHere = async () => {
 
 const missingTools = async () => {
   const missing = []
-  for (const tool of ['git', 'claude']) if (!(await which(tool))) missing.push(tool)
+  for (const tool of ['git', 'claude', 'codex']) if (!(await which(tool))) missing.push(tool)
   return missing
 }
 
@@ -247,6 +260,8 @@ switch (command) {
       process.exit(3)
     }
     const status = (await api('GET', '/api/status')) as {
+      worker_enabled: boolean
+      jobs: { id: number; name: string }[]
       paused: boolean
       running: {
         run_id: number
@@ -260,7 +275,8 @@ switch (command) {
     console.log(
       `running: pid ${String(lock.pid)}, http://${lock.host}:${String(lock.port)}, since ${lock.started_at}`,
     )
-    console.log(`worker: ${status.paused ? 'PAUSED' : 'on'}`)
+    console.log(`worker: ${!status.worker_enabled ? 'off' : status.paused ? 'PAUSED' : 'on'}`)
+    for (const job of status.jobs) console.log(`  job ${String(job.id)}: ${job.name}`)
     for (const r of status.running)
       console.log(
         `  run ${String(r.run_id)}: ${r.card_id === null ? `schedule ${r.schedule_name ?? ''}` : `#${String(r.card_id)} ${r.card_title ?? ''}`}`,
@@ -323,6 +339,10 @@ switch (command) {
     console.log(await installedVersion())
     break
   default: {
+    if (command !== 'help') {
+      console.error('Unknown command', command, '(try kammacron --help)')
+      process.exit(2)
+    }
     const top = banner(await installedVersion())
     if (top) console.log(top)
     console.log(HELP)

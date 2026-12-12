@@ -57,6 +57,7 @@ const toInt = (expr: string, text: string, field: Spec['name']) => {
 /** `*`, `a` or `a-b` as `[lo, hi]`; a lone `a` with a step runs to the field's end (`5/15`). */
 const bounds = (expr: string, range: string, stepped: boolean, spec: Spec): [number, number] => {
   if (range === '*') return [spec.min, spec.max]
+  if (range.split('-').length > 2) throw bad(expr, 'too many range separators')
   const [a = '', b] = range.split('-')
   const lo = toInt(expr, a, spec.name)
   if (b !== undefined) return [lo, toInt(expr, b, spec.name)]
@@ -66,7 +67,10 @@ const bounds = (expr: string, range: string, stepped: boolean, spec: Spec): [num
 const parseField = (expr: string, text: string, spec: Spec) => {
   const out = new Set<number>()
   for (const part of text.split(',')) {
+    if (part.split('/').length > 2) throw bad(expr, 'too many step separators')
     const [range = '', stepText] = part.split('/')
+    if (stepText !== undefined && !/^\d+$/.test(stepText))
+      throw bad(expr, 'a step must be a number')
     const step = stepText === undefined ? 1 : toInt(expr, stepText, spec.name)
     if (step < 1) throw bad(expr, `${spec.name}: a step must be 1 or more`)
     const [lo, hi] = bounds(expr, range, stepText !== undefined, spec)

@@ -37,6 +37,7 @@ Usage: kammacron <command> [options]
   cron                schedule, explain, run and inspect jobs
   run                 list, show, log, stop or retry executions
   worker              status, limits, pause, resume, enable, disable, run-now
+  validate | plan | apply | export   manage schedules in kammacron.yaml
   doctor              check service, tools and project directories
 
 Use kammacron <group> --help for commands. Add --json for scripts.

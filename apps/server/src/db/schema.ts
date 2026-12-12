@@ -134,6 +134,7 @@ export const projects = pgTable('projects', {
   name: text('name').notNull(),
   /** The directory runs happen in: kammacron points there and leaves the rest to the playbook. */
   repo_path: text('repo_path'),
+  job_limit: integer('job_limit').notNull().default(16),
   worker_enabled: boolean('worker_enabled').notNull().default(false),
   /** Paused by the program; cleared with resume. */
   paused_reason: text('paused_reason'),
@@ -368,6 +369,16 @@ export const alerts = pgTable(
  * playbook (a card each time, which the worker runs), or an agent (Claude or Codex with the
  * schedule's own prompt, in the project directory, with the board's MCP tools).
  */
+export const DUPLICATES = ['skip-if-open', 'always-create', 'reopen'] as const
+export const BACKOFF = ['linear', 'exponential'] as const
+export const MISSED = ['run-once', 'skip'] as const
+export type RecurringCard = {
+  title: string
+  body?: string
+  tags?: string[]
+  owner?: 'human' | 'auto-pilot'
+  duplicate?: (typeof DUPLICATES)[number]
+}
 export const OVERLAPS = ['skip', 'queue', 'parallel'] as const
 
 export const schedules = pgTable('schedules', {
@@ -376,6 +387,11 @@ export const schedules = pgTable('schedules', {
     .notNull()
     .references(() => projects.id),
   name: text('name').notNull(),
+  create_card: jsonb('create_card').$type<RecurringCard>(),
+  backoff: text('backoff', { enum: BACKOFF }).notNull().default('linear'),
+  missed: text('missed', { enum: MISSED }).notNull().default('run-once'),
+  suspend_after_failures: integer('suspend_after_failures'),
+  notify_after_failures: integer('notify_after_failures'),
   /** A shell command whose failure opens a card. */
   command: text('command'),
   /** A playbook to run on the interval: each time, a card tagged `playbook:<name>` the worker runs. */

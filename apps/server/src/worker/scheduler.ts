@@ -13,6 +13,7 @@ import { cleanUp } from '../services/retention'
 import { claudeLimits, quotaHeld, resumeAt } from '../services/limits'
 import { getSettings } from '../services/settings'
 import { claudeHeld, type WorkerEnv } from './env'
+import { recurringCard, skipMissed } from './recurring'
 import { releaseRunClaims } from './handoff'
 import { runAgentSchedule } from './agent'
 import { claimJob, JOB_RUNNING, runJob, skipJob, type Jobs } from './jobs'
@@ -61,6 +62,7 @@ export const createScheduler = (
   let stopping = false
   /** Commands and URL checks going now, for Stop; how many of each schedule; and their promises. */
   const jobs: Jobs = new Map()
+  const byProject = new Map<number, number>()
   const going = new Map<number, number>()
   const jobsInFlight = new Set<Promise<void>>()
 
@@ -146,8 +148,7 @@ export const createScheduler = (
    * Schedules run on their own time, whether the project's worker is on or not: they need only a
    * directory, and the project neither archived nor paused.
    */
-  const schedulable = (project: Project) =>
-    !project.paused_reason && !project.archived && project.repo_path !== null
+  const schedulable = (project: Project) => !project.paused_reason && !project.archived
 
   /** Only the schedules that are due; and the cards a playbook schedule just opened. */
   const scheduleRound = async (projectId: number) => {
@@ -188,6 +189,14 @@ export const createScheduler = (
    * Schedules of a project's round that are due: a playbook opens a card, an agent runs. Whether a
    * playbook opened a card the round should run.
    */
+  const dueSchedule = async (id: number, project: Project) => {
+    const [row] = await env.db
+      .select()
+      .from(schedules)
+      .where(and(eq(schedules.id, id), inRound))
+    if (!row?.enabled || (row.next_run_at && row.next_run_at > new Date())) return null
+    return project.repo_path || row.create_card ? row : null
+  }
   const runSchedules = async (project: Project) => {
     const due = await env.db
       .select()
@@ -203,18 +212,19 @@ export const createScheduler = (
       // the one due longest first: which goes first is never left to chance
       .orderBy(sql`${schedules.next_run_at} asc nulls first`, asc(schedules.id))
     let opened = false
-    if (due.length === 0 || !project.repo_path) return opened
+    if (due.length === 0) return opened
     for (const candidate of due) {
       if (stopping || (await getSettings(env.db)).paused) return opened
       const fresh = await getProject(env.db, project.id)
       if (!schedulable(fresh)) return opened
-      const [schedule] = await env.db
-        .select()
-        .from(schedules)
-        .where(and(eq(schedules.id, candidate.id), inRound))
-      if (!schedule?.enabled || (schedule.next_run_at && schedule.next_run_at > new Date()))
-        continue
+      const schedule = await dueSchedule(candidate.id, fresh)
+      if (!schedule) continue
       const started = new Date()
+      if (await skipMissed(env.db, schedule, started)) continue
+      if (schedule.create_card) {
+        await recurringCard(env.db, schedule.id, started)
+        continue
+      }
       // the next time first: a run that takes long does not make the next tick start it again
       await env.db
         .update(schedules)
@@ -409,7 +419,7 @@ export const createScheduler = (
             inRound,
             eq(projects.archived, false),
             isNull(projects.paused_reason),
-            ne(projects.repo_path, ''),
+            or(isNotNull(schedules.create_card), ne(projects.repo_path, '')),
           ),
         )
         .groupBy(schedules.project_id),
@@ -441,7 +451,8 @@ export const createScheduler = (
     schedule: Schedule,
   ) => {
     const started = new Date()
-    await claimJob(env, schedule, started)
+    if (!(await claimJob(env, schedule, started))) return
+    byProject.set(project.id, (byProject.get(project.id) ?? 0) + 1)
     going.set(schedule.id, (going.get(schedule.id) ?? 0) + 1)
     const job: Promise<void> = runJob(env, jobs, project, schedule, started)
       .catch(async (error: unknown) => {
@@ -461,6 +472,9 @@ export const createScheduler = (
         const left = (going.get(schedule.id) ?? 1) - 1
         if (left > 0) going.set(schedule.id, left)
         else going.delete(schedule.id)
+        const count = (byProject.get(project.id) ?? 1) - 1
+        if (count) byProject.set(project.id, count)
+        else byProject.delete(project.id)
         jobsInFlight.delete(job)
         wake()
       })
@@ -472,11 +486,27 @@ export const createScheduler = (
    * One still going when its time comes again is skipped, waits for the end, or runs beside it,
    * as the job says (`overlap`).
    */
+  const dispatchJob = async (
+    schedule: Schedule,
+    project: Pick<Project, 'id' | 'repo_path' | 'name' | 'job_limit'>,
+  ) => {
+    if (stopping) return
+    const running = going.get(schedule.id) ?? 0
+    if (running > 0 && schedule.overlap === 'queue') return
+    if (running > 0 && schedule.overlap === 'skip') await skipJob(env, schedule)
+    else if (jobsInFlight.size < MAX_JOBS && (byProject.get(project.id) ?? 0) < project.job_limit)
+      await startJob(project, schedule)
+  }
   const startDueJobs = async () => {
     const rows = await env.db
       .select({
         schedule: schedules,
-        project: { id: projects.id, name: projects.name, repo_path: projects.repo_path },
+        project: {
+          id: projects.id,
+          name: projects.name,
+          repo_path: projects.repo_path,
+          job_limit: projects.job_limit,
+        },
       })
       .from(schedules)
       .innerJoin(projects, eq(projects.id, schedules.project_id))
@@ -500,10 +530,8 @@ export const createScheduler = (
         continue
       }
       if ((await getSettings(env.db)).paused) break
-      const running = going.get(schedule.id) ?? 0
-      if (running > 0 && schedule.overlap === 'queue') continue
-      if (running > 0 && schedule.overlap === 'skip') await skipJob(env, schedule)
-      else if (jobsInFlight.size < MAX_JOBS) await startJob(project, schedule)
+      if (await skipMissed(env.db, schedule, new Date())) continue
+      await dispatchJob(schedule, project)
     }
     return nextWake
   }

@@ -2,8 +2,9 @@ import { stat } from 'node:fs/promises'
 import { serviceInstalled } from '../service'
 import { connect } from './client'
 import { cards } from './cards'
-import { projects, projectOf, type Context } from './context'
+import { numberOf, projects, projectOf, type Context } from './context'
 import { cron, explain } from './cron'
+import { configuration, validateFile } from './config'
 import { runs } from './run'
 import { print } from './output'
 import type { Args } from './args'
@@ -34,7 +35,12 @@ const worker = async (ctx: Context) => {
     return
   }
   const id = (await projectOf(ctx)).id
-  if (key === 'worker run-now') await request('post', 'projects/:id/run-now', { id })
+  if (key === 'worker configure')
+    await request('patch', 'projects/:id', {
+      id,
+      body: { job_limit: numberOf(v['job-limit'], 1, 16) },
+    })
+  else if (key === 'worker run-now') await request('post', 'projects/:id/run-now', { id })
   else
     await request('patch', 'projects/:id', {
       id,
@@ -48,8 +54,10 @@ export const dispatch = async (input: Args, dataDir: string) => {
     explain(input)
     return
   }
+  if (key === 'validate') return validateFile(input)
   const ctx = { ...input, dataDir, ...(await connect(dataDir)) }
   const group = key.split(' ')[0]
+  if (['plan', 'apply', 'export'].includes(key)) return configuration(ctx)
   if (key === 'doctor') return doctor(ctx)
   if (group === 'project' || group === 'init') return projects(ctx)
   if (group === 'card' || group === 'board') return cards(ctx)

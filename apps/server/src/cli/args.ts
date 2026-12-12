@@ -40,6 +40,14 @@ const options = {
   overlap: text,
   'on-failure': text,
   'request-key': text,
+  'create-card': text,
+  duplicate: text,
+  file: text,
+  missed: text,
+  backoff: text,
+  'suspend-after': text,
+  'notify-after': text,
+  'job-limit': text,
   port: text,
   host: text,
   'no-worker': flag,
@@ -51,9 +59,14 @@ const project = ' --project SLUG' + output
 const change = ' --dry-run' + project
 const resource = '<id>' + output
 const scheduleOptions =
-  ' --cron EXPR --every DURATION --timezone ZONE --command CMD --agent NAME --prompt TEXT --use-board --url URL --playbook NAME --retries N --timeout DURATION --overlap POLICY --on-failure create-card --tag TAG'
+  ' --cron EXPR --every DURATION --timezone ZONE --command CMD --agent NAME --prompt TEXT --use-board --url URL --playbook NAME --retries N --timeout DURATION --overlap POLICY --on-failure create-card --tag TAG --create-card TITLE --body TEXT --owner OWNER --duplicate POLICY --missed POLICY --backoff MODE --suspend-after N --notify-after N'
 export const commands = new Map(
   Object.entries({
+    validate: '--file FILE --json',
+    plan: '--file FILE --json --project SLUG',
+    apply: '--file FILE --json --project SLUG --dry-run',
+    export: '--project SLUG --json',
+    'worker configure': '--job-limit N' + project,
     init: '[slug] --path DIR' + output,
     'project add': '<slug> --path DIR --dry-run' + output,
     'project list': '--archived' + output,

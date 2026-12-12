@@ -14,6 +14,7 @@ import { removeSchedule } from './retention'
 type NewSchedule = Omit<typeof schedules.$inferInsert, 'project_id'>
 
 type ScheduleShape = {
+  create_card?: unknown
   command?: string | null | undefined
   playbook?: string | null | undefined
   agent?: string | null | undefined
@@ -37,11 +38,11 @@ const fetchable = (url: string) => {
 }
 
 /** What is wrong with a schedule as written, whatever its project: what it runs, its URL, its zone. */
-const shapeProblem = (s: ScheduleShape) => {
-  if ([s.command, s.playbook, s.agent, s.url].filter(Boolean).length !== 1)
+export const shapeProblem = (s: ScheduleShape) => {
+  if ([s.command, s.playbook, s.agent, s.url, s.create_card].filter(Boolean).length !== 1)
     return invalid(
       'BAD_SCHEDULE',
-      'a schedule runs exactly one of a command, a URL, a playbook or an agent',
+      'a schedule runs exactly one of a command, a URL, a playbook, a card or an agent',
     )
   if (s.url && !fetchable(s.url))
     return invalid('BAD_SCHEDULE', `"${s.url}" is not an http or https URL`)
@@ -64,7 +65,7 @@ const shapeProblem = (s: ScheduleShape) => {
  * prompt), Claude perhaps as one of the project's Claude Code agents; its cron expression, when it
  * has one, must name a time that comes.
  */
-const checkSchedule = (project: Project, s: ScheduleShape) =>
+export const checkSchedule = (project: Project, s: ScheduleShape) =>
   Effect.gen(function* () {
     const shape = shapeProblem(s)
     if (shape) return yield* shape

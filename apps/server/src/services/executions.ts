@@ -44,6 +44,7 @@ export const executions = async (db: Executor, q: Filter) => {
         schedule_id: scheduleRuns.schedule_id,
         name: schedules.name,
         url: schedules.url,
+        template: schedules.create_card,
         status: scheduleRuns.status,
         started_at: scheduleRuns.started_at,
         ended_at: scheduleRuns.ended_at,
@@ -67,11 +68,11 @@ export const executions = async (db: Executor, q: Filter) => {
       name: title ?? name,
       kind: r.card_id === null ? agent : 'playbook',
     })),
-    ...jobs.map(({ url, ...r }) => ({
+    ...jobs.map(({ url, template, ...r }) => ({
       ...r,
       id: 'job-' + String(r.id),
       card_id: null,
-      kind: url ? 'url' : 'command',
+      kind: template ? 'card' : url ? 'url' : 'command',
     })),
   ]
     .sort((a, b) => b.started_at.getTime() - a.started_at.getTime())

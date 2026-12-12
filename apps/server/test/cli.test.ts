@@ -88,6 +88,11 @@ test('terminal workflow uses the authenticated HTTP server', async () => {
     await cli('worker', 'pause')
     expect(JSON.parse(await cli('status', '--json'))).toMatchObject({ paused: true })
     await cli('resume')
+    await cli('cron', 'add', 'Weekly', '--cron', '@weekly', '--create-card', 'Check backups')
+    const file = join(dir, 'schedule.yaml')
+    await Bun.write(file, await cli('export'))
+    expect(await cli('validate', '--file', file)).toContain('Valid')
+    expect(await cli('plan', '--file', file)).toContain('unchanged')
   } finally {
     await handle.stop()
     await rm(dir, { recursive: true, force: true })

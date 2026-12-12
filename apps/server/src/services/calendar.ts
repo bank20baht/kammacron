@@ -82,6 +82,7 @@ const workerJob = (p: ProjectRow, off: string | null): CronJob => ({
 
 /** What a schedule runs, in a line. */
 const whatRuns = (s: ScheduleRow) => {
+  if (s.create_card) return 'card ' + s.create_card.title
   if (s.agent) return `${s.agent}: ${(s.prompt ?? '').trim().split('\n')[0]?.slice(0, 120) ?? ''}`
   if (s.url) return `GET ${s.url}`
   return s.command ?? `playbook ${s.playbook ?? ''}`
@@ -148,11 +149,16 @@ const housekeepingJob = (status: LoopStatus): CronJob => {
 }
 
 /** Why a project's schedules do not run now, or null: they need no worker switch, only a directory. */
-const schedulesOff = (project: ProjectRow, allPaused: boolean, hasWorker: boolean) => {
+const schedulesOff = (
+  project: ProjectRow,
+  allPaused: boolean,
+  hasWorker: boolean,
+  card: boolean,
+) => {
   if (!hasWorker) return 'worker not running in this process'
   if (allPaused) return 'all work paused'
   if (project.paused_reason) return `paused: ${project.paused_reason}`
-  if (!project.repo_path) return 'no repo path'
+  if (!card && !project.repo_path) return 'no repo path'
   return null
 }
 
@@ -175,7 +181,9 @@ const listCronJobs = async (
     (s) => {
       const p = byId.get(s.project_id)
       if (!p) return []
-      const off = s.enabled ? schedulesOff(p, settings.paused, status !== null) : 'schedule off'
+      const off = s.enabled
+        ? schedulesOff(p, settings.paused, status !== null, !!s.create_card)
+        : 'schedule off'
       return [scheduleJob(s, p, off, range)]
     },
   )

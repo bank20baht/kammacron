@@ -1,4 +1,4 @@
-import { AGENTS, OVERLAPS } from '../db/schema'
+import { AGENTS, OVERLAPS, BACKOFF, MISSED, DUPLICATES } from '../db/schema'
 import { knownTimezone, nextCron, parseCron } from '../services/cron'
 import { choice, numberOf, projectOf, type Context } from './context'
 import { usage, CliError } from './errors'
@@ -41,13 +41,33 @@ export const explain = ({ args: [expr = ''], values: v }: Args) => {
     throw new CliError(2, e instanceof Error ? e.message : 'Bad cron expression')
   }
 }
+const policy = (v: Args['values']) => ({
+  ...(v.missed ? { missed: choice(v.missed, MISSED) } : {}),
+  ...(v.backoff ? { backoff: choice(v.backoff, BACKOFF) } : {}),
+  ...(v['suspend-after']
+    ? { suspend_after_failures: numberOf(v['suspend-after'], 1, 100000) }
+    : {}),
+  ...(v['notify-after'] ? { notify_after_failures: numberOf(v['notify-after'], 2, 100000) } : {}),
+})
+const template = (v: Args['values']) =>
+  v['create-card']
+    ? {
+        title: v['create-card'],
+        body: v.body ?? '',
+        tags: v.tag ?? [],
+        owner: choice(v.owner ?? 'human', ['human', 'auto-pilot'] as const),
+        duplicate: choice(v.duplicate ?? 'skip-if-open', DUPLICATES),
+      }
+    : null
 const fields = (v: Args['values']) => {
   if (v.cron && v.every) return usage('Choose --cron or --every')
   if (v['on-failure']) choice(v['on-failure'], ['create-card'])
-  const runner = v.command ?? v.url ?? v.agent ?? v.playbook
+  const runner = v.command ?? v.url ?? v.agent ?? v.playbook ?? v['create-card']
   return {
+    ...policy(v),
     ...(runner
       ? {
+          create_card: template(v),
           command: v.command ?? null,
           agent: v.agent ? choice(v.agent, AGENTS) : null,
           playbook: v.playbook ?? null,
@@ -77,7 +97,10 @@ const save = async (ctx: Context) => {
   const patch = fields(v)
   const adding = key === 'cron add'
   if (adding && !v.cron && !v.every) return usage('Specify --cron or --every')
-  if (adding && !patch.command && !patch.url && !patch.playbook && !patch.agent)
+  if (
+    adding &&
+    ![patch.command, patch.url, patch.playbook, patch.agent, patch.create_card].some(Boolean)
+  )
     return usage('Specify a job type')
   if (!Object.keys(patch).length) return usage('Specify a change')
   const id = adding ? (await projectOf(ctx)).id : numberOf(first)

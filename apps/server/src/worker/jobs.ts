@@ -1,4 +1,4 @@
-import { and, desc, eq, like } from 'drizzle-orm'
+import { and, desc, eq, like, sql, isNull, isNotNull, or, lte } from 'drizzle-orm'
 
 import type { Executor } from '../db'
 import { cards, comments, scheduleRuns, schedules } from '../db/schema'
@@ -57,14 +57,24 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 
 /** A time taken for the job, before it starts: the next scan must not see it due again. */
 export const claimJob = async (env: WorkerEnv, schedule: Schedule, started: Date) => {
-  await env.db
+  const claimed = await env.db
     .update(schedules)
     .set({
       last_run_at: started,
       next_run_at: nextScheduleRun(schedule, started, schedule.next_run_at),
       last_result: JOB_RUNNING,
     })
-    .where(eq(schedules.id, schedule.id))
+    .where(
+      and(
+        eq(schedules.id, schedule.id),
+        eq(schedules.enabled, true),
+        or(isNotNull(schedules.command), isNotNull(schedules.url)),
+        or(isNull(schedules.next_run_at), lte(schedules.next_run_at, started)),
+        sql`date_trunc('milliseconds', ${schedules.updated_at}) = ${schedule.updated_at.toISOString()}::timestamptz`,
+      ),
+    )
+    .returning({ id: schedules.id })
+  return claimed.length > 0
 }
 
 /** Its last time is still going and it does not overlap: this time is kept as skipped. */
@@ -334,9 +344,13 @@ const tryJob = async (env: WorkerEnv, schedule: Schedule, dir: string, control: 
         : await urlOnce(schedule, hold)
     control.current = null
     if (last.ok || halted() || attempts > schedule.retries) return { last, attempts }
-    await pause((env.retryDelayMs ?? RETRY_DELAY_MS) * attempts, (wake) => {
-      control.wakePause = wake
-    })
+    await pause(
+      (env.retryDelayMs ?? RETRY_DELAY_MS) *
+        (schedule.backoff === 'exponential' ? 2 ** (attempts - 1) : attempts),
+      (wake) => {
+        control.wakePause = wake
+      },
+    )
     control.wakePause = null
     if (halted()) return { last, attempts }
   }
@@ -382,9 +396,20 @@ const settle = async (
     if (!last.ok) cardId = await failing(context, project, fresh, last, streak)
     else if (fresh.fail_streak > 0)
       cardId = await recovered(context, project, fresh, fresh.fail_streak)
+    const suspend = fresh.suspend_after_failures !== null && streak >= fresh.suspend_after_failures
+    if (suspend || streak === fresh.notify_after_failures)
+      pending.push([
+        fresh.name + (suspend ? ' suspended' : ' still failing'),
+        String(streak) + ' consecutive failures',
+      ])
     await db
       .update(schedules)
-      .set({ ...said, fail_streak: streak, last_card_id: cardId })
+      .set({
+        ...said,
+        ...(suspend ? { enabled: false } : {}),
+        fail_streak: streak,
+        last_card_id: cardId,
+      })
       .where(eq(schedules.id, fresh.id))
   })
   for (const [title, message] of pending) await env.notify(title, message)

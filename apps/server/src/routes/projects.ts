@@ -57,6 +57,7 @@ const Playbooks = t.Array(
 const ProjectFields = {
   name: t.String({ minLength: 1, maxLength: 120 }),
   repo_path: t.Optional(t.Nullable(t.String())),
+  job_limit: t.Optional(t.Integer({ minimum: 1, maximum: 16 })),
   worker_enabled: t.Optional(t.Boolean()),
   interval_minutes: t.Optional(t.Integer({ minimum: 1, maximum: 1440 })),
   max_cards_per_run: t.Optional(t.Integer({ minimum: 1, maximum: 50 })),

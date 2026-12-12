@@ -50,6 +50,12 @@ export const parseConfig = (raw: unknown) => {
     if (!fields.cron && !fields.interval_minutes)
       throw bad(fields.name + ' needs cron or interval_minutes')
     const item = {
+      ssh_host: null,
+      docker_image: null,
+      fallback_agent: null,
+      leftover: null,
+      claude_agent: null,
+      random_minutes: 0,
       agent: null,
       command: null,
       url: null,

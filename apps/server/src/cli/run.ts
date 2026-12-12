@@ -49,7 +49,7 @@ export const runs = async (ctx: Context) => {
     ? await request('get', 'jobs/:id', { id })
     : await request('get', 'runs/:id', { id })
   if (key === 'run retry') {
-    await retry(ctx, ref, row)
+    await retry(ctx, row)
     print(v, { retry: ref }, 'Requested retry for ' + ref, ref)
     return
   }
@@ -58,23 +58,13 @@ export const runs = async (ctx: Context) => {
 
 const retry = async (
   { request }: Context,
-  ref: string,
   row: { status: string; schedule_id: number | null; card_id?: number | null; project_id: number },
 ) => {
   if (row.status === 'running') return usage('Already running')
-  if (row.schedule_id !== null)
+  if (row.card_id != null) await request('post', 'cards/:id/retry', { id: row.card_id })
+  else if (row.schedule_id !== null)
     await request('post', 'schedules/:id/run-now', { id: row.schedule_id })
-  else if (row.card_id != null) {
-    const card = await request('get', 'cards/:id', { id: row.card_id })
-    if (card.archived || card.human || !['todo', 'review'].includes(card.status))
-      return usage('The card must be available or in review')
-    if (card.status === 'review')
-      await request('post', 'cards/:id/send-back', {
-        id: card.id,
-        body: { comment: 'Retry requested for run ' + ref },
-      })
-    await request('post', 'projects/:id/run-now', { id: row.project_id })
-  } else return usage('This run has no schedule or card')
+  else return usage('This run has no schedule or card')
 }
 
 const logs = async (ctx: Context, job: boolean, id: number) => {

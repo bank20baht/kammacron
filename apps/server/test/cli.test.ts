@@ -32,6 +32,9 @@ test('help never executes a command and typos fail', async () => {
 import { parse, helpFor } from '../src/cli/args'
 import { table } from '../src/cli/output'
 test('help, argument errors and safe output', () => {
+  expect(() => parse(['start', '--port', '65536'])).toThrow('port')
+  expect(() => parse(['setup', '--port', '0'])).toThrow('port')
+  expect(parse(['start', '--port', '0']).values.port).toBe('0')
   expect(helpFor('start')).toContain('--no-worker')
   expect(parse(['status', '--json']).values.json).toBe(true)
   expect(() => parse(['status', '--host', 'localhost'])).toThrow('Unexpected')

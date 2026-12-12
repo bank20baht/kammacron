@@ -144,7 +144,6 @@ const main = async () => {
         'This copy runs from the bunx cache, which can be cleared. Install it first: bun add -g kammacron, then kammacron setup',
       )
     const port = values.port ? Number(values.port) : DEFAULT_PORT
-    if (!Number.isInteger(port)) die(`--port must be a number, not ${values.port ?? ''}`)
     return installService({
       bun,
       entry,
@@ -163,8 +162,6 @@ const main = async () => {
 
   const startCommand = async () => {
     const port = values.port ? Number(values.port) : undefined
-    if (port !== undefined && !Number.isInteger(port))
-      die(`--port must be a number, not ${values.port ?? ''}`)
     const handle = await startServer({
       port,
       host: values.host,
@@ -205,7 +202,7 @@ const main = async () => {
     }
     console.log(`running: pid ${String(lock.pid)}, ${url}, since ${lock.started_at}`)
     console.log(`worker: ${!status.worker_enabled ? 'off' : status.paused ? 'PAUSED' : 'on'}`)
-    for (const job of status.jobs) console.log(`  job ${String(job.id)}: ${clean(job.name)}`)
+    for (const job of status.jobs) console.log(`  job-${String(job.id)}: ${clean(job.name)}`)
     for (const r of status.running)
       console.log(
         `  run ${String(r.run_id)}: ${r.card_id === null ? `schedule ${clean(r.schedule_name ?? '')}` : `#${String(r.card_id)} ${clean(r.card_title ?? '')}`}`,

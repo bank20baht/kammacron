@@ -13,6 +13,14 @@ const Id = idParams()
  */
 export const workerRoutes = (ctx: AppContext) =>
   new Elysia()
+    .post(
+      '/cards/:id/retry',
+      ({ params }) => runService(workerService.retry(ctx, Number(params.id))),
+      {
+        params: Id,
+        detail: { operationId: 'retry_card', summary: 'Run just this card again' },
+      },
+    )
     .post('/runs/:id/stop', ({ params }) => runService(workerService.stop(ctx, params.id)), {
       params: Id,
       detail: { operationId: 'stop_run', summary: 'Stop a run; its card returns to todo' },

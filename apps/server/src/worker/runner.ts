@@ -1,10 +1,11 @@
 import { appendFile, copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-import { eq } from 'drizzle-orm'
+import { and, eq, isNotNull } from 'drizzle-orm'
 
 import {
   cards,
+  schedules,
   DEFAULT_PLAYBOOK_NAME,
   DEFAULT_PLAYBOOKS,
   PLAYBOOK_TAG,
@@ -15,7 +16,16 @@ import {
 import { newToken } from '../secrets'
 import { addAlert } from '../services/alerts'
 import { attachmentPath, cardAttachments } from '../services/attachments'
-import { addComment, claimCard, getCard, moveCard, type Card } from '../services/cards'
+import {
+  addComment,
+  claimCard,
+  getCard,
+  moveCard,
+  pickableCards,
+  sendBack,
+  type Card,
+} from '../services/cards'
+import { conflict } from '../services/errors'
 import type { Project } from '../services/projects'
 import {
   addRunEvent,
@@ -252,10 +262,33 @@ const returnCard = async (
 class Taken extends Error {}
 
 /** The claim: a run row and the card's move to doing, together or not at all. */
-const claim = async (env: WorkerEnv, project: Project, cardId: number, logDir: string) =>
+const claim = async (
+  env: WorkerEnv,
+  project: Project,
+  cardId: number,
+  logDir: string,
+  retry: boolean,
+) =>
   env.db
     .transaction(async (tx) => {
-      const run = await createRun(tx, { project_id: project.id, card_id: cardId, log_path: null })
+      if (retry) {
+        const [target] = await tx.select().from(cards).where(eq(cards.id, cardId)).for('update')
+        if (target?.status === 'review') await sendBack(tx, cardId, 'Retry requested')
+        const [eligible] = await pickableCards(tx, project.id, 1, cardId)
+        if (!eligible)
+          throw conflict('UNAVAILABLE', 'The card is blocked or unavailable to the worker')
+      }
+      const [source] = await tx
+        .select({ id: schedules.id })
+        .from(schedules)
+        .where(and(eq(schedules.last_card_id, cardId), isNotNull(schedules.playbook)))
+        .limit(1)
+      const run = await createRun(tx, {
+        project_id: project.id,
+        card_id: cardId,
+        schedule_id: source?.id ?? null,
+        log_path: null,
+      })
       const card = await claimCard(tx, cardId, run.id)
       if (!card) throw new Taken()
       return {
@@ -627,14 +660,34 @@ export const runCard = async (
   project: Project,
   cardId: number,
 ): Promise<CardOutcome> => {
+  const ready = await prepareCard(env, project, cardId)
+  return ready.start ? ready.start() : ready
+}
+
+export const prepareCard = async (
+  env: WorkerEnv,
+  project: Project,
+  cardId: number,
+  retry = false,
+) => {
   const dir = project.repo_path
   if (!dir) return { run: null, skipped: 'no directory' }
   if (!(await isDir(dir))) return { run: null, skipped: `the directory ${dir} does not exist` }
   const logDir = join(env.dataDir, 'logs', 'runs')
   await mkdir(logDir, { recursive: true, mode: 0o700 })
-  const claimed = await claim(env, project, cardId, logDir)
+  const claimed = await claim(env, project, cardId, logDir, retry)
   if (!claimed) return { run: null, skipped: 'claimed by someone else' }
-  const { run, card } = claimed
+  return { start: () => executeCard(env, project, dir, logDir, claimed.run, claimed.card) }
+}
+
+const executeCard = async (
+  env: WorkerEnv,
+  project: Project,
+  dir: string,
+  logDir: string,
+  run: Run,
+  card: Card,
+): Promise<CardOutcome> => {
   const chosen = playbookOf(project, card)
   if (!chosen) return { run: await noPlaybook(env, project, card, run) }
   const token = newToken()

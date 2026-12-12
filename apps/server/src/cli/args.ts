@@ -187,5 +187,12 @@ const validate = (
     if (!['data-dir', 'no-color'].includes(name) && !words.includes('--' + name))
       return usage('Unexpected option --' + name + ' for ' + key)
   }
+  if (
+    values.port !== undefined &&
+    (!/^\d+$/.test(values.port) ||
+      Number(values.port) > 65535 ||
+      (Number(values.port) === 0 && key !== 'start'))
+  )
+    return usage('Expected a valid TCP port')
   if (values.json && values.quiet) return usage('Choose either --quiet or --json')
 }

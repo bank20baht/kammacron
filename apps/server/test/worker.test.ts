@@ -752,3 +752,23 @@ describe('a schedule that runs a command', () => {
     expect(told).toEqual(['health fails'])
   })
 })
+
+test('a retry claims only the requested card and leaves ineligible cards in review', async () => {
+  await playbook([{ kind: 'run', name: 'test', command: 'true' }])
+  const other = await newCard('earlier')
+  const requested = await newCard('retry me')
+  const blocked = await newCard('human', [])
+  const db = t.ctx.db
+  await db.update(cards).set({ status: 'review' }).where(eq(cards.id, requested.id))
+  await db.update(cards).set({ status: 'review', human: true }).where(eq(cards.id, blocked.id))
+  const scheduler = createScheduler(t.ctx.worker)
+  await scheduler.retryCard(requested)
+  await scheduler.idle()
+  expect((await getCard(db, requested.id)).status).toBe('done')
+  expect((await getCard(db, other.id)).status).toBe('todo')
+  expect(await scheduler.retryCard(blocked).catch((e: unknown) => String(e))).toContain(
+    'unavailable',
+  )
+  expect((await getCard(db, blocked.id)).status).toBe('review')
+  expect((await getCard(db, blocked.id)).comments).toHaveLength(0)
+})

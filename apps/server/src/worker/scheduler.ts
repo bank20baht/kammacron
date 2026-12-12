@@ -17,7 +17,8 @@ import { recurringCard, skipMissed } from './recurring'
 import { releaseRunClaims } from './handoff'
 import { runAgentSchedule } from './agent'
 import { claimJob, JOB_RUNNING, runJob, skipJob, type Jobs } from './jobs'
-import { needsClaude, runCard } from './runner'
+import { conflict } from '../services/errors'
+import { needsClaude, prepareCard, runCard } from './runner'
 
 const RECONCILE_MS = 5 * 60_000
 const RETRY_MS = 30_000
@@ -638,6 +639,40 @@ export const createScheduler = (
       ])
       clearTimeout(hard)
       retryAfter.clear()
+    },
+    retryCard: async (card: typeof cards.$inferSelect) => {
+      const project = await getProject(env.db, card.project_id)
+      if (!runnable(project))
+        throw conflict('UNAVAILABLE', 'Enable the project worker and check its directory')
+      if (needsClaude(project, card) && (claudeHeld(env) ?? (await quotaHeld(env.db, 'claude'))))
+        throw conflict('HELD', 'Claude is on hold')
+      const settings = await getSettings(env.db)
+      if (stopping || settings.paused) throw conflict('PAUSED', 'The worker is paused')
+      if (
+        active.has(project.id) ||
+        queue.includes(project.id) ||
+        active.size >= settings.concurrency
+      )
+        throw conflict('BUSY', 'The worker is busy, try again later')
+      // Reserve capacity through the claim and the run. Only wait for the claim at the HTTP boundary.
+      const ready = prepareCard(env, project, card.id, true)
+      scannedWhileBusy?.add(project.id)
+      const job = ready
+        .then(
+          async (result) => {
+            if (result.start) await result.start().catch(loopError('retrying a card'))
+          },
+          () => undefined,
+        )
+        .finally(() => {
+          active.delete(project.id)
+          pump()
+          wake()
+        })
+      active.set(project.id, job)
+      const result = await ready
+      if (!result.start) throw conflict('UNAVAILABLE', result.skipped)
+      return { ok: true }
     },
     /** "Run now": a round for this project whatever its next_run_at says (still not when paused). */
     runNow: (projectId: number) => {

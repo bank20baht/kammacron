@@ -9,6 +9,7 @@ import { CLAUDE_MODELS, claudeAgents, codexModels, hasCli } from './agents'
 import { firstScheduleRun, knownTimezone, nextCron } from './cron'
 import { conflict, invalid, notFound } from './errors'
 import { projectService, type Project } from './projects'
+import { getSettings } from './settings'
 import { removeSchedule } from './retention'
 
 type NewSchedule = Omit<typeof schedules.$inferInsert, 'project_id'>
@@ -223,6 +224,12 @@ export const scheduleService = {
       if (!ctx.scheduler)
         return yield* conflict('NO_WORKER', 'the worker is not running in this process')
       if (!row.enabled) return yield* conflict('SCHEDULE_OFF', 'turn the cron job on first')
+      const project = yield* projectService.get(ctx.db, row.project_id)
+      const settings = yield* Effect.promise(() => getSettings(ctx.db))
+      if (settings.paused || project.archived || project.paused_reason)
+        return yield* conflict('PAUSED', 'Resume the worker and project first')
+      if (!project.repo_path && !row.create_card)
+        return yield* conflict('NO_REPO', 'Set a project directory first')
       yield* Effect.promise(async () =>
         ctx.db.update(schedules).set({ next_run_at: new Date() }).where(eq(schedules.id, id)),
       )

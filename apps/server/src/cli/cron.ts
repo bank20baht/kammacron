@@ -5,10 +5,37 @@ import { usage, CliError } from './errors'
 import { clean, print, table } from './output'
 import type { Args } from './args'
 
-export const minutes = (s: string) => {
+const minutes = (s: string) => {
   const match = /^(\d+)(m|h|d)?$/.exec(s)
   if (!match) return usage('Use a duration like 10m, 2h or 1d')
   return numberOf(match[1]) * (match[2] === 'h' ? 60 : match[2] === 'd' ? 1440 : 1)
+}
+const describe = ({
+  minute,
+  hour,
+  dom,
+  dow,
+  month,
+  domAny,
+  dowAny,
+}: ReturnType<typeof parseCron>) => {
+  const clock = (value: Set<number>, full: number) =>
+    value.size === full ? '*' : [...value].map((n) => String(n).padStart(2, '0')).join(',')
+  const time =
+    minute.size === 60 && hour.size === 24
+      ? 'Every minute'
+      : 'At ' + clock(hour, 24) + ':' + clock(minute, 60)
+  const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+    .filter((_, i) => dow.has(i))
+    .join(',')
+  const days = [domAny ? '' : 'day ' + [...dom].join(','), dowAny ? '' : weekdays].filter(Boolean)
+  return [
+    time,
+    days.join(' or ') || 'daily',
+    month.size === 12 ? '' : 'month ' + [...month].join(','),
+  ]
+    .filter(Boolean)
+    .join(' · ')
 }
 export const explain = ({ args: [expr = ''], values: v }: Args) => {
   const timezone = v.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -24,10 +51,7 @@ export const explain = ({ args: [expr = ''], values: v }: Args) => {
       times.push(next.toISOString())
       now = next
     }
-    const description = Object.entries(cron)
-      .filter(([, set]) => set instanceof Set)
-      .map(([name, set]) => name + ' ' + (set instanceof Set ? [...set].join(',') : ''))
-      .join(' · ')
+    const description = describe(cron)
     print(
       v,
       { expression: expr, timezone, description, times },

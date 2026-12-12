@@ -404,7 +404,7 @@ const BEST_FIRST = [desc(cards.priority), asc(cards.created_at), asc(cards.id)]
  * What the worker may take, best first: tagged `auto-pilot` (or naming a playbook), open to
  * agents, in a project with a directory and the worker on.
  */
-export const pickableCards = (db: Executor, projectId: number, limit = 1) =>
+export const pickableCards = (db: Executor, projectId: number, limit = 1, id?: number) =>
   db
     .select({ card: cards })
     .from(cards)
@@ -412,6 +412,7 @@ export const pickableCards = (db: Executor, projectId: number, limit = 1) =>
     .where(
       and(
         openToAgents(db, projectId),
+        id === undefined ? undefined : eq(cards.id, id),
         // tagged auto-pilot, or naming a playbook (which may have no agent step at all)
         or(
           arrayContains(cards.tags, [AUTOPILOT_TAG]),

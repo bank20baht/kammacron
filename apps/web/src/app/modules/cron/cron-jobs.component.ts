@@ -117,6 +117,12 @@ import '@20baht/ui/components/skeleton'
           @if (s.agent && s.use_board) {
             <baht-badge tone="info" [label]="t('project.schedules.board')"></baht-badge>
           }
+          @if (s.ssh_host) {
+            <baht-badge tone="info" [label]="'SSH · ' + s.ssh_host"></baht-badge>
+          }
+          @if (s.docker_image) {
+            <baht-badge tone="info" [label]="'Docker · ' + s.docker_image"></baht-badge>
+          }
           @if (s.timezone) {
             <baht-badge tone="neutral" [label]="s.timezone"></baht-badge>
           }
@@ -164,7 +170,7 @@ import '@20baht/ui/components/skeleton'
               >{{ t('project.schedules.runNow') }}</baht-button
             >
           }
-          @if (s.command || s.url) {
+          @if (s.command || s.url || s.create_card) {
             <baht-button
               size="sm"
               variant="ghost"
@@ -173,14 +179,18 @@ import '@20baht/ui/components/skeleton'
               >{{ t('project.schedules.history') }}</baht-button
             >
           }
-          <baht-button
-            size="sm"
-            variant="ghost"
-            icon="pencil"
-            [attr.aria-label]="t('cron.editNamed', { name: s.name })"
-            (click)="edit(s)"
-            >{{ t('cron.edit') }}</baht-button
-          >
+          @if (s.create_card) {
+            <code>kammacron cron edit {{ s.id }} --help</code>
+          } @else {
+            <baht-button
+              size="sm"
+              variant="ghost"
+              icon="pencil"
+              [attr.aria-label]="t('cron.editNamed', { name: s.name })"
+              (click)="edit(s)"
+              >{{ t('cron.edit') }}</baht-button
+            >
+          }
           <baht-button
             size="sm"
             variant="ghost"

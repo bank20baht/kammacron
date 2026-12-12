@@ -28,3 +28,22 @@ running: pid 61246, http://127.0.0.1:7420, since 2026-11-25T12:54:52.412Z
 worker: on
 review: 0 cards
 ```
+
+## ใช้บอร์ดและตั้งเวลาด้วย CLI
+
+เปิดเซิร์ฟเวอร์ด้วย `kammacron start` หรือ `kammacron setup` ก่อน แล้วเปิดเทอร์มินัลอีกหน้าที่ไดเรกทอรีของโปรเจกต์
+
+```sh
+kammacron init demo
+kammacron card add "ตรวจแผนสำรองข้อมูล" --owner human
+kammacron cron explain '0 9 * * MON' --timezone Asia/Bangkok
+kammacron cron add weekly --cron '0 9 * * MON' --timezone Asia/Bangkok --create-card "ตรวจข้อมูลสำรอง"
+kammacron board
+kammacron run list --failed --json
+```
+
+ระบบจะข้ามการสร้างการ์ดประจำสัปดาห์ถ้าการ์ดเดิมยังเปิดอยู่ ใช้ `project use demo` เพื่อเลือกโปรเจกต์ หรือระบุ `--project demo` เป็นครั้ง ๆ ไป ดูบอร์ดแบบสดด้วย `board --watch` หรือ `tui` ใช้ปุ่มลูกศรเพื่อเลื่อน กด Enter เพื่อดูรายละเอียด และกด `q` เพื่อออก
+
+ใช้ `kammacron export > kammacron.yaml` เพื่อส่งออกตารางงาน ตรวจไฟล์ด้วย `validate` ดูการเปลี่ยนแปลงด้วย `plan` แล้วใช้ `apply` เมื่อพร้อม ระบบจับคู่ตามชื่องานในโปรเจกต์เดิมและเก็บงานที่ไม่ได้ระบุไว้ในไฟล์
+
+ดูคำสั่งย่อยด้วย `kammacron card --help` หรือ `kammacron cron --help` และอ่าน [คู่มือ CLI ภาษาอังกฤษ](/reference/cli/) สำหรับการตั้งค่า worker, webhook, SSH, Docker และการแจ้งเตือน

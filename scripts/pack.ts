@@ -51,7 +51,7 @@ const pkg = {
   name: 'kammacron',
   version,
   description:
-    'A self-hosted Kanban board with cron jobs made in a GUI: they run Claude, Codex or any command, on your own machine',
+    'Self-hosted Kanban and cron with a CLI and web app for recurring cards, commands, URL checks, Claude and Codex',
   type: 'module',
   bin: { kammacron: 'cli.js' },
   files: ['cli.js', 'drizzle', 'web', 'README.md', 'LICENSE'],

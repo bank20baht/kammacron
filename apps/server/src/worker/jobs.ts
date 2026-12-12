@@ -108,6 +108,8 @@ const commandOnce = async (
   const minutes = schedule.timeout_minutes ?? DEFAULT_TIMEOUT_MINUTES
   try {
     const shell = spawnShell({
+      sshHost: schedule.ssh_host,
+      dockerImage: schedule.docker_image,
       command: schedule.command ?? 'true',
       cwd: dir,
       env: await childEnv(env),

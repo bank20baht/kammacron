@@ -134,6 +134,13 @@
       "when": 1797057436269,
       "tag": "0018_recurring_cards",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797057784860,
+      "tag": "0019_integrations",
+      "breakpoints": true
     }
   ]
 }

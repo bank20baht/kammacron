@@ -23,6 +23,8 @@ const TAIL = 8000
  * (ssh, a test runner). Output goes to `onChunk` (redacted) and its end is kept for the step row.
  */
 export const spawnShell = (options: {
+  sshHost?: string | null
+  dockerImage?: string | null
   command: string
   cwd: string
   env: Record<string, string>
@@ -30,10 +32,29 @@ export const spawnShell = (options: {
   secrets: readonly string[]
   onChunk: (text: string) => void | Promise<void>
 }): ShellHandle => {
-  const proc = Bun.spawn(['sh', '-c', options.command], {
+  const remote = options.sshHost
+  const args = remote
+    ? ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '--', remote, 'sh -s']
+    : options.dockerImage
+      ? [
+          'docker',
+          'run',
+          '--rm',
+          '--init',
+          '--mount',
+          'type=bind,source=' + options.cwd + ',target=/work',
+          '-w',
+          '/work',
+          options.dockerImage,
+          'sh',
+          '-c',
+          options.command,
+        ]
+      : ['sh', '-c', options.command]
+  const proc = Bun.spawn(args, {
     cwd: options.cwd,
     env: options.env,
-    stdin: 'ignore',
+    stdin: remote ? new TextEncoder().encode(options.command + '\n') : 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
     detached: true,

@@ -28,6 +28,9 @@ const options = {
   all: flag,
   watch: flag,
   follow: flag,
+  ssh: text,
+  docker: text,
+  local: flag,
   cron: text,
   every: text,
   timezone: text,
@@ -61,9 +64,13 @@ const project = ' --project SLUG' + output
 const change = ' --dry-run' + project
 const resource = '<id>' + output
 const scheduleOptions =
-  ' --cron EXPR --every DURATION --timezone ZONE --command CMD --agent NAME --prompt TEXT --use-board --url URL --playbook NAME --retries N --timeout DURATION --overlap POLICY --on-failure create-card --tag TAG --create-card TITLE --body TEXT --owner OWNER --duplicate POLICY --missed POLICY --backoff MODE --suspend-after N --notify-after N'
+  ' --cron EXPR --every DURATION --timezone ZONE --command CMD --agent NAME --prompt TEXT --use-board --url URL --playbook NAME --retries N --timeout DURATION --overlap POLICY --on-failure create-card --tag TAG --create-card TITLE --body TEXT --owner OWNER --duplicate POLICY --missed POLICY --backoff MODE --suspend-after N --notify-after N --ssh HOST --docker IMAGE --local'
 export const commands = new Map(
   Object.entries({
+    'hook create': '<provider> --project SLUG --json',
+    'hook disable': '--project SLUG --json',
+    'card link': '<id> <merge-url> --json',
+    'rule set': '<event> <tag-or-job-or-off> --project SLUG --json',
     validate: '--file FILE --json',
     plan: '--file FILE --json --project SLUG',
     apply: '--file FILE --json --project SLUG --dry-run',

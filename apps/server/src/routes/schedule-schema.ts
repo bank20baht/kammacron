@@ -3,6 +3,8 @@ import { AGENTS, BACKOFF, MISSED, DUPLICATES, LEFTOVER_WINDOWS, OVERLAPS } from 
 import { oneOf } from './params'
 /** What a schedule may say of itself, on create and (each optional) on change. */
 export const scheduleFields = {
+  ssh_host: t.Nullable(t.String({ pattern: '^[a-zA-Z0-9_][a-zA-Z0-9_.@-]{0,253}$' })),
+  docker_image: t.Nullable(t.String({ pattern: '^[a-zA-Z0-9][a-zA-Z0-9_./:@-]{0,254}$' })),
   create_card: t.Nullable(
     t.Object(
       {

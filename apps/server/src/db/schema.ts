@@ -134,6 +134,9 @@ export const projects = pgTable('projects', {
   name: text('name').notNull(),
   /** The directory runs happen in: kammacron points there and leaves the rest to the playbook. */
   repo_path: text('repo_path'),
+  creation_tag: text('creation_tag'),
+  doing_schedule: integer('doing_schedule'),
+  review_schedule: integer('review_schedule'),
   job_limit: integer('job_limit').notNull().default(16),
   worker_enabled: boolean('worker_enabled').notNull().default(false),
   /** Paused by the program; cleared with resume. */
@@ -387,6 +390,8 @@ export const schedules = pgTable('schedules', {
     .notNull()
     .references(() => projects.id),
   name: text('name').notNull(),
+  ssh_host: text('ssh_host'),
+  docker_image: text('docker_image'),
   create_card: jsonb('create_card').$type<RecurringCard>(),
   backoff: text('backoff', { enum: BACKOFF }).notNull().default('linear'),
   missed: text('missed', { enum: MISSED }).notNull().default('run-once'),
@@ -503,9 +508,30 @@ export const oauthKv = pgTable(
   (t) => [index('oauth_kv_expires').on(t.expires_at)],
 )
 
+export const HOOK_TYPES = ['generic', 'github', 'gitlab'] as const
+export const webhooks = pgTable('webhooks', {
+  project_id: integer('project_id')
+    .primaryKey()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  provider: text('provider', { enum: HOOK_TYPES }).notNull(),
+  generation: uuid('generation').notNull().defaultRandom(),
+})
+export const hookLinks = pgTable(
+  'hook_links',
+  {
+    project_id: integer('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    external_key: text('external_key').notNull(),
+    card_id: integer('card_id').references(() => cards.id, { onDelete: 'set null' }),
+  },
+  (t) => [primaryKey({ columns: [t.project_id, t.external_key] })],
+)
 export const idempotencyKeys = idempotencyTable()
 
 export const schema = {
+  webhooks,
+  hookLinks,
   settings,
   projects,
   cards,

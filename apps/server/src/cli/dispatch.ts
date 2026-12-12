@@ -6,6 +6,7 @@ import { cards } from './cards'
 import { numberOf, projects, projectOf, type Context } from './context'
 import { cron, explain } from './cron'
 import { configuration, validateFile } from './config'
+import { integration } from './integrations'
 import { runs } from './run'
 import { print } from './output'
 import type { Args } from './args'
@@ -64,17 +65,22 @@ export const dispatch = async (input: Args, dataDir: string) => {
   const group = key.split(' ')[0]
   if (['plan', 'apply', 'export'].includes(key)) return configuration(ctx)
   if (key === 'doctor') return doctor(ctx)
+  if (group === 'hook' || group === 'rule' || key === 'card link') return integration(ctx)
   if (group === 'project' || group === 'init') return projects(ctx)
   if (key === 'tui' || v.watch) return terminal(ctx)
   if (group === 'card' || group === 'board') return cards(ctx)
   if (group === 'run' || key === 'stop' || key === 'cron history') return runs(ctx)
   if (group === 'cron') return cron(ctx)
   if (['pause', 'resume', 'worker pause', 'worker resume'].includes(key)) {
-    const paused = key.endsWith('pause')
-    await ctx.request('patch', 'settings', { body: { paused } })
-    const stopped = v['stop-running'] ? await ctx.request('post', 'executions/stop') : {}
-    print(v, { paused, ...stopped }, paused ? 'Paused' : 'Resumed')
-    return
+    return pause(ctx)
   }
   return worker(ctx)
+}
+
+const pause = async (ctx: Context) => {
+  const { key, values: v } = ctx
+  const paused = key.endsWith('pause')
+  await ctx.request('patch', 'settings', { body: { paused } })
+  const stopped = v['stop-running'] ? await ctx.request('post', 'executions/stop') : {}
+  print(v, { paused, ...stopped }, paused ? 'Paused' : 'Resumed')
 }

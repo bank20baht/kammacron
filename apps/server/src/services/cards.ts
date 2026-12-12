@@ -25,6 +25,7 @@ import {
   PLAYBOOK_TAG,
   projects,
   runs,
+  schedules,
   type CardStatus,
   type CommentAuthor,
 } from '../db/schema'
@@ -187,7 +188,7 @@ export const createCards = (db: Executor, input: readonly NewCard[]) =>
     const created: Card[] = []
     for (const c of input) {
       const [project] = await tx
-        .select({ id: projects.id })
+        .select({ id: projects.id, tag: projects.creation_tag })
         .from(projects)
         .where(eq(projects.id, c.project_id))
       if (!project) throw notFound('project', c.project_id)
@@ -198,7 +199,7 @@ export const createCards = (db: Executor, input: readonly NewCard[]) =>
             project_id: c.project_id,
             title: c.title,
             body: c.body ?? '',
-            tags: c.tags ?? [],
+            tags: project.tag ? [...new Set([...(c.tags ?? []), project.tag])] : (c.tags ?? []),
             human: c.human ?? false,
             priority: c.priority ?? 0,
             position: await endOf(tx, c.project_id, 'todo'),
@@ -279,7 +280,7 @@ const spreadColumn = async (db: Executor, projectId: number, status: CardStatus)
   return true
 }
 
-export const moveCard = (db: Executor, id: number, move: Move) =>
+export const moveCard = (db: Executor, id: number, move: Move, ownerMove = false) =>
   db.transaction(async (tx) => {
     const card = await cardRow(tx, id)
     const reason = move.reason?.trim() ?? ''
@@ -303,11 +304,30 @@ export const moveCard = (db: Executor, id: number, move: Move) =>
         .where(eq(cards.id, id))
         .returning(),
     )
+    if (ownerMove && move.status !== card.status) await wakeOnMove(tx, moved)
     // only a card placed by hand can crowd a column: the end of a column is a whole step away
     if (move.position !== undefined && (await spreadColumn(tx, card.project_id, move.status)))
       return cardRow(tx, id)
     return moved
   })
+
+// Only explicit owner moves can dispatch jobs. A tool or job cannot recursively trigger one.
+const wakeOnMove = async (db: Executor, card: Card) => {
+  if (card.status !== 'doing' && card.status !== 'review') return
+  const [project] = await db.select().from(projects).where(eq(projects.id, card.project_id))
+  const id = card.status === 'doing' ? project?.doing_schedule : project?.review_schedule
+  if (!id) return
+  await db
+    .update(schedules)
+    .set({ next_run_at: new Date() })
+    .where(
+      and(
+        eq(schedules.id, id),
+        eq(schedules.project_id, card.project_id),
+        eq(schedules.enabled, true),
+      ),
+    )
+}
 
 const archiveCard = (db: Executor, id: number, archived = true) =>
   Effect.gen(function* () {

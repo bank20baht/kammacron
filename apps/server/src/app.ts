@@ -8,6 +8,7 @@ import { authGuard, isOwner, runScopeOf } from './auth'
 import type { AppContext } from './context'
 import { OAUTH_SCOPE } from './oauth'
 import { sameSecret } from './secrets'
+import { hookRoutes } from './routes/hooks'
 import { adminRoutes } from './routes/admin'
 import { cardRoutes, CARD_RULES } from './routes/cards'
 import { fileApiRoutes, fileRoutes } from './routes/files'
@@ -120,6 +121,7 @@ export const buildApp = (ctx: AppContext) => {
           .use(systemRoutes(ctx))
           .use(updateRoutes(dirname(ctx.filesDir))), // `<data>/files`
     )
+    .use(hookRoutes(ctx))
     .use(fileRoutes(ctx))
     .use(staticRoutes(ctx.webDir)) // last: its `/*` must not shadow a route
   // the hub runs a subscribed route again through `app.handle`, with the stream's credentials

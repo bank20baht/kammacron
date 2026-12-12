@@ -21,7 +21,19 @@ const desktop = async (title: string, message: string) => {
 /** Tells the person: on the desktop when Settings allows, and to the webhook when one is set. */
 export const notifier = (db: Db) => async (title: string, message: string) => {
   const settings = await getSettings(db)
-  const sends: Promise<unknown>[] = []
+  const sends: Promise<unknown>[] = channels(process.env, title, message).map(
+    ({ url, body, token }) =>
+      fetch(url, {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          'content-type': 'application/json',
+          ...(token ? { authorization: 'Bearer ' + token } : {}),
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(10000),
+      }),
+  )
   if (settings.desktop_notifications) sends.push(desktop(title, message))
   if (settings.webhook_url)
     sends.push(
@@ -39,4 +51,36 @@ export const notifier = (db: Db) => async (title: string, message: string) => {
       }),
     )
   await Promise.allSettled(sends)
+}
+
+type Destination = { url: string; body: unknown; token?: string }
+/** Provider credentials stay in the server environment. Never include raw job output. */
+export const channels = (
+  env: Record<string, string | undefined>,
+  title: string,
+  message: string,
+) => {
+  const destinations: Destination[] = []
+  const text = (title + '\n' + message).slice(0, 1900)
+  const slack = env['KAMMACRON_SLACK_WEBHOOK']
+  const discord = env['KAMMACRON_DISCORD_WEBHOOK']
+  const telegram = env['KAMMACRON_TELEGRAM_TOKEN']
+  const chat = env['KAMMACRON_TELEGRAM_CHAT']
+  const line = env['KAMMACRON_LINE_TOKEN']
+  const to = env['KAMMACRON_LINE_TO']
+  if (slack) destinations.push({ url: slack, body: { text, mrkdwn: false } })
+  if (discord)
+    destinations.push({ url: discord, body: { content: text, allowed_mentions: { parse: [] } } })
+  if (telegram && chat)
+    destinations.push({
+      url: 'https://api.telegram.org/bot' + telegram + '/sendMessage',
+      body: { chat_id: chat, text },
+    })
+  if (line && to)
+    destinations.push({
+      url: 'https://api.line.me/v2/bot/message/push',
+      token: line,
+      body: { to, messages: [{ type: 'text', text }] },
+    })
+  return destinations
 }

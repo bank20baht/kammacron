@@ -252,7 +252,12 @@ export const cardRoutes = (ctx: AppContext) => {
           runService(
             Effect.gen(function* () {
               yield* toolWrite(request, Number(params.id), { leavesReview: true })
-              const moved = yield* cardService.move(ctx.db, Number(params.id), body)
+              const moved = yield* cardService.move(
+                ctx.db,
+                Number(params.id),
+                body,
+                !isToolCall(request),
+              )
               yield* holdIfAgent(ctx, request, Number(params.id), body.status)
               return moved
             }),

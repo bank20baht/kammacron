@@ -14,6 +14,8 @@ import { removeSchedule } from './retention'
 type NewSchedule = Omit<typeof schedules.$inferInsert, 'project_id'>
 
 type ScheduleShape = {
+  ssh_host?: string | null | undefined
+  docker_image?: string | null | undefined
   create_card?: unknown
   command?: string | null | undefined
   playbook?: string | null | undefined
@@ -44,6 +46,8 @@ export const shapeProblem = (s: ScheduleShape) => {
       'BAD_SCHEDULE',
       'a schedule runs exactly one of a command, a URL, a playbook, a card or an agent',
     )
+  if ((s.ssh_host || s.docker_image) && (!s.command || (s.ssh_host && s.docker_image)))
+    return invalid('BAD_SCHEDULE', 'Choose one execution host for a command')
   if (s.url && !fetchable(s.url))
     return invalid('BAD_SCHEDULE', `"${s.url}" is not an http or https URL`)
   if (s.leftover && !s.agent)

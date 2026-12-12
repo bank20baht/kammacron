@@ -41,6 +41,11 @@ export const explain = ({ args: [expr = ''], values: v }: Args) => {
     throw new CliError(2, e instanceof Error ? e.message : 'Bad cron expression')
   }
 }
+const executor = (v: Args['values']) => {
+  const selected = [v.ssh, v.docker, v.local].filter(Boolean)
+  if (selected.length > 1) return usage('Choose one of --ssh, --docker or --local')
+  return selected.length ? { ssh_host: v.ssh ?? null, docker_image: v.docker ?? null } : {}
+}
 const policy = (v: Args['values']) => ({
   ...(v.missed ? { missed: choice(v.missed, MISSED) } : {}),
   ...(v.backoff ? { backoff: choice(v.backoff, BACKOFF) } : {}),
@@ -64,6 +69,7 @@ const fields = (v: Args['values']) => {
   if (v['on-failure']) choice(v['on-failure'], ['create-card'])
   const runner = v.command ?? v.url ?? v.agent ?? v.playbook ?? v['create-card']
   return {
+    ...executor(v),
     ...policy(v),
     ...(runner
       ? {

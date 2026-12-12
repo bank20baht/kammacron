@@ -5,6 +5,7 @@ import { Elysia, t } from 'elysia'
 import type { AppContext } from '../context'
 import { RUN_STATUSES } from '../db/schema'
 import { runService } from '../effect/run'
+import { executions, jobById } from '../services/executions'
 import { runsService } from '../services/runs'
 import { idParams, oneOf } from './params'
 
@@ -12,6 +13,24 @@ import { idParams, oneOf } from './params'
 export const runRoutes = (ctx: AppContext) =>
   new Elysia()
     .use(liveMacro(ctx.live))
+    .get('/executions', ({ query }) => executions(ctx.db, query), {
+      query: t.Object({
+        project_id: t.Optional(t.Numeric()),
+        schedule_id: t.Optional(t.Numeric()),
+        failed: t.Optional(t.BooleanString()),
+        limit: t.Optional(t.Numeric({ minimum: 1, maximum: 200 })),
+      }),
+    })
+    .get('/jobs/:id', ({ params }) => jobById(ctx.db, Number(params.id)), { params: idParams() })
+    .post(
+      '/jobs/:id/stop',
+      ({ params, status }) =>
+        ctx.scheduler?.stopJob(Number(params.id))
+          ? { ok: true }
+          : status(409, { message: 'Job is not running' }),
+      { params: idParams() },
+    )
+    .post('/executions/stop', () => ctx.scheduler?.stopAll() ?? { stopped: 0 })
     .get('/runs', ({ query }) => runService(runsService.list(ctx.db, query)), {
       query: t.Object({
         project_id: t.Optional(t.Numeric()),

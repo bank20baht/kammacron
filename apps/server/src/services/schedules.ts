@@ -110,6 +110,7 @@ const getSchedule = (db: Executor, id: number) =>
   })
 
 export const scheduleService = {
+  get: getSchedule,
   agents: (ctx: Pick<AppContext, 'db' | 'worker'>, id: number) =>
     Effect.gen(function* () {
       const project = yield* projectService.get(ctx.db, id)

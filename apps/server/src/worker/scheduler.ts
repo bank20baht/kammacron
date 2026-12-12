@@ -621,6 +621,19 @@ export const createScheduler = (
       return true
     },
     /** Stop for a command or URL check: every time of that schedule going now. */
+    stopJob: (id: number) => {
+      const job = jobs.get(id)
+      job?.stop()
+      return !!job
+    },
+    stopAll: () => {
+      for (const handle of env.handles.values()) {
+        handle.stoppedByUser = true
+        handle.stop()
+      }
+      for (const job of jobs.values()) job.stop()
+      return { stopped: env.handles.size + jobs.size }
+    },
     stopSchedule: (scheduleId: number) => {
       const mine = [...jobs.values()].filter((job) => job.scheduleId === scheduleId)
       for (const job of mine) job.stop()

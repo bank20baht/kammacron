@@ -3,6 +3,7 @@
 import { realpathSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { dispatch } from './cli/dispatch'
 import { parse, helpFor } from './cli/args'
 import { failure } from './cli/errors'
 import { connect, proves, urlOf } from './cli/client'
@@ -28,6 +29,17 @@ import { exec } from './worker/git'
 const HELP = `kammacron: a scheduler with a board, on this machine
 
 Usage: kammacron <command> [options]
+
+  init [slug]         link this directory to a project
+  project             add, list, show, use or archive projects
+  card                add, list, move, assign, comment and manage dependencies
+  board               view the project's Kanban board
+  cron                schedule, explain, run and inspect jobs
+  run                 list, show, log, stop or retry executions
+  worker              status, limits, pause, resume, enable, disable, run-now
+  doctor              check service, tools and project directories
+
+Use kammacron <group> --help for commands. Add --json for scripts.
 
   setup               run it in the background from now on and open it (--port, --data-dir)
   start               run in the foreground (--port ${String(DEFAULT_PORT)}, --host 127.0.0.1, --data-dir ~/.kammacron, --no-worker)
@@ -209,6 +221,7 @@ const main = async () => {
       )
     return
   }
+  if (command === 'worker status') return statusCommand()
   switch (command) {
     case 'start':
       return startCommand()
@@ -217,19 +230,6 @@ const main = async () => {
       break
     case 'status':
       return statusCommand()
-    case 'pause':
-    case 'resume':
-      await (
-        await connect(dataDir)
-      ).request('patch', 'settings', { body: { paused: command === 'pause' } })
-      print(
-        values,
-        { paused: command === 'pause' },
-        command === 'pause'
-          ? 'paused: no new runs start (a run going now finishes; stop it in the web app)'
-          : 'resumed',
-      )
-      break
     case 'token': {
       const { url, token } = await connect(dataDir)
       console.log(
@@ -270,6 +270,7 @@ const main = async () => {
       }
       break
     default: {
+      if (command !== 'help') return dispatch(input, dataDir)
       const topic = helpFor(input.topic)
       if (topic)
         console.log('Usage\n' + topic + '\n\nGlobal options  --data-dir DIR  --no-color  --help')

@@ -150,6 +150,7 @@ export const cardRoutes = (ctx: AppContext) => {
               t.Numeric({ description: 'Only this project (list_projects for ids)' }),
             ),
             status: t.Optional(Status),
+            blocked: t.Optional(t.BooleanString()),
             tag: t.Optional(t.String({ description: 'Only cards with this tag' })),
             q: t.Optional(t.String({ description: 'Text in the title or body' })),
             archived: t.Optional(t.BooleanString({ description: 'true: archived cards instead' })),

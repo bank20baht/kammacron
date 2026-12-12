@@ -161,6 +161,11 @@ export const scheduleRoutes = (ctx: AppContext) =>
         },
       },
     )
+    .get(
+      '/schedules/:id',
+      ({ params }) => runService(scheduleService.get(ctx.db, Number(params.id))),
+      { params: Id },
+    )
     .patch(
       '/schedules/:id',
       ({ params, body }) => runService(scheduleService.update(ctx.db, Number(params.id), body)),

@@ -37,6 +37,7 @@ export type Card = typeof cards.$inferSelect
 export type CardQuery = {
   project_id?: number | undefined
   status?: CardStatus | undefined
+  blocked?: boolean | undefined
   tag?: string | undefined
   /** Text looked for in the title and the body. */
   q?: string | undefined
@@ -51,6 +52,7 @@ const queryCards = (db: Executor, query: CardQuery = {}) => {
   const where: SQL[] = [eq(cards.archived, query.archived ?? false)]
   if (query.project_id !== undefined) where.push(eq(cards.project_id, query.project_id))
   if (query.status !== undefined) where.push(eq(cards.status, query.status))
+  if (query.blocked) where.push(sql`exists (${blocked(db)})`)
   if (query.tag !== undefined) where.push(arrayContains(cards.tags, [query.tag]))
   if (query.q) {
     const like = `%${query.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`

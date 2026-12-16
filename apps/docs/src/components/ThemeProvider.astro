@@ -1,0 +1,14 @@
+---
+import StarlightTheme from '@astrojs/starlight/components/ThemeProvider.astro'
+---
+
+<StarlightTheme />
+<script is:inline>
+  // Keep Starlight's system preference and theme selector as the single source of truth.
+  {
+    const root = document.documentElement
+    const syncTheme = () => { root.dataset.bahtTheme = root.dataset.theme }
+    syncTheme()
+    new MutationObserver(syncTheme).observe(root, { attributes: true, attributeFilter: ['data-theme'] })
+  }
+</script>

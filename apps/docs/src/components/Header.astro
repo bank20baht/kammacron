@@ -1,0 +1,150 @@
+---
+import SiteTitle from '@astrojs/starlight/components/SiteTitle.astro'
+import Search from '@astrojs/starlight/components/Search.astro'
+import SocialIcons from '@astrojs/starlight/components/SocialIcons.astro'
+import LanguageSelect from '@astrojs/starlight/components/LanguageSelect.astro'
+import ThemeSelect from '@astrojs/starlight/components/ThemeSelect.astro'
+
+const { sidebar, hasSidebar, lang } = Astro.locals.starlightRoute
+const groups = sidebar.filter((item) => item.type === 'group')
+---
+
+<div class="docs-header">
+  <div class="brand">
+    <SiteTitle />
+    <span>Docs</span>
+  </div>
+  <nav aria-label={lang === 'th' ? 'หมวดคู่มือ' : 'Documentation sections'}>
+    {groups.map((group) => {
+      const first = group.entries[0]
+      const active = group.entries.some(item => item.type === 'link' && item.isCurrent)
+      return first?.type === 'link' && (
+        <a href={first.href} aria-current={active ? 'location' : undefined}>{group.label}</a>
+      )
+    })}
+  </nav>
+  <Search />
+  <div class:list={['tools', { 'in-menu': hasSidebar }]}>
+    <LanguageSelect />
+    <ThemeSelect />
+    <div class="social"><SocialIcons /></div>
+  </div>
+</div>
+
+<script>
+  import '@20baht/ui/components/icon'
+
+  // Enhance the native links without replacing Starlight's sidebar and scroll restoration.
+  for (const link of document.querySelectorAll<HTMLAnchorElement>('a[data-doc-icon]')) {
+    const icon = document.createElement('baht-icon')
+    icon.setAttribute('name', link.dataset['docIcon']!)
+    icon.setAttribute('size', '17')
+    icon.setAttribute('aria-hidden', 'true')
+    link.prepend(icon)
+  }
+</script>
+
+<style>
+  .docs-header, .brand, .tools, nav, .social {
+    display: flex;
+    align-items: center;
+  }
+  .docs-header {
+    height: 100%;
+    gap: clamp(1rem, 3vw, 3rem);
+  }
+  .brand {
+    gap: var(--baht-space-3);
+    flex-shrink: 0;
+  }
+  .brand :global(.site-title) {
+    gap: var(--baht-space-2);
+    font-size: 1.125rem;
+    font-weight: 750;
+    letter-spacing: -0.03em;
+    color: var(--baht-color-text);
+  }
+  .brand span {
+    border-inline-start: var(--baht-border-default);
+    padding-inline-start: var(--baht-space-3);
+    color: var(--baht-color-text-muted);
+    font-size: var(--baht-text-sm);
+  }
+  nav {
+    gap: var(--baht-space-1);
+    font-size: var(--baht-text-sm);
+    font-weight: 550;
+    white-space: nowrap;
+  }
+  nav a {
+    text-decoration: none;
+    color: var(--baht-color-text-muted);
+    padding: 0.45rem 0.8rem;
+    border-radius: var(--baht-radius-md);
+  }
+  nav a:hover, nav [aria-current] {
+    color: var(--baht-color-primary);
+    background: var(--baht-color-primary-tint);
+  }
+  .tools {
+    gap: var(--baht-space-5);
+  }
+  .social {
+    padding-left: var(--baht-space-5);
+    border-left: var(--baht-border-default);
+    color: var(--baht-color-text);
+  }
+  .social :global(a) {
+    color: inherit;
+  }
+  .tools :global(starlight-theme-select select) {
+    width: 8rem;
+  }
+  .docs-header :global([data-open-modal]) {
+    margin-inline-start: auto;
+  }
+  @media (min-width: 50rem) {
+    .docs-header :global([data-open-modal]) {
+      flex: 0 1 20rem;
+      width: 100%;
+      height: 2.5rem;
+      border-radius: var(--baht-radius-md);
+      background: var(--baht-color-bg);
+      color: var(--baht-color-text-muted);
+      border: var(--baht-border-default);
+      box-shadow: none;
+    }
+    .docs-header :global([data-open-modal]:hover) {
+      border-color: var(--baht-color-primary);
+    }
+  }
+  @media (max-width: 72rem) {
+    nav {
+      display: none;
+    }
+  }
+  @media (max-width: 49.999rem) {
+    .docs-header, .brand, .tools {
+      gap: var(--baht-space-2);
+    }
+    .docs-header :global([data-open-modal]) {
+      justify-content: center;
+      min-width: 2.5rem;
+    }
+    .in-menu, .social, .brand span, .tools :global(.caret) {
+      display: none;
+    }
+    .tools :global(select), .tools :global(starlight-theme-select select) {
+      width: 2.5rem;
+      padding: 0;
+      height: 2.75rem;
+      margin: 0;
+      color: transparent;
+    }
+    .tools :global(.label-icon) {
+      inset-inline-start: 50%;
+      transform: translateX(-50%);
+      font-size: 1.125rem;
+    }
+  }
+</style>

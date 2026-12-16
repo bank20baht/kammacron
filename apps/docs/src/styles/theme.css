@@ -1,108 +1,306 @@
-/*
- * The app's own look: konmek's blue as the accent, the worker's orange for asides,
- * Anuphan (the @20baht/ui face) for text and JetBrains Mono for code.
- */
-:root {
-  --sl-font: 'Anuphan', 'Archivo', system-ui, sans-serif;
-  --sl-font-mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
-  --sl-color-accent-low: #121d40;
-  --sl-color-accent: #5b79e4;
-  --sl-color-accent-high: #c9d4f7;
-  --sl-color-white: #ffffff;
-  --sl-color-gray-1: #e8edf2;
-  --sl-color-gray-2: #c4ccd8;
-  --sl-color-gray-3: #9aa6bb;
-  --sl-color-gray-4: #5d6877;
-  --sl-color-gray-5: #2a3243;
-  --sl-color-gray-6: #1b212d;
-  --sl-color-black: #0d1017;
+/* Use the app's neutral surfaces, cobalt actions and type for both locales. */
+:root[data-theme] {
+  --baht-font-family: 'Noto Sans Thai Variable', system-ui, sans-serif;
+  --baht-font-display: var(--baht-font-family);
+  --baht-font-mono: 'JetBrains Mono', 'Noto Sans Thai Variable', monospace;
+  --baht-color-link: var(--baht-primary);
+  --baht-color-border-control: var(--baht-color-border);
+  --baht-secondary-ink: var(--baht-color-text);
+  --sl-font: var(--baht-font-family);
+  --sl-font-mono: var(--baht-font-mono);
+  --sl-nav-height: 4.25rem;
+  --sl-sidebar-width: 17.5rem;
+  --sl-content-width: 48rem;
+  --sl-color-white: var(--baht-color-text);
+  --sl-color-black: var(--paper);
+  --sl-color-gray-1: var(--baht-color-text);
+  --sl-color-gray-2: color-mix(in srgb, var(--baht-color-text) 80%, var(--paper));
+  --sl-color-gray-3: var(--baht-color-text-muted);
+  --sl-color-gray-5: var(--baht-color-border);
+  --sl-color-gray-6: var(--baht-color-bg);
+  --sl-color-bg: var(--paper);
+  --sl-color-bg-nav: var(--paper);
+  --sl-color-bg-sidebar: var(--baht-color-bg);
+  --sl-color-bg-inline-code: var(--baht-color-bg);
+  --sl-color-hairline: var(--baht-color-border);
+  --sl-color-hairline-shade: var(--baht-color-border);
+  --sl-color-text: var(--sl-color-gray-2);
+  --sl-color-accent: var(--baht-color-primary);
+  --sl-color-text-accent: var(--baht-color-primary);
+  --sl-color-accent-low: var(--baht-color-primary-tint);
+  --sl-color-accent-high: var(--baht-color-primary);
+  --sl-text-h2: 1.45rem;
+  --sl-text-h3: 1.2rem;
+  --sl-line-height-headings: 1.4;
 }
 
 :root[data-theme='light'] {
-  --sl-color-accent-low: #e9eefb;
-  --sl-color-accent: #2449c4;
-  --sl-color-accent-high: #15203b;
-  --sl-color-white: #15203b;
-  --sl-color-gray-1: #1b2a4a;
-  --sl-color-gray-2: #2f3c55;
-  --sl-color-gray-3: #5b6980;
-  --sl-color-gray-4: #8b97ab;
-  --sl-color-gray-5: #d7e2f4;
-  --sl-color-gray-6: #f2f5fb;
-  --sl-color-gray-7: #f8fafd;
-  --sl-color-black: #ffffff;
-}
-
-.sl-markdown-content img {
-  border: 1px solid var(--sl-color-gray-5);
-  border-radius: 0.5rem;
-}
-
-.hero .tagline {
-  text-wrap: balance;
-}
-
-.sl-markdown-content img[src*='board'] {
-  box-shadow: 0.5rem 0.5rem 0 var(--sl-color-accent);
-}
-
-/*
- * The stickers' colours (<baht-sticker> reads these --baht-* tokens): the docs' cobalt for bodies,
- * deep ink for the second colour, and the app's orange for gold.
- */
-:root {
-  --baht-primary: #5b79e4;
-  --baht-neutral: #c9d4f7;
-  --baht-color-primary-tint: #1b2a52;
-  --baht-gold-400: #ff944f;
-  --baht-success: #3fb37f;
-  --baht-error: #e5534b;
-}
-:root[data-theme='light'] {
+  --paper: #fff;
   --baht-primary: #2449c4;
+  --baht-accent: #ff7417;
+  --baht-base-100: #fff;
+  --baht-base-200: #f6f6f4;
+  --baht-base-300: #ebebe8;
+  --baht-color-border: #deded9;
+  --baht-color-text: #1c1c1e;
+  --baht-color-text-muted: #5f5f63;
+  --baht-color-primary-tint: #e6edff;
   --baht-neutral: #142b49;
-  --baht-color-primary-tint: #dfe7fb;
   --baht-gold-400: #ff7417;
   --baht-success: #1f8a5b;
-  --baht-error: #c8372d;
 }
 
-/*
- * Press feedback: the hero's buttons give a little when pressed, so a click feels heard. Only
- * transform moves, on a strong ease-out; nothing moves under reduced motion.
- */
-.sl-link-button {
-  transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-.sl-link-button:active {
-  transform: scale(0.97);
-}
-@media (prefers-reduced-motion: reduce) {
-  .sl-link-button {
-    transition: none;
-  }
-  .sl-link-button:active {
-    transform: none;
-  }
+:root[data-theme='dark'] {
+  --paper: #1b1b1b;
+  --baht-primary: #8db8ff;
+  --baht-primary-content: #1c1c1e;
+  --baht-accent: #ff944f;
+  --baht-base-100: #242426;
+  --baht-base-200: #222224;
+  --baht-base-300: #323236;
+  --baht-color-text: #fafafa;
+  --baht-color-text-muted: #afafb5;
+  --baht-color-border: #3e3e42;
+  --baht-color-primary-tint: #243554;
+  --baht-neutral: #c9d4f7;
+  --baht-gold-400: #ff944f;
+  --baht-success: #3fb37f;
 }
 
-/* The hero's logo (raw html, so Starlight does not crop it square): its whole 3:2 width. */
-.hero-html img {
-  display: block;
-  width: 100%;
-  height: auto;
+:root[data-has-hero] {
+  --sl-content-width: 70rem;
 }
 
-.hero {
-  padding-block: 1rem 2rem;
+[data-has-hero] .content-panel,
+[data-has-sidebar] .content-panel:first-of-type {
+  padding-block: 0;
 }
 
-@media (max-width: 50rem) {
-  .hero > .hero-html {
-    width: min(45%, 12rem);
-  }
+[data-has-hero] .docs-header {
+  max-width: 70rem;
+  margin-inline: auto;
+}
+
+[data-has-hero] .not-content h2 {
+  color: var(--baht-color-text);
+  font-weight: 680;
+  font-size: 1.4rem;
+}
+
+.content-panel + .content-panel,
+.right-sidebar {
+  border: 0;
 }
 
 :lang(th).sl-markdown-content {
   line-height: 1.85;
+}
+
+.sl-markdown-content a:not(.not-content *) {
+  text-underline-offset: 0.18em;
+  text-decoration-thickness: 1px;
+}
+
+.sl-markdown-content img:not(.not-content *) {
+  border: var(--baht-border-default);
+  border-radius: var(--baht-radius-lg);
+}
+
+.sl-markdown-content :not(pre) > code {
+  border-radius: var(--baht-radius-xs);
+  overflow-wrap: anywhere;
+}
+
+.sl-markdown-content .expressive-code {
+  --ec-brdRad: var(--baht-radius-md);
+  --ec-frm-frameBoxShdCssVal: none;
+}
+
+.sl-markdown-content table {
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+
+.sl-markdown-content th {
+  background: var(--baht-color-bg);
+  color: var(--baht-color-text-muted);
+  font-size: var(--baht-text-sm);
+}
+
+.sl-markdown-content :is(th, td) {
+  padding: 0.7rem 0.875rem;
+  vertical-align: top;
+}
+
+.sl-markdown-content th:first-child {
+  border-start-start-radius: var(--baht-radius-md);
+}
+.sl-markdown-content th:last-child {
+  border-start-end-radius: var(--baht-radius-md);
+}
+
+.sl-markdown-content details {
+  padding: var(--baht-space-3) var(--baht-space-4);
+  border: var(--baht-border-default);
+  border-radius: var(--baht-radius-md);
+}
+
+.sl-markdown-content details[open] {
+  border-color: var(--baht-color-primary);
+}
+
+.sl-markdown-content summary {
+  font-size: 0.975rem;
+}
+
+.sl-markdown-content summary::before {
+  color: var(--baht-color-primary);
+}
+
+.sl-steps > li::before {
+  background: var(--baht-color-primary-tint);
+  color: var(--baht-color-primary);
+  box-shadow: none;
+  font-family: var(--baht-font-mono);
+}
+.sl-steps > li::after {
+  background: var(--baht-color-border);
+}
+.sl-steps > li > p:first-child {
+  font-size: 1.1rem;
+  color: var(--baht-color-text);
+}
+.sl-steps > li > p:first-child + p {
+  margin-top: 0.375rem;
+}
+
+.sidebar-content .top-level > li + li {
+  margin-top: 1.1rem;
+}
+.sidebar-content .top-level ul li {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.sidebar-content summary {
+  margin-bottom: var(--baht-space-1);
+  padding-inline: var(--baht-space-3);
+}
+.sidebar-content .large {
+  color: var(--baht-color-text);
+  font-size: 0.9375rem;
+  font-weight: 680;
+}
+.sidebar-content .top-level a {
+  padding: 0.5rem var(--baht-space-3);
+  border-radius: var(--baht-radius-md);
+  line-height: 1.5;
+}
+.sidebar-content .top-level a:hover {
+  background: var(--baht-base-300);
+}
+.sidebar-content .top-level [aria-current='page'] {
+  background: var(--baht-color-primary-tint);
+  color: var(--baht-color-primary);
+}
+.sidebar-content [data-doc-icon] {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+.sidebar-content [data-doc-icon]:not(:has(baht-icon)) {
+  padding-inline-start: calc(var(--baht-space-3) + 17px + 0.625rem);
+}
+.sidebar-content [data-doc-icon] baht-icon {
+  width: 17px;
+}
+.sidebar-content [data-doc-icon]:not([aria-current]) baht-icon {
+  color: var(--baht-color-text-muted);
+}
+.sl-menu-button {
+  color: var(--baht-color-text);
+  background: transparent;
+  border-radius: var(--baht-radius-sm);
+  box-shadow: none;
+}
+.sl-menu-button:has(~ :popover-open) {
+  color: var(--baht-color-primary);
+  background: var(--baht-color-primary-tint);
+}
+
+.right-sidebar-panel {
+  padding-top: 2.25rem;
+}
+.right-sidebar-panel h2 {
+  font-size: var(--baht-text-sm);
+  font-weight: 650;
+}
+.right-sidebar-panel a {
+  --pad-inline: var(--baht-space-3);
+  border-inline-start: 2px solid var(--baht-color-border);
+  border-radius: 0;
+  padding-block: 0.45rem;
+  line-height: 1.45;
+}
+.right-sidebar-panel a[aria-current='true'] {
+  border-color: var(--baht-color-primary);
+  color: var(--baht-color-primary);
+  font-weight: 600;
+}
+
+.pagination-links a {
+  box-shadow: none;
+  border-radius: var(--baht-radius-md);
+  color: var(--baht-color-text-muted);
+  background: var(--baht-color-surface);
+  font-size: var(--baht-text-sm);
+}
+.pagination-links a:hover {
+  border-color: var(--baht-color-primary);
+}
+.pagination-links .link-title {
+  font-weight: 600;
+  font-size: 1rem;
+  color: var(--baht-color-primary);
+}
+
+@media (max-width: 49.999rem) {
+  :root[data-theme] {
+    --sl-nav-height: 3.75rem;
+  }
+  .sidebar-content .top-level a {
+    padding-block: 0.65rem;
+  }
+}
+
+/* Vite fingerprints the same day and night illustrations as the web app. */
+[data-scene-art='board'] {
+  --scene: url('../../../web/public/illustrations/header-board-day-v2.webp');
+}
+[data-theme='dark'] [data-scene-art='board'] {
+  --scene: url('../../../web/public/illustrations/header-board-night.webp');
+}
+[data-scene-art='settings'] {
+  --scene: url('../../../web/public/illustrations/header-settings-crayon.webp');
+}
+[data-theme='dark'] [data-scene-art='settings'] {
+  --scene: url('../../../web/public/illustrations/header-settings-night.webp');
+}
+[data-scene-art='cron'] {
+  --scene: url('../../../web/public/illustrations/header-cron-crayon.webp');
+}
+[data-theme='dark'] [data-scene-art='cron'] {
+  --scene: url('../../../web/public/illustrations/header-cron-night.webp');
+}
+[data-scene-art='runs'] {
+  --scene: url('../../../web/public/illustrations/header-runs-crayon.webp');
+}
+[data-theme='dark'] [data-scene-art='runs'] {
+  --scene: url('../../../web/public/illustrations/header-runs-night.webp');
+}
+[data-scene-art='review'] {
+  --scene: url('../../../web/public/illustrations/header-review-crayon.webp');
+}
+[data-theme='dark'] [data-scene-art='review'] {
+  --scene: url('../../../web/public/illustrations/header-review-night.webp');
 }

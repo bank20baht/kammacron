@@ -1,24 +1,39 @@
 ---
-/**
- * The page title, and the guide's sticker beside it when its frontmatter names one (`sticker:`).
- * One small sticker a page: it pops in once and rests, replays when hovered, and is a still
- * picture under reduced motion. Only that sticker's module is fetched (`loadSticker`).
- */
 import Default from '@astrojs/starlight/components/PageTitle.astro'
 
-const { sticker } = Astro.locals.starlightRoute.entry.data
+const { entry, sidebar, siteTitleHref, lang } = Astro.locals.starlightRoute
+const group = sidebar.find((item) => item.type === 'group' &&
+  item.entries.some((child) => child.type === 'link' && child.isCurrent))
+const { sticker } = entry.data
+const scenes: Record<string, string> = {
+  'start/install': 'settings',
+  'start/first-steps': 'board',
+  'guides/board': 'board',
+  'guides/review': 'review',
+  'guides/worker': 'runs',
+  'guides/schedules': 'cron',
+  'guides/sessions': 'runs',
+  'reference/project-settings': 'settings',
+  'reference/settings': 'settings',
+}
+const scene = scenes[entry.id.replace(/^th\//, '')]
 ---
 
-{
-  sticker ? (
-    <div class="titled">
-      <Default />
-      <baht-sticker data-sticker={sticker} once replay-on-hover enter="0.1" aria-hidden="true" />
-    </div>
-  ) : (
+<div class="titled" data-scene-art={scene}>
+  <div class="heading">
+    {group && (
+      <div class="crumbs" data-pagefind-ignore>
+        <a href={siteTitleHref}>{lang === 'th' ? 'หน้าหลัก' : 'Home'}</a>
+        <baht-icon name="chevron-right" size="14" />
+        <span>{group.label}</span>
+      </div>
+    )}
     <Default />
-  )
-}
+  </div>
+  {!scene && sticker && (
+    <baht-sticker data-sticker={sticker} once replay-on-hover enter="0.1" aria-hidden="true" />
+  )}
+</div>
 
 <script>
   import '@20baht/stickers/element'
@@ -37,16 +52,45 @@ const { sticker } = Astro.locals.starlightRoute.entry.data
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 1rem;
+    gap: var(--baht-space-4);
+    min-height: 8rem;
+    position: relative;
+    border-bottom: var(--baht-border-default);
   }
-  baht-sticker {
-    flex: none;
-    width: 4.5rem;
-    margin-top: 1rem;
+  .titled[data-scene-art]::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: var(--scene) right bottom / auto 100% no-repeat;
+    mask-image: linear-gradient(to right, transparent 60%, black 78%);
   }
+  .heading {
+    position: relative;
+    padding-block: var(--baht-space-6);
+  }
+  [data-scene-art] .heading { max-width: 68%; }
+  .crumbs {
+    display: flex;
+    align-items: center;
+    gap: var(--baht-space-2);
+    color: var(--baht-color-text-muted);
+    font-size: var(--baht-text-sm);
+    font-weight: 500;
+  }
+  .crumbs a { text-decoration: none; color: var(--baht-color-primary); }
+  .crumbs a:hover { text-decoration: underline; }
+  .heading :global(h1) {
+    font-size: clamp(1.75rem, 3vw, 2.375rem);
+    margin-top: var(--baht-space-2);
+    line-height: 1.35;
+    font-weight: 720;
+    text-wrap: balance;
+  }
+  baht-sticker { width: 4.5rem; flex: none; }
   @media (max-width: 40rem) {
-    baht-sticker {
-      width: 3.5rem;
-    }
+    .titled { min-height: 7rem; }
+    .titled[data-scene-art]::before { background-size: auto 5.25rem; }
+    baht-sticker { width: 3.5rem; }
   }
 </style>

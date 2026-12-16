@@ -1,0 +1,78 @@
+---
+import { Image } from 'astro:assets'
+import '@20baht/ui/css/components/tabs.css'
+import board from '../assets/board.png'
+import calendar from '../assets/calendar.png'
+import review from '../assets/review.png'
+import run from '../assets/run.png'
+
+const th = Astro.currentLocale === 'th'
+const heading = th ? 'หน้าจอในแอป' : 'Inside the app'
+const views = [
+  { key: 'board', label: th ? 'บอร์ด' : 'Board', src: board, alt: th ? 'การ์ดแยกตามสถานะงาน' : 'Cards grouped by status' },
+  { key: 'calendar', label: th ? 'ปฏิทิน' : 'Calendar', src: calendar, alt: th ? 'งานตามเวลาในแต่ละวัน' : 'Scheduled work by day' },
+  { key: 'review', label: th ? 'ตรวจงาน' : 'Review', src: review, alt: th ? 'การ์ดที่รอการตัดสินใจ' : 'A card waiting for a decision' },
+  { key: 'runs', label: th ? 'ผลการรัน' : 'Runs', src: run, alt: th ? 'ผลลัพธ์ของแต่ละขั้นตอน' : 'Results for each step of a run' },
+]
+---
+
+<section class="preview not-content">
+  <h2>{heading}</h2>
+  <baht-tabs label={heading} data-preview>
+    {views.map(({ key, label, src, alt }) => (
+      <div data-tab={key} data-label={label}>
+        <a href={src.src} aria-label={th ? `ขยายภาพ${label}` : `Enlarge ${label} screenshot`}>
+          <Image src={src} widths={[640, 1120, 1920]} sizes="(min-width: 72rem) 70rem, 100vw" alt={alt} />
+        </a>
+      </div>
+    ))}
+  </baht-tabs>
+</section>
+
+<script>
+  import '@20baht/ui/components/tabs'
+  import type { BahtTabs } from '@20baht/ui/components/tabs'
+  for (const tabs of document.querySelectorAll<BahtTabs>('baht-tabs[data-preview]')) {
+    tabs.tabs = Array.from(tabs.querySelectorAll<HTMLElement>('[data-tab]'), (panel) => ({
+      key: panel.dataset['tab']!,
+      label: panel.dataset['label']!,
+    }))
+  }
+</script>
+
+<style>
+  .preview {
+    margin-top: var(--baht-space-10);
+    position: relative;
+  }
+  baht-tabs { display: block; }
+  @media (scripting: enabled) {
+    baht-tabs:not(:defined) { padding-top: 3.75rem; }
+    baht-tabs:not(:defined) > [data-tab] ~ [data-tab] { display: none; }
+  }
+  .preview :global(.baht-tabs-list) {
+    justify-content: safe center;
+    gap: var(--baht-space-3);
+  }
+  .preview :global(.baht-tabs-tab--on) {
+    color: var(--baht-color-primary);
+    font-weight: 650;
+  }
+  .preview :global(.baht-tabs-panels) { padding-top: var(--baht-space-5); }
+  a {
+    display: block;
+    cursor: zoom-in;
+    border-radius: var(--baht-radius-lg);
+    overflow: hidden;
+    border: var(--baht-border-default);
+  }
+  img { display: block; width: 100%; height: auto; }
+  @media (min-width: 50rem) and (scripting: enabled) {
+    h2 { position: absolute; top: 0; }
+    .preview :global(.baht-tabs-list) { justify-content: end; }
+  }
+  @media (max-width: 32rem) {
+    .preview :global(.baht-tabs-list) { gap: 0; }
+    .preview :global(.baht-tabs-tab) { padding-inline: 0.55rem; }
+  }
+</style>

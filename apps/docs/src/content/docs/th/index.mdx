@@ -4,31 +4,17 @@ description: ตั้งเวลารันคำสั่ง ตรวจ UR
 template: splash
 hero:
   title: kammacron
-  image:
-    html: '<img src="/brand/app-icon.webp?v=glow-3" width="768" height="512" alt="" fetchpriority="high" />'
   tagline: ตั้งเวลารันคำสั่ง หรือให้ Claude และ Codex รับงานจากบอร์ด Kanban บนเครื่องของคุณ
   actions:
     - text: เริ่มใช้งาน
       link: /th/start/install/
-      icon: right-arrow
     - text: ลองรันงานแรก
       link: /th/start/first-steps/
-      variant: minimal
 ---
 
 import GuideLinks from '../../../components/GuideLinks.astro'
-
-ถ้าใช้ macOS หรือ Linux และมี [Bun](https://bun.sh) 1.3 ขึ้นไป ให้รันคำสั่งนี้แล้วเปิดลิงก์เข้าสู่ระบบในเทอร์มินัล
-
-```sh
-bunx kammacron start
-```
+import ProductPreview from '../../../components/ProductPreview.astro'
 
 <GuideLinks />
 
-<details>
-<summary>ดูตัวอย่างบอร์ด ปฏิทิน และประวัติการรัน</summary>
-
-![บอร์ด งานตามเวลา งานรอตรวจ ประวัติการรัน และปฏิทิน](../../../assets/features.png)
-
-</details>
+<ProductPreview />

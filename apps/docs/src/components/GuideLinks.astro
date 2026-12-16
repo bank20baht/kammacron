@@ -1,4 +1,5 @@
 ---
+import '@20baht/ui/css/components/card.css'
 const th = Astro.currentLocale === 'th'
 const guides = [
   {
@@ -28,23 +29,27 @@ const guides = [
 ]
 ---
 
-<nav class="guides not-content" aria-label={th ? 'คู่มือ' : 'Guides'}>
-  {
-    guides.map((guide, i) => (
-      <a href={`${th ? '/th' : ''}/guides/${guide.path}`}>
-        <baht-sticker
-          name={guide.sticker}
-          once
-          replay-on-hover
-          enter={0.1 * (i + 1)}
-          aria-hidden="true"
-        />
-        <strong>{guide.title} <span aria-hidden="true">→</span></strong>
-        <small>{guide.text}</small>
-      </a>
-    ))
-  }
-</nav>
+<section class="topics not-content">
+  <h2 id="guides">{th ? 'คู่มือตามงาน' : 'Guides by task'}</h2>
+  <nav class="guides" aria-labelledby="guides">
+    {
+      guides.map((guide, i) => (
+        <a class="baht-card" href={`${th ? '/th' : ''}/guides/${guide.path}`}>
+          <baht-sticker
+            name={guide.sticker}
+            once
+            replay-on-hover
+            enter={0.1 * (i + 1)}
+            aria-hidden="true"
+          />
+          <baht-icon name="arrow-right" size="19" />
+          <strong>{guide.title}</strong>
+          <small>{guide.text}</small>
+        </a>
+      ))
+    }
+  </nav>
+</section>
 
 <script>
   import '@20baht/stickers/element'
@@ -58,56 +63,67 @@ const guides = [
 </script>
 
 <style>
+  .topics {
+    margin-top: var(--baht-space-8);
+  }
   .guides {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 1rem;
-    margin-block: 1.75rem;
+    gap: var(--baht-space-4);
+    margin-top: var(--baht-space-4);
   }
   a {
+    position: relative;
     display: grid;
     grid-template-rows: auto auto 1fr;
-    padding: 1rem;
-    border: 1px solid var(--sl-color-gray-5);
-    border-radius: 0.75rem;
-    color: var(--sl-color-white);
+    padding: var(--baht-space-5);
+    border-radius: var(--baht-radius-lg);
     text-decoration: none;
   }
   a:is(:hover, :focus-visible) {
-    border-color: var(--sl-color-accent);
-    background: var(--sl-color-accent-low);
+    border-color: var(--baht-color-primary);
+    color: var(--baht-color-primary);
   }
   baht-sticker {
     width: 5rem;
-    margin-bottom: 0.5rem;
+    margin: -0.6rem 0 0.4rem -0.6rem;
   }
-  span {
-    color: var(--sl-color-text-accent);
+  baht-icon {
+    position: absolute;
+    top: var(--baht-space-5);
+    right: var(--baht-space-5);
+    color: var(--baht-color-primary);
+  }
+  strong {
+    font-size: 1.1rem;
+    font-weight: 680;
   }
   small {
-    color: var(--sl-color-gray-2);
-    font-size: var(--sl-text-sm);
+    color: var(--baht-color-text-muted);
+    font-size: var(--baht-text-sm);
+    line-height: 1.55;
   }
-  @media (max-width: 55rem) {
-    .guides {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
+  @media (max-width: 56rem) {
+    .guides { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
-  @media (max-width: 36rem) {
-    .guides {
-      grid-template-columns: 1fr;
-      gap: 0.625rem;
-    }
+  @media (max-width: 40rem) {
+    .guides { grid-template-columns: 1fr; gap: var(--baht-space-2); }
     a {
-      grid-template-columns: 3.5rem 1fr;
+      grid-template-columns: 3.5rem 1fr auto;
       grid-template-rows: auto auto;
-      column-gap: 0.75rem;
-      padding: 0.75rem;
+      column-gap: var(--baht-space-3);
+      padding: var(--baht-space-3);
     }
     baht-sticker {
       grid-row: span 2;
       width: 100%;
       margin: 0;
     }
+    baht-icon {
+      position: static;
+      grid-area: 1 / 3 / 3;
+      align-self: center;
+    }
+    strong { font-size: 1rem; }
   }
 </style>

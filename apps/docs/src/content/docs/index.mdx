@@ -4,31 +4,17 @@ description: Run commands, check URLs or give Claude and Codex tasks from a Kanb
 template: splash
 hero:
   title: kammacron
-  image:
-    html: '<img src="/brand/app-icon.webp?v=glow-3" width="768" height="512" alt="" fetchpriority="high" />'
   tagline: Schedule commands or give Claude and Codex tasks from your Kanban board. Everything runs on your machine.
   actions:
     - text: Get started
       link: /start/install/
-      icon: right-arrow
     - text: Run your first job
       link: /start/first-steps/
-      variant: minimal
 ---
 
 import GuideLinks from '../../components/GuideLinks.astro'
-
-On macOS or Linux with [Bun](https://bun.sh) 1.3+, run this and open the sign-in link in your terminal.
-
-```sh
-bunx kammacron start
-```
+import ProductPreview from '../../components/ProductPreview.astro'
 
 <GuideLinks />
 
-<details>
-<summary>Preview the board, calendar and run history</summary>
-
-![Board, cron jobs, review queue, runs, timeline and calendar](../../assets/features.png)
-
-</details>
+<ProductPreview />

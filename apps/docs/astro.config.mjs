@@ -32,6 +32,7 @@ export default defineConfig({
         'Schedule commands, check URLs and manage tasks for Claude or Codex on a local Kanban board.',
       logo: { src: './src/assets/app-mark.webp', replacesTitle: false },
       favicon: '/favicon.ico?v=buffalo-1',
+      head: [{ tag: 'link', attrs: { rel: 'describedby', href: '/llms.txt', type: 'text/plain' } }],
       components: {
         Header: './src/components/Header.astro',
         Hero: './src/components/Hero.astro',

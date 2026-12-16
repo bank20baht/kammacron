@@ -1,26 +1,30 @@
 ---
 title: Playbook
-description: สิ่งที่ run ทำกับการ์ดทีละ step ในไดเรกทอรีของโปรเจกต์
+description: สร้างชุดคำสั่งและขั้นตอนของ Claude ให้ worker ทำตามลำดับ
 ---
 
 import PlaybookGraph from '../../../../components/PlaybookGraph.astro'
 
-playbook คือรายการ step ที่รันตามลำดับ ในไดเรกทอรีของโปรเจกต์ สำหรับการ์ดแต่ละใบที่ worker หยิบ:
+Playbook คือชุดขั้นตอนที่ [worker](/th/guides/worker/) รันตามลำดับในโฟลเดอร์โปรเจกต์ แต่ละการ์ดใช้ชุด `default` ซึ่งเริ่มด้วย Claude หนึ่งขั้นตอน
 
-| Step        | ทำอะไร                                                                                        |
-| ----------- | --------------------------------------------------------------------------------------------- |
-| **Claude**  | `claude -p` หนึ่งครั้งกับการ์ด พร้อมกฎของ run และ allowlist ดู[การ์ดถูกทำงานอย่างไร](/th/guides/worker/) |
-| **Command** | `sh -c <command>` ในไดเรกทอรี: การทดสอบ, build, `ssh` ไปอีกเครื่อง, deploy                        |
+## ลองสร้างชุดทดสอบ
 
-โปรเจกต์ใหม่มี step Claude หนึ่งอัน แก้ step ได้ที่ **Settings → Projects → (a project) → Playbook** ซึ่ง **Claude step**, **Command** และ **Command over SSH** เพิ่ม step จาก template
+1. เปิด **Settings → Projects** เลือกโปรเจกต์ แล้วไปที่ **Playbook**
+2. กด **Add playbook** ตั้งชื่อ `test` ใช้ตัวพิมพ์เล็ก ตัวเลข และ `-` ได้
+3. สำหรับโปรเจกต์ที่ใช้ Bun ให้ตั้งขั้นตอนเดียวเป็น **Command** ใส่ `bun test` แล้วกด **Save playbook**
+4. เปิด worker แล้วเพิ่มแท็ก `playbook:test` ให้การ์ดใน **To do** ที่ไม่ได้ตั้งเป็น **Human** หรือ[ตั้งเวลารัน](/th/guides/schedules/)
 
-## หลาย playbook
+แท็กนี้ใช้ได้โดยไม่ต้องมี `auto-pilot` ถ้าชื่อชุดไม่ตรง การ์ดจะไป **Review** ใช้แท็กเดียวกันกับ `create_cards` ผ่าน MCP ได้
 
-โปรเจกต์มี `default` และอื่นๆ ที่ตั้งชื่อด้วยตัวพิมพ์เล็ก ตัวเลข และ `-` เช่น `deploy` การ์ดรัน `default` เว้นแต่ติดแท็ก `playbook:<name>` การ์ดที่มีแท็ก playbook ถูกหยิบโดยไม่ต้องมี `auto-pilot` ดังนั้น playbook ที่เป็นคำสั่งล้วนไม่ต้องใช้ Claude แท็กที่ชี้ไป playbook ที่ไม่มีจะส่งการ์ดไป Review ในตัวแก้ไข แต่ละ playbook เป็นแท็บ **Add playbook** สร้างใหม่ และลบได้ทุกอันยกเว้น `default` MCP client สร้างการ์ดแบบนี้ได้ด้วย `create_cards` และแท็ก `playbook:deploy` [ตารางเวลา](/th/guides/schedules/)รัน playbook ตามเวลาได้
+## เมื่อขั้นตอนจบ
 
-## ตัวอย่าง
+- **Command** รันผ่าน `sh -c` และผ่านเมื่อจบด้วยรหัส 0 เปิด **Go on when it fails** เพื่อบันทึกข้อผิดพลาดแล้วทำต่อ
+- **Claude step** เรียก `claude -p` และไปต่อเมื่อย้ายการ์ดไป **Done** หากส่งคืนให้คน งานจะหยุด ถ้าทิ้งไว้ใน **Doing** ถือว่าล้มเหลว
+- เมื่อผ่านครบ การ์ดจะไป **Done** ถ้าล้มเหลวและไม่ได้ตั้งให้ทำต่อ ระบบจะข้ามขั้นตอนที่เหลือแล้วส่งไป [Review](/th/guides/review/) พร้อมผลลัพธ์
+- กด **Stop** เพื่อหยุดขั้นตอนปัจจุบันและโปรเซสที่เริ่มไว้
 
-Install, Claude แล้ว test, deploy และ migrate ผ่าน SSH:
+<details>
+<summary>ตัวอย่างหลายขั้นตอนพร้อม SSH</summary>
 
 | #   | Step    | Kind    | Command                                                       |
 | --- | ------- | ------- | ------------------------------------------------------------- |
@@ -34,13 +38,7 @@ Install, Claude แล้ว test, deploy และ migrate ผ่าน SSH:
 
 SSH ใช้กุญแจ, agent (`SSH_AUTH_SOCK`) และ `~/.ssh/config` ของเครื่องนี้ ถ้าจะให้ Claude จัดการ SSH เอง อนุญาต `Bash(ssh app-1:*)` ใน step ของมัน
 
-## step ทำงานอย่างไร
-
-- step Claude ไปต่อเมื่อ Claude ย้ายการ์ดไป **Done** เท่านั้น ถ้ามันย้ายไป **Review** หรือกลับ **To do** พร้อมคำถาม step ที่เหลือจะรอ เพราะการ์ดเป็นของคนแล้ว ถ้าจบโดยการ์ดยังอยู่ใน **Doing** นับว่าล้มเหลว
-- step Command ผ่านเมื่อ exit 0 ถ้าเปิด **Go on when it fails** ความล้มเหลวจะถูกบันทึกใน run และ playbook ไปต่อ
-- ความล้มเหลวอื่นหยุด playbook: การ์ดไป **Review** พร้อมเหตุผล (`step "Test" failed: exit 1`) และท้ายผลลัพธ์เป็น comment และข้าม step ที่เหลือ
-- ถ้าทุก step ผ่านและไม่มีอะไรย้ายการ์ด การ์ดจะย้ายไป **Done**
-- **Stop** บน run หยุด step ปัจจุบันและสิ่งที่มันเริ่ม
+</details>
 
 ## สิ่งที่คำสั่งได้รับ
 
@@ -54,7 +52,7 @@ SSH ใช้กุญแจ, agent (`SSH_AUTH_SOCK`) และ `~/.ssh/config` 
 | `KAMMACRON_RUN_ID`      | id ของ run                                |
 | `KAMMACRON_PROJECT_DIR` | ไดเรกทอรีของโปรเจกต์                        |
 
-## ตัวเลือกของ step
+## ตัวเลือกแต่ละขั้นตอน
 
 | Step    | ตัวเลือก                     | ทำอะไร                                       |
 | ------- | -------------------------- | -------------------------------------------- |
@@ -69,4 +67,4 @@ SSH ใช้กุญแจ, agent (`SSH_AUTH_SOCK`) และ `~/.ssh/config` 
 
 ## Git
 
-kammacron ไม่แตะ git ในไดเรกทอรีเลย branch, commit และ push ทำตามคำสั่งของโปรเจกต์ (`CLAUDE.md`, `.claude-worker/prompt.md`) ถ้าไม่ได้พูดถึง Claude ถูกสั่งไม่ให้ push หรือ deploy บอร์ดแสดง branch, ระยะห่างจาก `origin` และการเปลี่ยนแปลงที่ยังไม่ commit แบบอ่านอย่างเดียว
+บอร์ดแสดง branch และไฟล์ที่เปลี่ยนแบบอ่านอย่างเดียว กำหนดวิธี commit และ push ใน `CLAUDE.md` หรือ `.claude-worker/prompt.md` หากไม่ได้ระบุ ระบบจะสั่งให้ Claude งด push และ deploy

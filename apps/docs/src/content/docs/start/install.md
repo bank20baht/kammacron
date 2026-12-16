@@ -1,10 +1,10 @@
 ---
 title: Install
-description: What kammacron needs, and three ways to run it.
+description: Start kammacron with Bun on macOS or Linux and sign in.
 sticker: terminal
 ---
 
-kammacron needs [Bun](https://bun.sh) 1.3 or later, and whatever your commands use. For Claude steps, also [Claude Code](https://claude.com/claude-code), signed in as the same user.
+You need **macOS or Linux** and [Bun](https://bun.sh) **1.3+**. Claude and Codex are optional.
 
 ## Try it
 
@@ -12,32 +12,43 @@ kammacron needs [Bun](https://bun.sh) 1.3 or later, and whatever your commands u
 bunx kammacron start
 ```
 
-It serves the web app on [http://127.0.0.1:7420](http://127.0.0.1:7420), keeps its data in `~/.kammacron` and prints a sign-in link. The link works once, within 10 minutes. Later, `kammacron open` signs a browser in. Stop with Ctrl+C.
+Open the **sign-in link** printed in the terminal. It works once within 10 minutes. Leave the terminal open while you [run your first job](/start/first-steps/).
+
+- Expired link? Run `bunx kammacron open` in another terminal.
+- Press **Ctrl+C** to stop. Your data stays in `~/.kammacron`.
 
 ## Keep it running
+
+Stop the trial with **Ctrl+C** first. Then install the background service.
 
 ```sh
 bun add -g kammacron && kammacron setup
 ```
 
-`setup` installs a service (launchd on macOS, `systemd --user` on Linux), waits until it answers and opens the web app, signed in. It warns when `git` or `claude` is not on your `PATH`.
+`setup` opens the app at [127.0.0.1:7420](http://127.0.0.1:7420) and signs you in. The service starts at login.
 
-- The service saves your shell's `PATH`. Run `setup` again after it changes.
-- It idles at about 210 MB. The first start, which creates the database, briefly takes about 1.1 GB.
-- The port is 7420. `kammacron setup --port 7421` picks another, and `setup` without `--port` goes back to 7420.
-- Stop a running `kammacron start` first, since it holds the data.
-- `kammacron uninstall-service` removes the service and keeps the data. `kammacron install-service` installs it without waiting or opening anything.
+| To                               | Run                           |
+| -------------------------------- | ----------------------------- |
+| Open the app                     | `kammacron open`              |
+| Change the port                  | `kammacron setup --port 7421` |
+| Update and restart               | `kammacron update`            |
+| Remove the service and keep data | `kammacron uninstall-service` |
 
-## An app in the Dock or taskbar
+<details>
+<summary>Service settings and update checks</summary>
 
-The web app installs as a PWA with its own window and icon. In Chrome or Edge, use the install icon in the address bar. In Safari (macOS 14+), use _File_ → _Add to Dock_. Browsers install only from `127.0.0.1`, `localhost` or https. The window says so when kammacron is not running.
+- The service uses launchd on macOS or `systemd --user` on Linux. Rerun `setup` after changing your shell's `PATH`. Without `--port`, it resets the port to 7420.
+- Allow about 1.1 GB of memory for the first start and 210 MB when idle.
+- Use `kammacron install-service` to install without opening the browser.
+- To disable daily npm update checks, set `KAMMACRON_NO_UPDATE_CHECK=1` before setup.
 
-## One file
+</details>
 
-From a clone, `bun run compile` builds `dist/bin/kammacron-<os>-<arch>`, with the server, web app and migrations inside.
+<details>
+<summary>Dock, taskbar or standalone binary</summary>
 
-## Update
+- **Chrome or Edge** — Use the install icon in the address bar on localhost, 127.0.0.1 or HTTPS.
+- **Safari on macOS 14+** — Choose **File → Add to Dock**.
+- **From source** — Run `bun run compile` in the repository to build `dist/bin/kammacron-<os>-<arch>`.
 
-`kammacron start` and `kammacron status` say when a newer release is out. Run `kammacron update` to install it (for a `bun add -g` copy) and restart the service. kammacron asks `registry.npmjs.org` once a day. `KAMMACRON_NO_UPDATE_CHECK=1` stops that (set it before `setup`).
-
-Next: [first steps](/start/first-steps/).
+</details>

@@ -1,50 +1,39 @@
 ---
-title: First steps
-description: A project, a cron job, and Claude or Codex working the cards you tagged auto pilot.
+title: Run your first job
+description: Run a command in your project folder, check its output and turn off the schedule.
 sticker: notebook
 ---
 
-import { Steps, Aside } from '@astrojs/starlight/components'
+import { Steps } from '@astrojs/starlight/components'
+
+[Start kammacron](/start/install/) and sign in. This example prints your project folder. It needs no AI account.
 
 <Steps>
 
-1. **Project.** **Settings → Projects → Add project** (or **Add a project** on the welcome page) asks for the **directory** (say `~/ops`), what agents may do there (watch or autopilot, extra Bash commands, web tools), and a first cron job from a template. Turn on **Run this project on its schedule** in its settings for the project's worker to take cards on its own. Cron jobs run without it.
+1. **Add a project**
 
-2. **A cron job with a command.** Open **Cron jobs** and **Add cron job**. Name it, pick **Command** under **Who does it**, enter the command, and set **When** (a time and days, every N minutes, hourly, or a cron).
+   Choose **Add a project** on the welcome screen or **Settings → Projects → Add project**. Enter an existing folder in **Directory**. Keep the defaults, choose **Not now** if asked about a first job, then select **Create project**.
+
+2. **Add a command**
+
+   Open **Cron jobs**, select the project and click **Add cron job**. Name it `demo`. Under **Who does it**, choose **Command**. In **The task**, enter
 
    ```sh
-   curl -fsS --max-time 10 https://example.com/health
+   pwd
    ```
 
-   A failure gives one card and one notification (desktop, or the webhook in **Settings**), and later failures join that card until it is done. **Run now** runs it at once.
+3. **Save and run**
 
-3. **More than one command.** A schedule can run the project's **Playbook** instead. See [playbooks](/guides/playbook/).
+   In **When**, keep the default schedule. Click **Add cron job**, then **Run now** beside `demo`.
+
+4. **Check the result**
+
+   Open **History**. Look for **passed** and the path to your folder. Click **Turn off** to stop future runs.
 
 </Steps>
 
-## With Claude or Codex
+## Next steps
 
-Run `claude` or `codex` once as the user kammacron runs as, and sign in.
-
-<Steps>
-
-1. **Cards for agents.** On the board, make cards with owner **Auto pilot** (it adds the `auto-pilot` tag): reversible work with a clear done condition.
-
-2. **A cron job with an agent.** **Add cron job**, pick **Codex** (or Claude), and write a prompt:
-
-   ```text
-   Take one auto-pilot card, do it, and write the result on the card.
-   ```
-
-   Keep **Use the Kanban board** ticked. The agent gets the open auto-pilot cards, takes one through MCP, works in the project's directory, comments what it did, and moves the card to done, or to Review with the reason.
-
-</Steps>
-
-With the project's worker on, its playbook (a new project's is one Claude step) also works `auto-pilot` cards. To have a failing command's card fixed that way, put `auto-pilot` in the job's **Tags of that card**. More in [cron jobs](/guides/schedules/).
-
-<Aside>
-  Project instructions can live in the directory (`CLAUDE.md`, `.claude-worker/prompt.md`) and in
-  **Extra rules** in the project's settings.
-</Aside>
-
-To add cards from Claude Code, see [agents and MCP](/guides/mcp/). For a full run on a real repository, see [a real project](/start/walkthrough/).
+- [Set a schedule or check a URL](/guides/schedules/)
+- [Let Claude or Codex take a card](/guides/schedules/#agent)
+- [Run several steps with a playbook](/guides/playbook/)

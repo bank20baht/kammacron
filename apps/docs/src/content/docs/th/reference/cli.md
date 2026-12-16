@@ -1,11 +1,11 @@
 ---
 title: CLI
-description: คำสั่งทั้งหมดของ kammacron
+description: คำสั่งสำหรับเริ่มระบบ จัดการการ์ด และตั้งเวลาผ่านเทอร์มินัล
 ---
 
-```
-kammacron <command> [options]
-```
+หลัง[ติดตั้ง](/th/start/install/) ใช้ `kammacron <คำสั่ง>` ได้เลย ถ้าแค่ทดลอง ให้ใช้ `bunx kammacron <คำสั่ง>` การติดตั้งบริการและอัปเดตต้องใช้รุ่นที่ติดตั้งถาวร
+
+## คำสั่งที่ใช้บ่อย
 
 | Command                                 | ทำอะไร                                                                                                |
 | --------------------------------------- | ----------------------------------------------------------------------------------------------------- |
@@ -13,21 +13,11 @@ kammacron <command> [options]
 | `start`                                 | รันใน foreground มี `--port` (7420), `--host` (127.0.0.1), `--data-dir` (`~/.kammacron`), `--no-worker` |
 | `open`                                  | เปิดเว็บแอปในเบราว์เซอร์                                                                                  |
 | `status`                                | รันอยู่หรือไม่ ที่ port ไหน หยุดพักอยู่หรือไม่ run ที่กำลังทำ และจำนวนการ์ดที่รอ review                                  |
-| `pause` / `resume`                      | หยุดหรือเริ่ม worker ใหม่ทุกที่ (ปุ่มหยุดฉุกเฉิน)                                                                  |
+| `pause` / `resume`                      | พักหรือเปิดรับงานใหม่ทุกโปรเจกต์ ใช้ `pause --stop-running` เพื่อขอหยุดงานที่รันอยู่ด้วย                               |
 | `token`                                 | คำสั่ง `claude mcp add` พร้อม API token                                                                  |
 | `install-service` / `uninstall-service` | รันเบื้องหลังตอนล็อกอิน: launchd บน macOS, `systemd --user` บน Linux พร้อม `PATH` ของคุณ                      |
 | `update`                                | ติดตั้ง kammacron ตัวล่าสุดและรีสตาร์ตบริการ                                                                   |
 | `version`                               | เวอร์ชันที่ติดตั้ง                                                                                           |
-
-```console
-$ kammacron start
-kammacron <version> on http://127.0.0.1:7420 (data: ~/.kammacron)
-
-$ kammacron status
-running: pid 61246, http://127.0.0.1:7420, since 2026-11-25T12:54:52.412Z
-worker: on
-review: 0 cards
-```
 
 ## ใช้บอร์ดและตั้งเวลาด้วย CLI
 

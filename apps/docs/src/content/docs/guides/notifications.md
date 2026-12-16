@@ -4,9 +4,14 @@ description: What kammacron tells you, and where.
 sticker: mailbox-thai
 ---
 
-kammacron raises an alert in the app's bell when something needs a person: a schedule's command fails, Claude is not signed in, a card needs review, a run was reverted, a project paused, a round was skipped, the token was refused, or a setup command failed.
+Click the **bell** to check failures, pending reviews, paused projects, skipped rounds and sign-in or setup issues.
 
-The urgent ones are also sent as desktop notifications (macOS `osascript`, Linux `notify-send`; on by default) and to a webhook set in **Settings → Access & notifications**. The webhook gets a JSON `POST`; `text` suits Slack and Discord-compatible hooks:
+Open **Settings → Access & notifications** to choose where urgent alerts go.
+
+- **Desktop notifications** are on by default for macOS (`osascript`) and Linux (`notify-send`).
+- **Webhook URL** accepts a destination for JSON `POST` requests. Slack-compatible hooks can read the `text` field.
+
+## Example webhook payload
 
 ```json
 {

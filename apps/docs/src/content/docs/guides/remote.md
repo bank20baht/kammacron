@@ -1,15 +1,19 @@
 ---
-title: Reaching it from elsewhere
+title: Remote access
 description: A tunnel, allowed hosts, a public URL for OAuth, and the proxy's address header.
 sticker: tunnel
 ---
 
-kammacron binds `127.0.0.1`. Every browser signs in, with `kammacron open` on the same machine or the API token anywhere else. To reach it from another device:
+On the same machine, use `bunx kammacron open`. To sign in from another device, follow these steps.
 
-1. Put a tunnel in front of port 7420 (Cloudflare Tunnel, Tailscale, ngrok…).
-2. Add the tunnel's host under **Settings → Access & notifications → Allowed hosts**. Other hosts are refused.
-3. Open it and give the API token once (`kammacron token` shows it).
+1. Set up an HTTPS tunnel to `127.0.0.1:7420`.
+2. Add its hostname under **Settings → Access & notifications → Allowed hosts**.
+3. Open the tunnel URL and sign in with the API token from `bunx kammacron token`. Keep it private.
 
-For **claude.ai** and **Claude Desktop**, set **Public URL** (or `KAMMACRON_PUBLIC_URL`) to the tunnel's `https://` address and restart. `/mcp` then speaks OAuth, and the consent page needs your session. An OAuth client reaches the MCP tools only. **Settings → Rotate token** disconnects all of them.
+## Connect Claude Desktop or claude.ai
+
+Set **Public URL** or `KAMMACRON_PUBLIC_URL` to the HTTPS tunnel URL and restart. Sign in to approve OAuth access to `/mcp`. Clients can use MCP tools only. **Settings → MCP → Rotate token** disconnects all clients.
+
+## Proxy settings
 
 Callers through a tunnel share one rate limit on the OAuth endpoints. Behind a proxy that writes the header itself, set `KAMMACRON_TRUSTED_PROXY` to the header that carries the caller's address (`cf-connecting-ip` for Cloudflare Tunnel) or to the number of proxies that append to `X-Forwarded-For`.

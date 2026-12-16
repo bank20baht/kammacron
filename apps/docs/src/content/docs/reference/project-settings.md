@@ -23,7 +23,7 @@ One Claude step by default. Step options are in [playbooks](/guides/playbook/).
 
 | Setting               | Default       | What it does                                                    |
 | --------------------- | ------------- | --------------------------------------------------------------- |
-| Mode                  | autopilot     | `autopilot` decides reversible things; `watch` asks when unsure |
+| Mode                  | Watch (web)   | `autopilot` decides reversible things; `watch` asks when unsure |
 | Check every (minutes) | 30            | How often the project's round runs                              |
 | Cards per round       | 3             | Cards run one after another in a round                          |
 | Max turns per card    | 60            | `--max-turns` for steps that set none                           |

@@ -1,6 +1,6 @@
 ---
-title: A real project, start to finish
-description: kammacron from bunx to a board that fills itself, on a real repository, with MCP, a skill that writes cards, a CLAUDE.md that keeps Claude on the board, and two cron jobs, one that finds bugs and one that fixes them.
+title: Find and fix bugs
+description: Use two scheduled Claude jobs to report bugs and fix one card at a time.
 sticker: ai-agent
 tableOfContents: false
 ---
@@ -8,251 +8,81 @@ tableOfContents: false
 import Walkthrough from '../../../components/Walkthrough.astro'
 import Scene from '../../../components/Scene.astro'
 
-import welcome from '../../../assets/walkthrough/welcome.png'
-import projectFolder from '../../../assets/walkthrough/project-folder.png'
-import projectAgents from '../../../assets/walkthrough/project-agents.png'
-import projectFirstJob from '../../../assets/walkthrough/project-first-job.png'
-import boardFirstCard from '../../../assets/walkthrough/board-first-card.png'
-import huntWhat from '../../../assets/walkthrough/hunt-what.png'
-import huntTask from '../../../assets/walkthrough/hunt-task.png'
-import huntWhen from '../../../assets/walkthrough/hunt-when.png'
-import huntRun from '../../../assets/walkthrough/hunt-run.png'
-import boardBugs from '../../../assets/walkthrough/board-bugs.png'
-import fixTask from '../../../assets/walkthrough/fix-task.png'
-import fixWhen from '../../../assets/walkthrough/fix-when.png'
-import cronList from '../../../assets/walkthrough/cron-list.png'
-import watchBoard from '../../../assets/walkthrough/watch-board.png'
-import watchDev from '../../../assets/walkthrough/watch-dev.png'
-import cardDone from '../../../assets/walkthrough/card-done.png'
+import folder from '../../../assets/walkthrough/project-folder.png'
+import hunt from '../../../assets/walkthrough/hunt-task.png'
+import run from '../../../assets/walkthrough/hunt-run.png'
+import bugs from '../../../assets/walkthrough/board-bugs.png'
+import fix from '../../../assets/walkthrough/fix-task.png'
+import done from '../../../assets/walkthrough/card-done.png'
 
-Done for real on 28 November 2026, with kammacron 0.0.1 and
-[ocr-openthai-web-demo](https://github.com/bank20baht/ocr-openthai-web-demo), an Angular app that
-reads Thai documents in the browser. The window on the right follows the step you are reading.
+One job reports bugs. A second fixes one card at a time. The screenshots show [ocr-openthai-web-demo](https://github.com/bank20baht/ocr-openthai-web-demo) on kammacron 0.0.1.
+
+[Start kammacron](/start/install/) and sign in with `claude`. Use a trusted repository on a separate branch or worktree. These jobs can edit files and use your Claude quota.
 
 <Walkthrough>
 
-<Scene title="Start kammacron with bunx" bar="~" alt="A terminal: bunx kammacron start prints the address and a sign-in link" terminal={`
-$ bunx kammacron start
-kammacron 0.0.1 on http://127.0.0.1:7420 (data: ~/.kammacron)
-open (signs you in, once, within 10 minutes): http://127.0.0.1:7420/login#code=…
-`}>
+<Scene title="Add the project" bar="127.0.0.1:7420/welcome" image={folder} alt="Project wizard with the repository folder and name">
 
-You need [Bun](https://bun.sh) 1.3+, and Claude Code signed in for the agent jobs. Click the `open`
-link to sign this browser in. Later, `bunx kammacron open` does the same. To keep it running after
-you close the terminal, see [install](/start/install/#keep-it-running).
+Select **Add a project** and enter the repository folder. Allow only the [commands your tests need](/guides/permissions/), such as `Bash(bun run test:*)`. Choose **Not now** and **Create project**.
+
+Leave the project worker off so you can check the cards before any fixes start.
 
 </Scene>
 
-<Scene title="Connect the project to the board (MCP)" bar="~/code/ocr-openthai-web-demo" alt="A terminal: kammacron token, then claude mcp add with project scope" terminal={`
-$ cd ~/code/ocr-openthai-web-demo
-$ bunx kammacron token
-claude mcp add --transport http kammacron http://127.0.0.1:7420/mcp --header "Authorization: Bearer …"
-$ export KAMMACRON_TOKEN=$(jq -r .api_token ~/.kammacron/secrets.json)
-$ claude mcp add --scope project --transport http kammacron \\
-    http://127.0.0.1:7420/mcp --header 'Authorization: Bearer \${KAMMACRON_TOKEN}'
-Added HTTP MCP server kammacron with URL: http://127.0.0.1:7420/mcp to project config
-`}>
+<Scene title="Create the reporting job" bar="127.0.0.1:7420/cron" image={hunt} alt="Claude prompt with Use the Kanban board unchecked">
 
-`kammacron token` prints the `claude mcp add` line with your API token in it. The project scope
-server goes into the repository's `.mcp.json`, so keep the token out of it: Claude Code reads
-`${KAMMACRON_TOKEN}` from your environment. Put the `export` in your shell's profile.
+Go to **Cron jobs → Add cron job**. Name it `Find bugs`, choose **Claude** and leave **Use the Kanban board** unchecked. The prompt can still ask Claude to create cards.
 
-```json title=".mcp.json"
-{
-  "mcpServers": {
-    "kammacron": {
-      "type": "http",
-      "url": "http://127.0.0.1:7420/mcp",
-      "headers": { "Authorization": "Bearer ${KAMMACRON_TOKEN}" }
-    }
-  }
-}
+```text wrap
+Read the project. Do not edit files.
+Check existing cards with list_cards.
+Report up to 3 new bugs with create_cards.
+Include the file, steps to reproduce and a test for the fix.
+Tag small, testable fixes bug and auto-pilot.
+Set human=true for anything else.
+If there are no bugs, create no cards.
 ```
 
-The next `claude` in the folder asks whether to use this server: say yes. `/mcp` then lists
-`kammacron`. kammacron's own cron jobs do not need this file.
+</Scene>
+
+<Scene title="Test the job" bar="127.0.0.1:7420/runs/1" image={run} alt="Completed run with timeline and tool calls">
+
+Set **When** to weekdays at 09:00. Save and click **Run now**. Open **Runs → Timeline** for the tool calls and results.
+
+After the test, click **Turn off** to prevent repeat runs while you review.
 
 </Scene>
 
-<Scene title="A skill that turns an idea into cards" bar="~/code/ocr-openthai-web-demo" alt="A terminal: the add-card skill files card #2" terminal={`
-$ claude -p '/add-card อยากให้มีปุ่ม "ล้างทั้งหมด" สำหรับเอาไฟล์ที่เลือกไว้ออกทุกไฟล์ในครั้งเดียว (ตอบคำถามเองด้วยคำตอบที่แนะนำ แล้วสร้างการ์ดได้เลย)'
-สร้างการ์ดแล้ว 1 ใบ คือ #2 เพิ่มปุ่ม "ล้างทั้งหมด" ในหน้าสแกน
-(tag auto-pilot, สถานะ todo, ไม่ต้องรอการ์ดอื่น) ยังไม่ได้เริ่มทำและไม่ได้แก้โค้ด
-`}>
+<Scene title="Check the cards" bar="127.0.0.1:7420/board/ocr-openthai-web-demo" image={bugs} alt="Two automatic fixes and one human decision among the new bugs">
 
-Put a skill at `.claude/skills/add-card/SKILL.md`. It tells Claude to:
+In **To do**, read each report. Set **Owner → Human** on anything you want to handle yourself. Check all open `auto-pilot` cards, including earlier tasks.
 
-1. `list_projects`, and take the project whose directory is this repository.
-2. Ask one question at a time, with the answer it would pick, after reading the code and running
-   `list_cards` so nothing is filed twice.
-3. Propose the cards: `auto-pilot` for reversible work with a clear done condition, `human: true`
-   for security, data, deploys or product decisions.
-4. After the go-ahead, make one `create_cards` call and not start the work.
-
-In a session, type `/add-card` and your idea. The reply on the right came from `claude -p`, told to
-answer its own questions: card #2 and its choices. Give the skill a unique name, since a skill of
-the same name in `~/.claude/skills` wins over the project's.
+The demo found three bugs. Two had testable fixes. The third needed a decision about Thai numerals.
 
 </Scene>
 
-<Scene title="CLAUDE.md: work only from the board" bar="~/code/ocr-openthai-web-demo" alt="The repository's CLAUDE.md, saying the board is the only list of work" terminal={`
-$ sed -n '6,$p' CLAUDE.md
-# Work comes from the kammacron board
+<Scene title="Create the fixing job" bar="127.0.0.1:7420/cron" image={fix} alt="Fix bugs job with Use the Kanban board enabled">
 
-The board (project \`ocr-openthai-web-demo\`, MCP server \`kammacron\`) is the only list of what to do.
+Add another **Claude** job called `Fix bugs`. Check **Use the Kanban board** and enter
 
-- Only work a card (\`list_cards\`, \`get_card\`). No card? Make one first with the \`add-card\` skill.
-- \`move_card\` to \`doing\` when you start. Anything else you notice becomes a new card.
-- \`add_comment\` with what changed and how you checked it (\`bun run test\`), then \`move_card\` to \`done\`.
-- Stuck or unsure: \`move_card\` to \`review\` with the question. Never guess on security, data, deploys
-  or a product decision.
-- One card, one commit: \`fix(web): <what> (#<card>)\`. Do not push or switch branches.
-- A card tagged \`human\` is a person's: do not take it.
-  `}>
-
-Claude reads `CLAUDE.md` in every session in this folder, yours and kammacron's. State there that the
-board is the only list of work, how to take and finish a card, what to leave to a person, how to
-commit and whether to push. kammacron does not branch, reset or push.
-
-</Scene>
-
-<Scene title="Add the project in kammacron" bar="127.0.0.1:7420/welcome" image={welcome} alt="kammacron's welcome page: the tools it found (claude, codex, git, bun) and Add a project">
-
-The welcome page lists the tools found on the worker's `PATH`. **Add a project** opens a three-step
-form.
-
-</Scene>
-
-<Scene title="Its folder" bar="127.0.0.1:7420/welcome" image={projectFolder} alt="New project, step 1: the directory and the name">
-
-**Directory** is the repository. Runs happen there, as it is. To keep agents off `main`, we gave
-them a worktree on its own branch: `git worktree add ../ocr-openthai-web-demo-kammacron -b try-kammacron`.
-
-</Scene>
-
-<Scene title="What agents may do there" bar="127.0.0.1:7420/welcome" image={projectAgents} alt="New project, step 2: Autopilot mode and the allowed Bash commands">
-
-**Autopilot** decides reversible things itself; **Watch** asks you when unsure. Reading, editing and
-git are always allowed. We added `Bash(bun run:*)` and `Bash(bunx tsc:*)` for the tests and type
-check.
-
-</Scene>
-
-<Scene title="No first job yet" bar="127.0.0.1:7420/welcome" image={projectFirstJob} alt="New project, step 3: four cron job templates, Not now picked">
-
-We make our jobs by hand below, so pick **Not now**, then **Create project**.
-
-</Scene>
-
-<Scene title="The board, with the skill's card" bar="127.0.0.1:7420/board/ocr-openthai-web-demo" image={boardFirstCard} alt="The project's board: card #2 from the add-card skill in To do, tagged Auto pilot">
-
-Card #2, written by `/add-card`, is tagged **Auto pilot**, so an agent may take it.
-
-</Scene>
-
-<Scene title="Cron job 1: find bugs" bar="127.0.0.1:7420/cron" image={huntWhat} alt="New cron job, step 1: the name Find bugs, Claude does it">
-
-**Cron jobs** → **Add cron job**. Name it and pick **Claude** under **Who does it**.
-
-</Scene>
-
-<Scene title="Its prompt" bar="127.0.0.1:7420/cron" image={huntTask} alt="New cron job, step 2: the bug-hunting prompt, Use the Kanban board unticked, Sonnet picked">
-
-```text
-Look for real bugs in apps/web/src: wrong behaviour, an error nobody
-handles, an edge case that breaks. Read the code; do not change any file.
-
-For each bug you are sure of, file one card on the kammacron board
-(create_cards, this project): the title says what goes wrong, the body has
-the file and line, how to see it, and "Done when". Tag it "bug" and
-"auto-pilot" when the fix is small and a test can prove it; otherwise set
-human=true.
-
-First list_cards with the tag "bug": never file one twice. At most 3 cards
-a run. Nothing found? Say so and file nothing.
+```text wrap
+Take one auto-pilot card tagged bug.
+If none are ready, stop.
+Fix it and run the project tests.
+Comment with the changes and test results.
+Move it to Done if verified, or Review with the reason if blocked.
+Do not push or deploy.
 ```
 
-Untick **Use the Kanban board**: this job files cards and takes none. **More options** sets the
-model.
+Pick a schedule, save and click **Run now**.
 
 </Scene>
 
-<Scene title="When it runs" bar="127.0.0.1:7420/cron" image={huntWhen} alt="New cron job, step 3: weekdays at 09:00">
+<Scene title="Verify the result" bar="127.0.0.1:7420/board/ocr-openthai-web-demo" image={done} alt="Completed card with a summary of changes and test results">
 
-Weekdays at 09:00 (`0 9 * * 1-5`). To see it work now, set **Cron** to `* * * * *`, then put the time
-back.
+Check the card comment, file changes and tests. If a card is in [Review](/guides/review/), approve it, send it back with a note or take it yourself.
 
-</Scene>
-
-<Scene title="It runs" bar="127.0.0.1:7420/runs/1" image={huntRun} alt="Run 1: succeeded, 1 minute 4 seconds, 26 turns, $0.50; the timeline of its tool calls">
-
-**Runs** shows each run live, with every tool call and its result. This one took a minute and cost
-$0.50 in API terms.
-
-</Scene>
-
-<Scene title="Three bugs on the board" bar="127.0.0.1:7420/board/ocr-openthai-web-demo" image={boardBugs} alt="The board: four cards in To do, three of them bugs; one is tagged Human">
-
-Three bugs, each with file, line and a done condition:
-
-- #3: editing the text while digits are shown in Thai turns every digit on the page. **Human**, a
-  product decision.
-- #4: after the OCR worker fails to load, _retry_ hangs. `auto-pilot`.
-- #5: one unreadable image in a batch stops every page after it. `auto-pilot`.
-
-</Scene>
-
-<Scene title="Cron job 2: fix them, one card a time" bar="127.0.0.1:7420/cron" image={fixTask} alt="New cron job Fix bugs: the prompt, Use the Kanban board ticked">
-
-```text
-Take one auto-pilot card, do it, and write the result on the card.
-Follow CLAUDE.md: run the tests, one commit for the card.
-```
-
-Keep **Use the Kanban board** ticked: each run gets the open `auto-pilot` cards. A card tagged
-`human` is never handed out.
-
-</Scene>
-
-<Scene title="Every five minutes" bar="127.0.0.1:7420/cron" image={fixWhen} alt="New cron job, step 3: every 5 minutes">
-
-**Every few minutes** → 5. A run that finds no card ends at once. On a real project, every hour or
-night suits better.
-
-</Scene>
-
-<Scene title="Two jobs, one project" bar="127.0.0.1:7420/cron" image={cronList} alt="The project's cron jobs: Find bugs (weekdays 09:00) and Fix bugs (every 5 minutes, with the board), both on">
-
-**Turn off** stops a job and keeps it. The **Calendar** shows when each runs next.
-
-</Scene>
-
-<Scene title="Watch: the board and the app" bar="127.0.0.1:7420/board | localhost:4200" images={[watchBoard, watchDev]} alt="Left, the board: #5 in Doing, #4 and #2 in Done; right, the app with a picked page and the new clear-all button">
-
-Keep the board beside the dev server (`bun run dev`). Each run moves its card to **Doing**, then to
-**Done** with a comment, or to **Review** with a question. Here #4 is done, #5 is in progress, and the
-app has the **ล้างทั้งหมด** (clear all) button that card #2 asked for.
-
-</Scene>
-
-<Scene title="What it wrote on the card" bar="127.0.0.1:7420/board/ocr-openthai-web-demo" image={cardDone} alt="Card #2 done: the agent's comment with what changed, what it decided, and the tests it ran">
-
-On #2 the agent wrote the commit, the files, what it decided and why, and what it ran:
-`bun run test` 89/89, typecheck, lint, format. A card in **Review** waits there with its reason.
-Approve it, or send it back with a note for the next run.
-
-</Scene>
-
-<Scene title="The commits" bar="~/code/ocr-openthai-web-demo" alt="git log: one commit for each card" terminal={`
-$ git log --oneline -3
-ec79d8d fix(web): keep reading the other pages when one fails (#5)
-7fe8782 fix(web): add a clear-all button to the scan page (#2)
-0a871cc fix(web): start a new OCR worker after one fails, so retry works (#4)
-`}>
-
-One commit per card, unpushed, each with its tests. In total: one hunting run and three fixing runs,
-15 minutes, $2.10 in API terms. Card #3 waits for a person. The fixer also filed #6 and #7, things it
-noticed and left alone. When you have seen enough, **Turn off** the jobs.
+Click **Turn off** on the fixing job when done. Enable both jobs only if you want them to repeat.
 
 </Scene>
 

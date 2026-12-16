@@ -1,11 +1,11 @@
 ---
 title: CLI
-description: Every kammacron command.
+description: Manage the server, projects, cards and schedules from a terminal.
 ---
 
-```
-kammacron <command> [options]
-```
+Run `kammacron <command>` after [installing globally](/start/install/#keep-it-running). For a trial, use `bunx kammacron <command>`. Service installation and updates require a permanent install.
+
+## Common commands
 
 | Command                                 | What it does                                                                                               |
 | --------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -13,21 +13,11 @@ kammacron <command> [options]
 | `start`                                 | Run in the foreground. `--port` (7420), `--host` (127.0.0.1), `--data-dir` (`~/.kammacron`), `--no-worker` |
 | `open`                                  | Open the web app in the browser                                                                            |
 | `status`                                | Is it running, on which port, paused or not, the run going, how many cards wait for review                 |
-| `pause` / `resume`                      | Stop or restart the worker everywhere (the emergency stop)                                                 |
+| `pause` / `resume`                      | Pause or resume new work across projects. Add `--stop-running` to pause and request cancellation.          |
 | `token`                                 | The `claude mcp add` command, with the API token                                                           |
 | `install-service` / `uninstall-service` | Run it in the background at login: launchd on macOS, `systemd --user` on Linux, with your `PATH`           |
 | `update`                                | Install the latest kammacron and restart the service                                                       |
 | `version`                               | The installed version                                                                                      |
-
-```console
-$ kammacron start
-kammacron <version> on http://127.0.0.1:7420 (data: ~/.kammacron)
-
-$ kammacron status
-running: pid 61246, http://127.0.0.1:7420, since 2026-11-25T12:54:52.412Z
-worker: on
-review: 0 cards
-```
 
 ## Projects and cards
 
@@ -37,6 +27,12 @@ Start the server with `kammacron start` or `kammacron setup` first. The CLI read
 kammacron init demo --path .
 kammacron project list
 kammacron project use demo
+```
+
+<details>
+<summary>Link two cards and send one for review</summary>
+
+```sh
 build=$(kammacron card add "Build release" --owner human -q)
 test_id=$(kammacron card add "Test release" --tag qa -q)
 kammacron card block "$test_id" --by "$build"
@@ -47,6 +43,8 @@ kammacron card comment "$test_id" "Smoke test passed"
 kammacron card move "$test_id" review --reason "Check the result"
 kammacron board
 ```
+
+</details>
 
 `init` creates or selects a project in the current directory. When a command needs a project, `--project` takes precedence over `KAMMACRON_PROJECT`, then the selection saved by `init` or `project use`, a matching working directory, and finally the only active project. Commands using global card, run or schedule IDs address that ID directly.
 
@@ -61,16 +59,27 @@ kammacron cron add check --cron '0 9 * * MON-FRI' --timezone Asia/Bangkok \
 kammacron cron add tests --every 1h --command 'bun test' --retries 2 \
   --backoff exponential --overlap skip --notify-after 3 --suspend-after 5
 kammacron cron list
+```
+
+Use the schedule and run IDs from your own lists.
+
+```sh
 kammacron cron history 2 --limit 10
 kammacron run list --failed --json
 kammacron run logs job-12 --follow
 ```
 
-Replace the example IDs with IDs from the lists. `--every` accepts intervals from 5 minutes through 7 days and the first execution is due immediately. `--cron` accepts five fields or a macro like `@daily`. The default zone is the server's local time. Offline `cron explain` defaults to the CLI machine's zone.
+`--every` accepts intervals from 5 minutes through 7 days and the first execution is due immediately. `--cron` accepts five fields or a macro like `@daily`. The default zone is the server's local time. Offline `cron explain` defaults to the CLI machine's zone.
+
+### Actions and recurring cards
 
 Choose one action per schedule. Besides `--command` and `--create-card`, use `--url URL`, `--playbook NAME` or `--agent claude|codex --prompt TEXT` with optional `--use-board`. A recurring card defaults to human ownership. `skip-if-open` waits for the previous card to close, `always-create` makes a fresh card each time, and `reopen` returns a completed card to Todo. Archived cards are left alone.
 
+### Manage jobs
+
 `cron edit ID` changes a schedule. `cron run` requests its next execution now. Use `cron disable` and `cron enable` to suspend and resume a schedule. `cron stop` stops current command or URL executions. Command and URL jobs support `--overlap skip|queue|parallel`, `--backoff linear|exponential`, `--retries 0..5`, a failure notification threshold and automatic suspension. `--missed skip` skips a missed time after the next occurrence has passed. The default `run-once` catches up once.
+
+### Inspect runs
 
 Numeric IDs identify agent or playbook runs. `job-N` identifies command, URL or recurring card executions. Use `run show`, `run logs`, `run stop` or `run retry` with these IDs. Retry uses the current schedule or requests just the original card if it is still eligible. Live command output is a rolling tail. Only a shorter summary survives long term.
 
@@ -121,10 +130,16 @@ kammacron export > exported.yaml
 
 ## Optional integrations
 
+### Webhooks and rules
+
 `hook create github`, `hook create gitlab` or `hook create generic` prints a project path and secret. Each project has one active provider. Creating another rotates its secret. Configure your service to deliver to the path over HTTPS using that secret. `hook disable` revokes it. Generic requests use a bearer token, a unique `Idempotency-Key` header, and JSON such as `{"title":"Review report","body":"See dashboard"}`.
 
 Opened issues create human-owned cards. Use `card link ID URL` with the exact pull request or merge request URL. A matching merge delivery can complete the linked card, leaving active worker claims, archived cards and reviews alone. `rule set create inbox` applies a tag on creation. `rule set review 2` or `rule set doing 2` makes an owner move request schedule 2 in that project. Replace the target with `off` to clear the rule.
 
+### SSH and Docker
+
 For a command schedule, `--ssh HOST` uses the server's configured SSH client and runs a shell in the remote home directory. `--docker IMAGE` mounts the project directory **writable** at `/work`. Use trusted images and commands. `--local` switches back to local execution. Stopping a local client may leave remote work running.
+
+### Notifications
 
 Optional notification settings belong in the server process environment. Set `KAMMACRON_SLACK_WEBHOOK` or `KAMMACRON_DISCORD_WEBHOOK`, or pair `KAMMACRON_TELEGRAM_TOKEN` with `KAMMACRON_TELEGRAM_CHAT` or `KAMMACRON_LINE_TOKEN` with `KAMMACRON_LINE_TO`. Configure the service environment separately when running in the background.

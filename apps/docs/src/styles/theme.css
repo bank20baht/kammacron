@@ -92,3 +92,17 @@
   width: 100%;
   height: auto;
 }
+
+.hero {
+  padding-block: 1rem 2rem;
+}
+
+@media (max-width: 50rem) {
+  .hero > .hero-html {
+    width: min(45%, 12rem);
+  }
+}
+
+:lang(th).sl-markdown-content {
+  line-height: 1.85;
+}

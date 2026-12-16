@@ -1,15 +1,19 @@
 ---
-title: เข้าถึงจากที่อื่น
+title: เข้าใช้จากเครื่องอื่น
 description: tunnel, allowed hosts, public URL สำหรับ OAuth และ header ที่อยู่ของ proxy
 sticker: tunnel
 ---
 
-kammacron bind ที่ `127.0.0.1` ทุกเบราว์เซอร์ต้องลงชื่อเข้าใช้ ด้วย `kammacron open` บนเครื่องเดียวกัน หรือด้วย API token จากที่อื่น หากจะเข้าจากอุปกรณ์อื่น:
+บนเครื่องที่รัน kammacron ใช้ `bunx kammacron open` หากใช้เครื่องอื่น ให้ทำตามขั้นตอนนี้
 
-1. วาง tunnel (Cloudflare Tunnel, Tailscale, ngrok…) ไว้หน้า port 7420
-2. เพิ่ม host ของ tunnel ใน **Settings → Access & notifications → Allowed hosts** host อื่นถูกปฏิเสธ
-3. เปิดที่อยู่นั้น แล้วใส่ API token ครั้งเดียว (`kammacron token` แสดงให้)
+1. ตั้ง tunnel แบบ HTTPS ไปยัง `127.0.0.1:7420`
+2. ใส่ชื่อโฮสต์ของ tunnel ใน **Settings → Access & notifications → Allowed hosts**
+3. เปิด URL จากเครื่องอื่น แล้วเข้าสู่ระบบด้วย API token จาก `bunx kammacron token` เก็บ token เป็นความลับ
 
-สำหรับ **claude.ai** และ **Claude Desktop** ให้ตั้ง **Public URL** (หรือ `KAMMACRON_PUBLIC_URL`) เป็นที่อยู่ `https://` ของ tunnel แล้วรีสตาร์ท จากนั้น `/mcp` จะใช้ OAuth และหน้า consent ต้องมี session ของคุณ OAuth client เข้าถึงได้เฉพาะเครื่องมือ MCP **Settings → Rotate token** ตัดการเชื่อมต่อทั้งหมด
+## เชื่อม Claude Desktop หรือ claude.ai
+
+ตั้ง **Public URL** หรือ `KAMMACRON_PUBLIC_URL` เป็น URL ของ tunnel แล้วรีสตาร์ต เข้าสู่ระบบเพื่ออนุมัติ OAuth ที่ `/mcp` แอปจะใช้ได้เฉพาะเครื่องมือ MCP กด **Settings → MCP → Rotate token** เพื่อตัดการเชื่อมต่อทั้งหมด
+
+## กรณีใช้ proxy
 
 ผู้เรียกที่ผ่าน tunnel ใช้ rate limit เดียวกันบน endpoint ของ OAuth หากอยู่หลัง proxy ที่เขียน header เอง ให้ตั้ง `KAMMACRON_TRUSTED_PROXY` เป็น header ที่มีที่อยู่ของผู้เรียก (`cf-connecting-ip` สำหรับ Cloudflare Tunnel) หรือเป็นจำนวน proxy ที่ต่อท้าย `X-Forwarded-For`

@@ -1,0 +1,113 @@
+---
+const th = Astro.currentLocale === 'th'
+const guides = [
+  {
+    sticker: 'notebook',
+    path: 'board/',
+    title: th ? 'สร้างการ์ด' : 'Create a card',
+    text: th ? 'กำหนดคนทำและลำดับงาน' : 'Set owners and priorities',
+  },
+  {
+    sticker: 'terminal',
+    path: 'schedules/',
+    title: th ? 'ตั้งเวลารันงาน' : 'Schedule a job',
+    text: th ? 'รันคำสั่งหรือตรวจ URL' : 'Run a command or check a URL',
+  },
+  {
+    sticker: 'ai-agent',
+    path: 'schedules/#agent',
+    title: th ? 'มอบงานให้ AI' : 'Assign work to AI',
+    text: th ? 'ให้ Claude หรือ Codex รับการ์ด' : 'Use Claude or Codex on the board',
+  },
+  {
+    sticker: 'verified',
+    path: 'review/',
+    title: th ? 'ตรวจงาน' : 'Review a card',
+    text: th ? 'อนุมัติ ส่งกลับ หรือรับมาทำเอง' : 'Approve, send back or take over',
+  },
+]
+---
+
+<nav class="guides not-content" aria-label={th ? 'คู่มือ' : 'Guides'}>
+  {
+    guides.map((guide, i) => (
+      <a href={`${th ? '/th' : ''}/guides/${guide.path}`}>
+        <baht-sticker
+          name={guide.sticker}
+          once
+          replay-on-hover
+          enter={0.1 * (i + 1)}
+          aria-hidden="true"
+        />
+        <strong>{guide.title} <span aria-hidden="true">→</span></strong>
+        <small>{guide.text}</small>
+      </a>
+    ))
+  }
+</nav>
+
+<script>
+  import '@20baht/stickers/element'
+  import { registerSticker } from '@20baht/stickers'
+  import { aiAgent } from '@20baht/stickers/icons/ai-agent'
+  import { notebook } from '@20baht/stickers/icons/notebook'
+  import { terminal } from '@20baht/stickers/icons/terminal'
+  import { verified } from '@20baht/stickers/icons/verified'
+
+  for (const icon of [notebook, aiAgent, terminal, verified]) registerSticker(icon)
+</script>
+
+<style>
+  .guides {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1rem;
+    margin-block: 1.75rem;
+  }
+  a {
+    display: grid;
+    grid-template-rows: auto auto 1fr;
+    padding: 1rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.75rem;
+    color: var(--sl-color-white);
+    text-decoration: none;
+  }
+  a:is(:hover, :focus-visible) {
+    border-color: var(--sl-color-accent);
+    background: var(--sl-color-accent-low);
+  }
+  baht-sticker {
+    width: 5rem;
+    margin-bottom: 0.5rem;
+  }
+  span {
+    color: var(--sl-color-text-accent);
+  }
+  small {
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-sm);
+  }
+  @media (max-width: 55rem) {
+    .guides {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 36rem) {
+    .guides {
+      grid-template-columns: 1fr;
+      gap: 0.625rem;
+    }
+    a {
+      grid-template-columns: 3.5rem 1fr;
+      grid-template-rows: auto auto;
+      column-gap: 0.75rem;
+      padding: 0.75rem;
+    }
+    baht-sticker {
+      grid-row: span 2;
+      width: 100%;
+      margin: 0;
+    }
+  }
+</style>

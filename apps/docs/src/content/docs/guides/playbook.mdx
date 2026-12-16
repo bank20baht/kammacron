@@ -5,22 +5,26 @@ description: What a run does with a card, step by step, in the project's directo
 
 import PlaybookGraph from '../../../components/PlaybookGraph.astro'
 
-A playbook is a list of steps that run in order, in the project's directory, for each card the worker picks:
+A playbook is an ordered list of steps the [worker](/guides/worker/) runs in the project directory. Cards use `default`, which starts with one Claude step.
 
-| Step        | What it does                                                                                                           |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------- |
-| **Claude**  | One `claude -p` on the card, with the rules of the run and the allowlist. See [how a card is worked](/guides/worker/). |
-| **Command** | `sh -c <command>` in the directory: tests, a build, `ssh` to another machine, a deploy.                                |
+## Create a test playbook
 
-A new project has one Claude step. Edit steps under **Settings → Projects → (a project) → Playbook**, where **Claude step**, **Command** and **Command over SSH** add a step from a template.
+1. In **Settings → Projects**, choose a project and open **Playbook**.
+2. Click **Add playbook** and name it `test`. Use lowercase letters, digits and hyphens.
+3. For a Bun project, set a single **Command** step to `bun test`. Click **Save playbook**.
+4. Enable the worker and tag a non-human **To do** card `playbook:test`, or [schedule the playbook](/guides/schedules/).
 
-## Several playbooks
+The tag works without `auto-pilot`. An unknown playbook name sends the card to **Review**. You can also pass the tag to MCP's `create_cards`.
 
-A project can have `default` and others named with lowercase letters, digits and `-`, such as `deploy`. A card runs `default` unless it is tagged `playbook:<name>`. A card with a playbook tag is picked up without `auto-pilot`, so a playbook of plain commands needs no Claude. A tag naming a missing playbook sends the card to Review. In the editor each playbook is a tab; **Add playbook** makes one, and any except `default` can be removed. MCP clients can create such cards with `create_cards` and the tag `playbook:deploy`. A [schedule](/guides/schedules/) can run a playbook on a timer.
+## Step results
 
-## An example
+- **Command** runs through `sh -c` and passes on exit code 0. Enable **Go on when it fails** to record a failure and continue.
+- **Claude step** runs `claude -p`. Moving the card to **Done** allows the next step. Handing it to a person stops the run. Leaving it in **Doing** counts as failure.
+- Success moves the card to **Done**. An unhandled failure skips later steps and sends the card to [Review](/guides/review/) with the output.
+- **Stop** ends the current step and the processes it started.
 
-Install, Claude, then tests, deploy and migration over SSH:
+<details>
+<summary>Example with multiple steps and SSH</summary>
 
 | #   | Step    | Kind    | Command                                                       |
 | --- | ------- | ------- | ------------------------------------------------------------- |
@@ -34,13 +38,7 @@ Install, Claude, then tests, deploy and migration over SSH:
 
 SSH uses this machine's keys, agent (`SSH_AUTH_SOCK`) and `~/.ssh/config`. To leave the SSH to Claude, allow `Bash(ssh app-1:*)` on its step.
 
-## How the steps go
-
-- A Claude step goes on only when Claude moves the card to **Done**. If it moves it to **Review**, or back to **To do** with a question, the rest waits because the card is a person's now. Ending with the card in **Doing** counts as failed.
-- A Command step passes on exit 0. With **Go on when it fails**, a failure is noted on the run and the playbook goes on.
-- Any other failure stops the playbook: the card goes to **Review** with the reason (`step "Test" failed: exit 1`) and the end of the output as a comment, and later steps are skipped.
-- If every step passes and nothing moved the card, it moves to **Done**.
-- **Stop** on a run stops the current step and what it started.
+</details>
 
 ## What a command gets
 
@@ -69,4 +67,4 @@ Commands run with the worker's PATH (**Settings → Worker**) and these variable
 
 ## Git
 
-kammacron never touches git in the directory. Branches, commits and pushes follow the project's instructions (`CLAUDE.md`, `.claude-worker/prompt.md`); where they say nothing, Claude is told not to push or deploy. The board shows the branch, its distance from `origin` and uncommitted changes, read-only.
+The board shows the branch and uncommitted changes. Set commit and push rules in `CLAUDE.md` or `.claude-worker/prompt.md`. By default, Claude is instructed to skip pushes and deployments.

@@ -4,28 +4,34 @@ description: รายการที่อนุญาตในทุก step �
 sticker: shield
 ---
 
-kammacron ไม่เคยรัน Claude Code ด้วย `--dangerously-skip-permissions` ทุก step ของ Claude ได้รายการ `--allowedTools` และ `--disallowedTools` สิ่งที่ไม่อนุญาตจะถูกปฏิเสธและบันทึกไว้ใน run ส่วน step แบบคำสั่งของ playbook รันตามที่เขียน
+ตั้งสิทธิ์ของ Claude ที่ **Settings → Projects** เลือกโปรเจกต์แล้วเปิด **Permissions** หากงานขึ้น **Denied** ให้ดูคำสั่งที่ถูกปฏิเสธใน **Runs** แล้วกด **Open project permissions**
 
-## อนุญาตในทุก run
+**ใช้เฉพาะโปรเจกต์ที่ไว้ใจ** คำสั่งใน Playbook รันตามที่เขียนด้วยสิทธิ์ผู้ใช้ของคุณ แม้แต่คำสั่งทดสอบก็รันโค้ดของโปรเจกต์ได้ หากต้องการแยกสิทธิ์ ให้ใช้บัญชีอื่น คอนเทนเนอร์ หรือเครื่องเสมือน
 
-- อ่านและแก้ไฟล์ในไดเรกทอรีของโปรเจกต์ และอ่านไฟล์แนบของการ์ด หากต้องการเข้าถึงนอกไดเรกทอรี ให้อนุญาต path นั้น: `Read(//home/me/shared/**)`, `Edit(//home/me/worktrees/**)`;
-- เครื่องมือ MCP ของ kammacron และ MCP server ที่โปรเจกต์เปิดไว้ (จาก `.mcp.json`);
-- git: `status`, `diff`, `log`, `show`, `add`, `commit`, `fetch`, `pull`, `push`, `rebase`, `merge`, `cherry-pick`, `revert`, `restore`, `checkout`, `switch`, `branch`, `worktree`, `tag`, `rev-parse`, `stash`, `merge-base`, `ls-files`, `blame`, `mv`, `rm`;
-- คำสั่ง bash ที่โปรเจกต์อนุญาต (`Bash(bun run test:*)`) และคำสั่ง Bash เพิ่มเติมที่ step อนุญาต;
-- `WebSearch` และ `WebFetch` เฉพาะเมื่อเปิดเครื่องมือเว็บ
+## สิทธิ์ของ Claude
+
+- อ่านและแก้ไฟล์ในโปรเจกต์และอ่านไฟล์แนบ หากต้องใช้นอกโฟลเดอร์ ให้ระบุเส้นทาง เช่น `Read(//home/me/shared/**)` หรือ `Edit(//home/me/worktrees/**)`
+- ใช้ MCP ของ kammacron และเซิร์ฟเวอร์ที่เปิดไว้จาก `.mcp.json`
+- เพิ่มคำสั่งที่จำเป็นใน **Allowed Bash commands** เช่น `Bash(bun run test:*)` หรือเพิ่มเฉพาะขั้นตอนใน Playbook
+- เปิดเครื่องมือเว็บเพื่อใช้ `WebSearch` และ `WebFetch`
+
+<details>
+<summary>คำสั่ง Git ที่อนุญาต รวมถึง push</summary>
+
+`status`, `diff`, `log`, `show`, `add`, `commit`, `fetch`, `pull`, `push`, `rebase`, `merge`, `cherry-pick`, `revert`, `restore`, `checkout`, `switch`, `branch`, `worktree`, `tag`, `rev-parse`, `stash`, `merge-base`, `ls-files`, `blame`, `mv`, `rm`
+
+</details>
 
 ## ปฏิเสธเสมอ
 
 คำสั่งที่ทำให้งานหายได้ ไม่ว่าโปรเจกต์จะอนุญาตอะไร: force push (`--force`, `-f`, `--force-with-lease`, refspec ที่ขึ้นต้นด้วย `+`), `git push --delete` และ `--mirror`, `--no-verify` ตอน push หรือ commit, `git commit -n`, `git reset --hard`, `git clean`, `git filter-branch`, `git branch -D`, `git config`, `git remote` และ `git -c`
 
-แต่ละ run แสดงรายการคำสั่งที่ Claude ลองแล้วถูกปฏิเสธ **Open project permissions** ไปที่รายการที่อนุญาต
+กฎ Git ตรวจจากข้อความคำสั่งเท่านั้น ระบบไม่ตรวจปลายทางของ push หรือย้อนการแก้ไขให้ ควรตรวจผลก่อนเผยแพร่
 
-## `.claude/` ของไดเรกทอรีเอง
+## การตั้งค่าที่ใช้
 
-run ไม่โหลด `.claude/settings.json` หรือ `settings.local.json` ของไดเรกทอรี (hook หรือ `apiKeyHelper` ที่ commit ไว้จะรันนอกรายการข้างต้น) และไม่โหลด skill, command และ agent ของมันด้วย Claude รับคำสั่งจาก `CLAUDE.md`, `.claude/CLAUDE.md` และ `.claude-worker/prompt.md` การ import แบบ `@file` ไม่ถูกขยาย และไม่อ่าน `CLAUDE.md` ในไดเรกทอรีย่อย การตั้งค่าของคุณใน `~/.claude` ใช้ตามปกติ
+Claude ใช้ `--allowedTools` และ `--disallowedTools` พร้อมการตั้งค่าจาก `~/.claude` โดยไม่โหลด settings, hook หรือ skill ของโปรเจกต์โดยอัตโนมัติ
 
-## ข้อจำกัด
+ระบบอ่าน `CLAUDE.md`, `.claude/CLAUDE.md` และ `.claude-worker/prompt.md` ที่ระดับโปรเจกต์ โดยไม่ตาม `@file` หรืออ่าน `CLAUDE.md` ในโฟลเดอร์ย่อย
 
-กฎของ git เทียบกับข้อความของคำสั่ง จึงกันความผิดพลาดได้ แต่กันผู้โจมตีที่ตั้งใจไม่ได้ และคำสั่งที่อนุญาต เช่นตัวรันเทสต์ของคุณ จะรันตามที่รีโพสั่ง run มีสิทธิ์เข้าเครื่องเท่ากับผู้ใช้ของคุณ ใช้เฉพาะรีโพที่ไว้ใจได้ขนาดนั้น หรือรัน kammacron เป็นผู้ใช้แยก ใน container หรือในเครื่องเสมือน
-
-kammacron ไม่ตรวจว่า run push ไปที่ไหน ไม่คุม diff และไม่ revert ให้ ให้ใส่การตรวจเหล่านี้ใน playbook, hook และคำสั่งของโปรเจกต์ `kammacron pause` หยุด worker ทุกที่ทันที
+ใช้ `kammacron pause` เพื่อหยุดรับงานใหม่ทุกโปรเจกต์ เพิ่ม `--stop-running` เพื่อขอหยุดงานที่กำลังทำด้วย

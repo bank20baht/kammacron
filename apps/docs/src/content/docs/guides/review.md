@@ -1,20 +1,21 @@
 ---
-title: Review
-description: Why a card waits for you, and the three things you can do with it.
+title: Review a card
+description: Approve a result, request changes or take over a task.
 sticker: verified
 ---
 
-A card goes to **Review** when a person should decide:
+Open **Review**, choose a card and read the reason and latest comments. Choose an action and confirm.
 
-- Claude moved it there with a reason;
-- a playbook step failed: the reason names the step, and the end of its output is a comment on the card;
-- the Claude step ended without moving the card, or hit its max turns;
-- a run was stopped, or ran past the stale time, twice.
+| Action           | Result                                                                    |
+| ---------------- | ------------------------------------------------------------------------- |
+| **Approve**      | Moves the card to **Done**. You handle any merge or push.                 |
+| **Send back**    | Add a note about what to change. The worker reads it on the next attempt. |
+| **I'll take it** | Keeps the card in **Review** and marks it **Human**.                      |
 
-![A card waiting in Review, with its reason](../../../assets/review.png)
+![Review queue with the reason, comment field and three actions](../../../assets/howto/4-review.png)
 
-![How to review a card, in six numbered steps: open Review, pick the card, read why the agent sent it, choose Send back, Approve or I'll take it, say what to change, confirm](../../../assets/howto/4-review.png)
+## Why did the card come back?
 
-- **Send back**: Claude tries again, reading your note and the earlier runs' summaries.
-- **Approve**: the card is done. kammacron merges and pushes nothing, so ship a waiting branch yourself.
-- **I'll take it**: marks the card human, and the worker leaves it.
+- The agent needs a decision, reached its turn limit or left the card in **Doing**.
+- A [playbook](/guides/playbook/) step failed. Look for the step name and output in the comments.
+- A run stopped or timed out twice. Check the [worker settings](/reference/settings/).

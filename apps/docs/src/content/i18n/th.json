@@ -1,0 +1,16 @@
+{
+  "search.label": "ค้นหาในคู่มือ",
+  "expressiveCode.copyButtonCopied": "คัดลอกแล้ว",
+  "expressiveCode.copyButtonTooltip": "คัดลอก",
+  "expressiveCode.terminalWindowFallbackTitle": "เทอร์มินัล",
+  "pagefind.clear_search": "ล้างคำค้น",
+  "pagefind.load_more": "แสดงผลเพิ่มเติม",
+  "pagefind.search_label": "ค้นหาในคู่มือ",
+  "pagefind.filters_label": "ตัวกรอง",
+  "pagefind.zero_results": "ไม่พบผลลัพธ์สำหรับ “[SEARCH_TERM]”",
+  "pagefind.one_result": "พบ [COUNT] ผลลัพธ์สำหรับ “[SEARCH_TERM]”",
+  "pagefind.many_results": "พบ [COUNT] ผลลัพธ์สำหรับ “[SEARCH_TERM]”",
+  "pagefind.alt_search": "ไม่พบ “[SEARCH_TERM]” จึงแสดงผลสำหรับ “[DIFFERENT_TERM]”",
+  "pagefind.search_suggestion": "ไม่พบ “[SEARCH_TERM]” ลองใช้คำค้นต่อไปนี้",
+  "pagefind.searching": "กำลังค้นหา “[SEARCH_TERM]”…"
+}

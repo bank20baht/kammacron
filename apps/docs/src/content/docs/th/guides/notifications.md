@@ -4,9 +4,14 @@ description: kammacron บอกอะไรคุณ และบอกที�
 sticker: mailbox-thai
 ---
 
-kammacron แจ้งเตือนที่กระดิ่งในแอปเมื่อมีเรื่องที่ต้องใช้คน: คำสั่งของตารางเวลาล้มเหลว, Claude ไม่ได้ลงชื่อเข้าใช้, การ์ดต้อง review, run ถูก revert, โปรเจกต์ถูก pause, รอบถูกข้าม, token ถูกปฏิเสธ หรือคำสั่ง setup ล้มเหลว
+กด **กระดิ่ง** ในแอปเพื่อดูงานที่ล้มเหลว การ์ดรอตรวจ โปรเจกต์ที่หยุดพัก หรือปัญหาการเข้าสู่ระบบและการตั้งค่า
 
-เรื่องด่วนยังส่งเป็นการแจ้งเตือนบนเดสก์ท็อป (macOS `osascript`, Linux `notify-send` เปิดไว้เป็นค่าเริ่มต้น) และส่งไปที่ webhook ที่ตั้งใน **Settings → Access & notifications** webhook รับ `POST` แบบ JSON ส่วน `text` ใช้ได้กับ hook ของ Slack และที่เข้ากันได้กับ Discord:
+ไปที่ **Settings → Access & notifications** เพื่อเลือกช่องทางสำหรับเรื่องเร่งด่วน
+
+- **Desktop notifications** เปิดไว้ตามค่าเริ่มต้นบน macOS (`osascript`) และ Linux (`notify-send`)
+- **Webhook URL** ใส่ปลายทางที่รับ JSON ผ่าน `POST` ได้ เช่น Slack โดยข้อความอยู่ในช่อง `text`
+
+## ตัวอย่างข้อความที่ส่ง
 
 ```json
 {

@@ -1,23 +1,29 @@
 ---
-title: Sessions on this machine
-description: Every Claude Code and Codex session open on the machine, which are spending tokens, which look stuck, and Stop.
+title: Sessions
+description: Check activity and token use, stop a session and resume it later.
 sticker: metrics
 ---
 
-**Sessions** lists every Claude Code and Codex session open on this machine, whoever started it, and refreshes every few seconds. Each session shows:
+Open **Sessions** to see Claude Code and Codex activity on this machine, including sessions started outside kammacron.
 
-- **Working** (a turn is running, so tokens are spent), **In a command** (it waits on a command and keeps spending once it ends) or **Idle**.
-- The tokens it wrote and read in the last 5 minutes and the last hour.
-- How it pays, read from the process's environment: **Subscription** (counts against the plan's limits), **API key** (billed by the token) or **Cloud provider** (Bedrock, Vertex, Foundry). Codex shows its sign-in.
-- **May be stuck**: working or in a command, with nothing written for 15 minutes.
-- **kammacron run #12**: one of kammacron's own runs. Stopping it stops the run, and its card goes back to To do.
+| Status       | Meaning                                               |
+| ------------ | ----------------------------------------------------- |
+| Working      | The agent is running a turn.                          |
+| In a command | The agent is waiting for a command.                   |
+| Idle         | No active turn.                                       |
+| May be stuck | An active session has written nothing for 15 minutes. |
 
-## Stop
+Check tokens read and written over the last 5 minutes or hour. Claude shows the billing source (subscription, API key or cloud provider). Codex shows the sign-in.
 
-**Stop** ends a session's process, as Ctrl+C twice would. The conversation stays on disk, and `claude --resume <id>` (or `codex resume <id>`) picks it up again. A Codex thread of the desktop app has no process; stop it in the app.
+## Stop and resume
 
-**Stop the N working** ends every working or in-a-command session, kammacron's runs included, after a confirmation. To keep kammacron from starting more, **Pause** the worker too. Neither is an MCP tool.
+- **Stop** ends the process and keeps the conversation. For a session marked **kammacron run**, it also stops that run. Stop desktop Codex threads in the desktop app.
+- **Stop the N working** ends all active sessions after confirmation, including those you started yourself. **Pause** the worker to prevent new runs.
+- Resume with `claude --resume <id>` or `codex resume <id>`.
 
-## How it knows
+<details>
+<summary>Where activity comes from</summary>
 
-kammacron reads `~/.claude/sessions/`, `~/.claude/projects/`, `~/.codex/sessions/` and the process list, and changes nothing in them. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` move where it looks. These files are not a published format, so a new tool version may make the page show less until kammacron catches up.
+kammacron reads the process list, `~/.claude/sessions/`, `~/.claude/projects/` and `~/.codex/sessions/`. Set `CLAUDE_CONFIG_DIR` or `CODEX_HOME` to change locations. Tool updates can change these files and affect reporting.
+
+</details>

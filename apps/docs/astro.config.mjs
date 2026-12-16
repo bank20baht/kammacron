@@ -16,7 +16,7 @@ export default defineConfig({
         th: { label: 'ไทย', lang: 'th' },
       },
       description:
-        'A Kanban board and a cron-job GUI on your own machine. Schedule Claude or Codex with your own prompt, or any command, and only look when something needs you.',
+        'Schedule commands, check URLs and manage tasks for Claude or Codex on a local Kanban board.',
       logo: { src: './src/assets/app-mark.webp', replacesTitle: false },
       favicon: '/favicon.ico?v=buffalo-1',
       // a guide's title with its sticker beside it (frontmatter `sticker:`)
@@ -37,11 +37,15 @@ export default defineConfig({
           translations: { th: 'เริ่มต้น' },
           items: [
             { slug: 'start/install', label: 'Install', translations: { th: 'ติดตั้ง' } },
-            { slug: 'start/first-steps', label: 'First steps', translations: { th: 'เริ่มใช้งาน' } },
+            {
+              slug: 'start/first-steps',
+              label: 'Run your first job',
+              translations: { th: 'ลองรันงานแรก' },
+            },
             {
               slug: 'start/walkthrough',
-              label: 'A real project, start to finish',
-              translations: { th: 'โปรเจกต์จริง ตั้งแต่ต้นจนจบ' },
+              label: 'Find and fix bugs',
+              translations: { th: 'ตัวอย่างการหาและแก้บั๊ก' },
             },
           ],
         },
@@ -57,15 +61,15 @@ export default defineConfig({
             },
             {
               slug: 'guides/worker',
-              label: 'How a card is worked',
-              translations: { th: 'การ์ดถูกทำงานอย่างไร' },
+              label: 'Project worker',
+              translations: { th: 'ให้ worker รับงาน' },
             },
             { slug: 'guides/playbook', label: 'Playbooks', translations: { th: 'Playbook' } },
-            { slug: 'guides/review', label: 'Review', translations: { th: 'Review' } },
+            { slug: 'guides/review', label: 'Review', translations: { th: 'ตรวจงาน' } },
             {
               slug: 'guides/sessions',
-              label: 'Sessions on this machine',
-              translations: { th: 'Session บนเครื่องนี้' },
+              label: 'Sessions',
+              translations: { th: 'เซสชัน' },
             },
             {
               slug: 'guides/permissions',
@@ -80,13 +84,14 @@ export default defineConfig({
             },
             {
               slug: 'guides/remote',
-              label: 'Reaching it from elsewhere',
-              translations: { th: 'เข้าถึงจากที่อื่น' },
+              label: 'Remote access',
+              translations: { th: 'เข้าใช้จากเครื่องอื่น' },
             },
           ],
         },
         {
           label: 'Reference',
+          collapsed: true,
           translations: { th: 'อ้างอิง' },
           items: [
             { slug: 'reference/cli', label: 'CLI', translations: { th: 'CLI' } },

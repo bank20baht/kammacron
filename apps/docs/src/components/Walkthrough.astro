@@ -30,7 +30,6 @@
 
     // the stage holds a copy of every step's window; the step's own stays for narrow screens
     for (const [i, scene] of scenes.entries()) {
-      scene.style.setProperty('--n', `'${String(i + 1)}'`)
       const media = scene.querySelector('[data-media]')
       if (!media) continue
       const copy = media.cloneNode(true) as HTMLElement
@@ -78,9 +77,13 @@
   .walk {
     --walk-ease: cubic-bezier(0.23, 1, 0.32, 1);
     margin-top: 2rem;
+    counter-reset: scene;
   }
 
   /* one step: its number, its words, and (until staged) its window */
+  .scene {
+    counter-increment: scene;
+  }
   .scene + .scene {
     margin-top: 3rem;
   }
@@ -90,7 +93,7 @@
     gap: 0.75rem;
   }
   .scene-n::before {
-    content: var(--n, '');
+    content: counter(scene);
     display: inline-grid;
     place-items: center;
     min-width: 2rem;
@@ -191,16 +194,16 @@
       display: none;
     }
     .walk[data-staged] .scene {
-      min-height: 62vh;
+      min-height: 48vh;
+      padding-bottom: 3rem;
       margin-top: 0;
-      opacity: 0.4;
-      transition: opacity 300ms var(--walk-ease);
     }
     .walk[data-staged] .scene:last-child {
       min-height: 85vh;
     }
-    .walk[data-staged] .scene[data-active] {
-      opacity: 1;
+    .walk[data-staged] .scene[data-active] .scene-n::before {
+      background: var(--sl-color-text-accent);
+      color: var(--sl-color-black);
     }
     .walk[data-staged] .walk-stage {
       display: block;
@@ -236,8 +239,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .walk-frames > *,
-    .walk[data-staged] .scene {
+    .walk-frames > * {
       transform: none;
       transition-property: opacity;
       transition-duration: 150ms;

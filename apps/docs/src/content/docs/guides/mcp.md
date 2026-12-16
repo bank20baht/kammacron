@@ -4,17 +4,20 @@ description: The board as MCP tools for Claude Code, Codex, Claude Desktop and c
 sticker: key
 ---
 
-kammacron serves an MCP server at `/mcp`. The worker uses it in every run, and you can too: plan with Claude Code and let it write the cards.
+Scheduled agents already have board access. Follow these steps to use the board from an interactive Claude Code session.
 
-## Claude Code
+## Connect Claude Code
 
-`kammacron token` prints the command to run, with your API token:
+1. In the project directory, run `bunx kammacron token` and execute the printed `claude mcp add` command locally.
+2. Start `claude` and check that `/mcp` lists `kammacron`.
+3. Try “List this project's To do cards.”
 
-```sh
-claude mcp add --transport http kammacron http://127.0.0.1:7420/mcp --header "Authorization: Bearer …"
-```
+**Keep the token private.** Never commit it or put it in a shared file.
 
-`--scope project` writes the server into the repository's `.mcp.json`. Keep the token out of that file with `${KAMMACRON_TOKEN}`, which Claude Code reads from the environment (see [a real project, start to finish](/start/walkthrough/)):
+<details>
+<summary>Use an environment variable for project-wide setup</summary>
+
+With `jq` and the default data directory, use this instead of step 1. The shared `.mcp.json` stores only a variable reference. Run the export in each shell that starts Claude Code.
 
 ```sh
 export KAMMACRON_TOKEN=$(jq -r .api_token ~/.kammacron/secrets.json)
@@ -22,9 +25,11 @@ claude mcp add --scope project --transport http kammacron http://127.0.0.1:7420/
   --header 'Authorization: Bearer ${KAMMACRON_TOKEN}'
 ```
 
+</details>
+
 ## Claude Desktop and claude.ai
 
-They connect over OAuth, which needs an `https://` address. Put a tunnel in front, set **Public URL** in Settings and restart (see [reaching it from elsewhere](/guides/remote/)).
+They connect over OAuth, which needs an `https://` address. Put a tunnel in front, set **Public URL** in Settings and restart (see [remote access](/guides/remote/)).
 
 ## Tools
 

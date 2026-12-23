@@ -10,7 +10,7 @@ import { getProject } from './projects'
 
 type Provider = (typeof HOOK_TYPES)[number]
 const secret = (ctx: AppContext, id: number, generation: string) =>
-  createHmac('sha256', ctx.auth.apiToken)
+  createHmac('sha256', ctx.secrets.hook_key)
     .update('webhook/' + String(id) + '/' + generation)
     .digest('base64url')
 

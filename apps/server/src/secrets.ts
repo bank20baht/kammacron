@@ -11,7 +11,12 @@ export type Secrets = {
   api_token: string
   /** The value of the web session cookie. */
   session_secret: string
+  /** What each project's webhook secret is made from: rotating the API token leaves them be. */
+  hook_key: string
 }
+
+/** As the file may hold them: one from before webhooks had a key of their own lacks it. */
+type StoredSecrets = Omit<Secrets, 'hook_key'> & Partial<Pick<Secrets, 'hook_key'>>
 
 export const newToken = () => randomBytes(32).toString('base64url')
 
@@ -23,9 +28,9 @@ export const sameSecret = (a: string, b: string) =>
 
 export const secretsPath = (dataDir: string) => join(dataDir, 'secrets.json')
 
-export const readSecrets = async (path: string): Promise<Secrets | null> => {
+export const readSecrets = async (path: string): Promise<StoredSecrets | null> => {
   try {
-    return JSON.parse(await readFile(path, 'utf8')) as Secrets
+    return JSON.parse(await readFile(path, 'utf8')) as StoredSecrets
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error

@@ -18,11 +18,14 @@ export const getSettings = async (db: Executor): Promise<Settings> => {
  * checks they still agree (a restored DB with another install's secrets would lock the user out).
  */
 export const ensureSecrets = async (db: Executor, path: string): Promise<Secrets> => {
-  let secrets = await readSecrets(path)
-  if (!secrets) {
-    secrets = { api_token: newToken(), session_secret: newToken() }
-    await writeSecrets(path, secrets)
+  const stored = await readSecrets(path)
+  const secrets: Secrets = {
+    api_token: stored?.api_token ?? newToken(),
+    session_secret: stored?.session_secret ?? newToken(),
+    // webhook secrets were made from the API token: kept, those already given out still work
+    hook_key: stored?.hook_key ?? stored?.api_token ?? newToken(),
   }
+  if (!stored?.hook_key) await writeSecrets(path, secrets)
   const hash = hashToken(secrets.api_token)
   const [row] = await db.select().from(settings).where(eq(settings.id, 1))
   if (!row) await db.insert(settings).values({ id: 1, api_token_hash: hash })
@@ -31,7 +34,7 @@ export const ensureSecrets = async (db: Executor, path: string): Promise<Secrets
   return secrets
 }
 
-/** A new API token; the old one stops working at once. Also renews the session cookie. */
+/** A new API token; the old one stops working at once. Also renews the session cookie. Webhook secrets stay. */
 export const rotateToken = async (
   db: Executor,
   path: string,

@@ -132,7 +132,7 @@ kammacron export > exported.yaml
 
 ### Webhooks and rules
 
-`hook create github`, `hook create gitlab` or `hook create generic` prints a project path and secret. Each project has one active provider. Creating another rotates its secret. Configure your service to deliver to the path over HTTPS using that secret. `hook disable` revokes it. Generic requests use a bearer token, a unique `Idempotency-Key` header, and JSON such as `{"title":"Review report","body":"See dashboard"}`.
+`hook create github`, `hook create gitlab` or `hook create generic` prints a project path and secret. Each project has one active provider. Creating another rotates its secret. Configure your service to deliver to the path over HTTPS using that secret. `hook disable` revokes it. Rotating the API token leaves it working. Generic requests use a bearer token, a unique `Idempotency-Key` header, and JSON such as `{"title":"Review report","body":"See dashboard"}`.
 
 Opened issues create human-owned cards. Use `card link ID URL` with the exact pull request or merge request URL. A matching merge delivery can complete the linked card, leaving active worker claims, archived cards and reviews alone. `rule set create inbox` applies a tag on creation. `rule set review 2` or `rule set doing 2` makes an owner move request schedule 2 in that project. Replace the target with `off` to clear the rule.
 

@@ -93,6 +93,13 @@ export const codexEventsOf = (line: CodexLine): RunEvent[] => {
   }
 }
 
+/**
+ * What Codex says when it is not signed in. Whole phrases: the text may be the end of its stderr,
+ * where a file named login.ts or a line 401 is the project's own trouble, not the sign-in's.
+ */
+const SIGNED_OUT =
+  /\b401 unauthori[sz]ed|\b(?:status|http|error)(?: code)?:? 401\b|not (?:logged|signed) in|codex login|(?:log|sign) ?in again|authentication (?:failed|required|error)|(?:invalid|incorrect|missing) (?:api key|bearer)/
+
 /** Why a Codex run failed, from its error text and exit code. */
 export const classifyCodex = (
   error: string | null,
@@ -102,7 +109,7 @@ export const classifyCodex = (
 ): ClaudeResult['errorKind'] => {
   if (stopped) return 'stopped'
   const text = (error ?? '').toLowerCase()
-  if (/401|unauthori[sz]ed|not logged in|login|authenticat/.test(text)) return 'auth'
+  if (SIGNED_OUT.test(text)) return 'auth'
   if (saysLimit(text)) return 'rate_limit'
   if (error !== null || exitCode !== 0 || !completed) return 'crash'
   return null

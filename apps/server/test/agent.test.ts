@@ -320,6 +320,14 @@ describe('reading codex exec --json', () => {
   test('why a run failed: sign-in, usage limit, stop, or a crash', () => {
     expect(classifyCodex(null, 0, false, true)).toBeNull()
     expect(classifyCodex('401 Unauthorized', 1, false, false)).toBe('auth')
+    expect(
+      classifyCodex('unexpected status 401 Unauthorized: Missing bearer', 1, false, false),
+    ).toBe('auth')
+    expect(classifyCodex('Not logged in. Run `codex login`.', 1, false, false)).toBe('auth')
+    // the project's own trouble, which only looks like the sign-in's
+    expect(classifyCodex('error TS2304 in src/login.ts', 1, false, false)).toBe('crash')
+    expect(classifyCodex('panicked at src/main.rs:1401', 1, false, false)).toBe('crash')
+    expect(classifyCodex('src/main.rs:401: no such field', 1, false, false)).toBe('crash')
     expect(classifyCodex('You have hit your usage limit', 1, false, false)).toBe('rate_limit')
     expect(classifyCodex(null, 143, true, false)).toBe('stopped')
     expect(classifyCodex(null, 0, false, false)).toBe('crash') // ended without finishing a turn

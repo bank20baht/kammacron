@@ -62,6 +62,7 @@ export const buildContext = async (options: ContextOptions): Promise<AppContext>
     codexBin: options.codexBin ?? process.env['KAMMACRON_CODEX_BIN'] ?? 'codex',
     notify: options.notify ?? notifier(database.db),
     handles: new Map(),
+    stopping: false,
     runTokens,
     claude: { hold: null, told: false },
     codex: { hold: null },

@@ -19,6 +19,7 @@ import { getCard, type Card } from '../src/services/cards'
 import { getProject } from '../src/services/projects'
 import { getRunWithEvents } from '../src/services/runs'
 import { exec } from '../src/worker/git'
+import type { HaltedBy } from '../src/worker/env'
 import { runCard } from '../src/worker/runner'
 import { createScheduler } from '../src/worker/scheduler'
 import { must, testApp, type TestApp } from './helpers'
@@ -101,6 +102,28 @@ const newCard = async (title = 'fix it', tags = ['auto-pilot']) => {
 const run = async (scenario: string, cardId: number) => {
   process.env['FAKE_SCENARIO'] = scenario
   return runCard(t.ctx.worker, await getProject(t.ctx.db, projectId), cardId)
+}
+
+/** Waits until a run's step has a process to stop. */
+const stepGoing = async () => {
+  while (![...t.ctx.worker.handles.values()].some((h) => h.stop)) await Bun.sleep(10)
+}
+
+/** Asks the next run to stop at the moment its first step has ended, before the second starts. */
+const haltAfterFirstStep = (by: HaltedBy) => {
+  const { handles } = t.ctx.worker
+  const set = handles.set.bind(handles)
+  handles.set = (id, entry) => {
+    let { stop } = entry
+    Object.defineProperty(entry, 'stop', {
+      get: () => stop,
+      set: (next: typeof stop) => {
+        stop = next
+        if (next === null) entry.halted ??= by
+      },
+    })
+    return set(id, entry)
+  }
 }
 
 const playbook = (steps: PlaybookStep[], others: Record<string, PlaybookStep[]> = {}) =>
@@ -292,7 +315,7 @@ describe('the default playbook: one Claude step', () => {
     const scheduler = createScheduler(t.ctx.worker)
     process.env['FAKE_SCENARIO'] = 'sleep'
     const pending = runCard(t.ctx.worker, await getProject(t.ctx.db, projectId), card.id)
-    while (t.ctx.worker.handles.size === 0) await Bun.sleep(20)
+    await stepGoing()
     const [runId] = [...t.ctx.worker.handles.keys()]
     expect(scheduler.stopRun(must(runId))).toBe(true)
     const { run: r } = await pending
@@ -407,13 +430,71 @@ describe('a playbook of steps', () => {
     const scheduler = createScheduler(t.ctx.worker)
     const started = Date.now()
     const pending = run('done', card.id)
-    while (t.ctx.worker.handles.size === 0) await Bun.sleep(20)
+    await stepGoing()
     expect(scheduler.stopRun(must([...t.ctx.worker.handles.keys()][0]))).toBe(true)
     const { run: r } = await pending
     expect(Date.now() - started).toBeLessThan(5000)
     expect(must(r).status).toBe('stopped')
     expect(await stepsOf(must(r).id)).toEqual([['Long', 'stopped']])
     expect((await getCard(t.ctx.db, card.id)).status).toBe('todo')
+  })
+
+  test('kammacron stopping is not counted against the card, however often', async () => {
+    await playbook([{ kind: 'run', name: 'Long', command: 'sleep 30' }])
+    const card = await newCard()
+    for (let time = 1; time <= 3; time++) {
+      const scheduler = createScheduler(t.ctx.worker)
+      await scheduler.start()
+      scheduler.runNow(projectId)
+      await stepGoing()
+      await scheduler.stop()
+      const after = await getCard(t.ctx.db, card.id)
+      expect([after.status, after.stale_count, after.claimed_by_run]).toEqual(['todo', 0, null])
+      expect(must(after.last_run)).toMatchObject({
+        status: 'stopped',
+        error: 'kammacron stopped while it ran',
+      })
+    }
+  })
+
+  test('asked to stop between two steps, the next one does not start', async () => {
+    await playbook([
+      { kind: 'run', name: 'One', command: 'true' },
+      { kind: 'run', name: 'Two', command: 'touch two' },
+    ])
+    haltAfterFirstStep('user')
+    const card = await newCard()
+    const outcome = await run('done', card.id)
+    expect(outcome.errorKind).toBe('stopped') // the round ends here too
+    expect(must(outcome.run).status).toBe('stopped')
+    expect(await stepsOf(must(outcome.run).id)).toEqual([
+      ['One', 'succeeded'],
+      ['Two', 'skipped'],
+    ])
+    expect(await Bun.file(join(repo, 'two')).exists()).toBe(false)
+    const after = await getCard(t.ctx.db, card.id)
+    expect([after.status, after.stale_count]).toEqual(['todo', 1])
+    expect(t.ctx.worker.handles.size).toBe(0)
+  })
+
+  test('a card Claude called done goes to review when the steps after it never ran', async () => {
+    await playbook([
+      { kind: 'claude', name: 'Claude' },
+      { kind: 'run', name: 'Deploy', command: 'touch deployed' },
+    ])
+    haltAfterFirstStep('shutdown')
+    const card = await newCard()
+    const { run: r } = await run('done', card.id)
+    expect(await stepsOf(must(r).id)).toEqual([
+      ['Claude', 'succeeded'],
+      ['Deploy', 'skipped'],
+    ])
+    expect(await Bun.file(join(repo, 'deployed')).exists()).toBe(false)
+    const after = await getCard(t.ctx.db, card.id)
+    expect([after.status, after.review_reason]).toEqual([
+      'review',
+      'kammacron stopped while it ran, before the rest of the playbook passed',
+    ])
   })
 
   test('the Claude step is told the steps around it', async () => {

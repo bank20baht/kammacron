@@ -12,7 +12,7 @@ import { claudeWindows, codexLimits, leftoverHeld, quotaHeld, resumeAt } from '.
 import { getSettings } from '../services/settings'
 import { spawnClaude, type AgentSpawn, type ClaudeResult } from './claude'
 import { spawnCodex } from './codex'
-import { agentHeld, childEnv, holdAgent, type WorkerEnv } from './env'
+import { agentHeld, childEnv, holdAgent, openRun, type RunHandle, type WorkerEnv } from './env'
 import { handBack, handoverNote, releaseRunClaims, headOf } from './handoff'
 import { resetFromText } from './limit-text'
 import { agentPrompt, agentRules } from './prompt'
@@ -174,8 +174,8 @@ const holdIfOut = async (
   })
 }
 
-const statusOf = (r: ClaudeResult, stoppedByUser: boolean): Run['status'] => {
-  if (r.errorKind === 'stopped') return stoppedByUser ? 'stopped' : 'stale'
+const statusOf = (r: ClaudeResult, halted: RunHandle['halted']): Run['status'] => {
+  if (r.errorKind === 'stopped') return halted ? 'stopped' : 'stale'
   return r.errorKind ? 'failed' : 'succeeded'
 }
 
@@ -216,7 +216,8 @@ export const runAgentSchedule = async (
   const ran = held ? null : await runAs(env, project, schedule, first, dir, null)
   if (ran && !outOfAgent(ran.errorKind)) return ran
   if (!other) return ran ?? { run: null, result: `waits: ${String(held)}` }
-  if ((await getSettings(env.db)).paused) return ran ?? { run: null, result: 'paused' }
+  if (env.stopping || (await getSettings(env.db)).paused)
+    return ran ?? { run: null, result: 'paused' }
   const otherHeld = await heldFor(env, other)
   if (otherHeld) return ran ?? { run: null, result: `waits: ${String(held)}; ${otherHeld}` }
   const why = agentHeld(env, first) ?? held ?? `${NAMES[first]} could not run`
@@ -258,6 +259,7 @@ const runAs = async (
   })
   const token = newToken()
   env.runTokens.set(token, { runId: run.id, projectId: project.id })
+  const entry = openRun(env, run.id)
   try {
     const rules = agentRules({
       project,
@@ -289,7 +291,7 @@ const runAs = async (
       agent === 'codex'
         ? codexSpawn(env, as, dir, token, rules, common)
         : await claudeSpawn(env, project, as, dir, token, rules, common)
-    const { result, stoppedByUser } = await trackRun(env, run.id, handle)
+    const result = await trackRun(env, run.id, entry, handle)
     await holdIfOut(env, project, schedule, agent, result)
     if (result.errorKind === 'rate_limit') {
       // the cards it took: where it stopped, on each, and each back to todo for the next run
@@ -304,7 +306,7 @@ const runAs = async (
         }),
       )
     }
-    const status = statusOf(result, stoppedByUser)
+    const status = statusOf(result, entry.halted)
     run = await updateRun(env.db, run.id, {
       status,
       ended_at: new Date(),
@@ -340,6 +342,7 @@ const runAs = async (
     await endStep(env.db, step.id, { status: 'failed' })
     return { run, result: `run ${String(run.id)} failed`, errorKind: 'crash' }
   } finally {
+    env.handles.delete(run.id)
     env.runTokens.delete(token)
     await releaseRunClaims(env.db, run.id)
     if (agent === 'claude') await rm(mcpConfigPath(env, project), { force: true })

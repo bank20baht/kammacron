@@ -41,7 +41,15 @@ import {
 import { claudeWindows, localTime, recordClaudeLimits, resumeAt } from '../services/limits'
 import { getSettings } from '../services/settings'
 import { spawnClaude, type ClaudeResult } from './claude'
-import { childEnv, holdClaude, passedSecrets, type RunHandle, type WorkerEnv } from './env'
+import {
+  childEnv,
+  holdClaude,
+  openRun,
+  passedSecrets,
+  type HaltedBy,
+  type RunHandle,
+  type WorkerEnv,
+} from './env'
 import { handBack, handoverNote, headOf } from './handoff'
 import { resetFromText } from './limit-text'
 import { approvedServers, type McpServer } from './mcp-approvals'
@@ -317,6 +325,10 @@ type Context = {
   staleMinutes: number
   /** Events so far (one sequence across the run's Claude steps). */
   seq: { value: number }
+  /** What Stop and shutdown reach of this run. */
+  handle: RunHandle
+  /** A Claude step moved the card to done, and steps after it are still to pass. */
+  claudeDone: boolean
 }
 
 /** What a step printed (a run step), kept on its row. */
@@ -332,11 +344,7 @@ type StepEnd = Printed &
   )
 
 /** Errors that are not the card's fault (token, usage limit, stop): the card goes back, untouched or counted. */
-const settleInterrupted = async (
-  ctx: Context,
-  result: ClaudeResult,
-  stoppedByUser: boolean,
-): Promise<Run | null> => {
+const settleInterrupted = async (ctx: Context, result: ClaudeResult): Promise<Run | null> => {
   const { env, project, card, run } = ctx
   if (result.errorKind === 'auth') {
     holdClaude(env, 'Claude is not signed in')
@@ -377,41 +385,62 @@ const settleInterrupted = async (
     })
     return updateRun(env.db, run.id, { status: 'failed', ended_at: new Date() })
   }
-  if (result.errorKind === 'stopped') return stopRun(ctx, stoppedByUser)
+  if (result.errorKind === 'stopped') return stopRun(ctx)
   return null
 }
 
-/** Stopped by hand, or past the stale time: the card back to todo, counted. */
-const stopRun = async (ctx: Context, stoppedByUser: boolean) => {
-  await returnCard(
-    ctx.env,
-    ctx.card.id,
-    true,
-    stoppedByUser ? 'stopped by hand' : `ran past ${String(ctx.staleMinutes)} minutes`,
-  )
-  return updateRun(ctx.env.db, ctx.run.id, {
-    status: stoppedByUser ? 'stopped' : 'stale',
+/** Why a run ended before its playbook did, for the card. */
+const stopReason = (halted: HaltedBy | null, staleMinutes: number) => {
+  if (halted === 'user') return 'stopped by hand'
+  if (halted === 'shutdown') return 'kammacron stopped while it ran'
+  return `ran past ${String(staleMinutes)} minutes`
+}
+
+/**
+ * Stopped by hand, past the stale time, or by kammacron itself stopping: the card back to todo,
+ * counted unless it was kammacron, which is not the card's fault. One Claude had already called
+ * done goes to review instead: the steps meant to check it have not passed.
+ */
+const stopRun = async (ctx: Context) => {
+  const { env, card, run, handle } = ctx
+  const reason = stopReason(handle.halted, ctx.staleMinutes)
+  const [now] = await env.db.select().from(cards).where(eq(cards.id, card.id))
+  if (ctx.claudeDone && now?.status === 'done')
+    await moveCard(env.db, card.id, {
+      status: 'review',
+      reason: `${reason}, before the rest of the playbook passed`,
+    })
+  else await returnCard(env, card.id, handle.halted !== 'shutdown', reason)
+  return updateRun(env.db, run.id, {
+    status: handle.halted ? 'stopped' : 'stale',
     ended_at: new Date(),
+    ...(handle.halted === 'shutdown' ? { error: reason, error_kind: 'stopped' } : {}),
   })
 }
 
 /** Keeps the step reachable by Stop while it goes. */
-const track = <T>(ctx: Context, handle: { stop: () => void; result: Promise<T> }) =>
-  trackRun(ctx.env, ctx.run.id, handle)
+const track = <T>(ctx: Context, step: { stop: () => void; result: Promise<T> }) =>
+  trackRun(ctx.env, ctx.run.id, ctx.handle, step)
 
-/** Keeps a run's process reachable by Stop while it goes. */
+/** Keeps the process of a run's step reachable by Stop while it goes. */
 export const trackRun = async <T>(
   env: WorkerEnv,
   runId: number,
-  handle: { stop: () => void; result: Promise<T>; pid?: number },
+  entry: RunHandle,
+  step: { stop: () => void; result: Promise<T>; pid?: number },
 ) => {
-  const entry: RunHandle = { stop: handle.stop, stoppedByUser: false, pid: handle.pid }
-  env.handles.set(runId, entry)
-  const result = await handle.result.finally(() => env.handles.delete(runId))
+  entry.stop = step.stop
+  entry.pid = step.pid
+  // asked to stop while this step was being prepared
+  if (entry.halted) step.stop()
+  const result = await step.result.finally(() => {
+    entry.stop = null
+    entry.pid = undefined
+  })
   // a Claude run says how much of its usage windows is spent: kept for the limits bar
   const rateLimit = (result as { rateLimit?: unknown } | null)?.rateLimit
   if (rateLimit) await recordClaudeLimits(env.db, runId, rateLimit)
-  return { result, stoppedByUser: entry.stoppedByUser }
+  return result
 }
 
 /** Where a project writes its instructions for Claude, in the order they are given. */
@@ -526,16 +555,19 @@ const claudeStep = async (ctx: Context, step: ClaudeStep, index: number): Promis
       await addRunEvent(env.db, ctx.run.id, ctx.seq.value, event)
     },
   })
-  const { result, stoppedByUser } = await track(ctx, handle)
+  const result = await track(ctx, handle)
   ctx.run = await recordClaude(ctx, result)
-  const interrupted = await settleInterrupted(ctx, result, stoppedByUser)
+  const [now] = await env.db.select().from(cards).where(eq(cards.id, card.id))
+  const status = now?.status ?? 'doing'
+  // cut short after it moved the card, too; but under a person's Stop, they may have moved it
+  if (status === 'done' && (!result.errorKind || ctx.handle.halted !== 'user'))
+    ctx.claudeDone = index < ctx.steps.length - 1
+  const interrupted = await settleInterrupted(ctx, result)
   if (interrupted) return { interrupted, errorKind: result.errorKind }
   if (!result.errorKind) env.claude.told = false
   if (result.errorKind === 'max_turns') return { failed: `Claude hit max_turns before finishing` }
   if (result.errorKind)
     return { failed: `Claude ended with an error: ${result.error ?? result.errorKind}` }
-  const [now] = await env.db.select().from(cards).where(eq(cards.id, card.id))
-  const status = now?.status ?? 'doing'
   if (status === 'done') return { next: true }
   if (status === 'doing') return { failed: 'Claude ended without moving the card' }
   return { handed: true } // review, or todo with a question
@@ -559,10 +591,10 @@ const runStep = async (ctx: Context, step: RunStep): Promise<StepEnd> => {
     onChunk: (text) =>
       appendFile(ctx.logFile, `${JSON.stringify({ type: 'step', name: step.name, text })}\n`),
   })
-  const { result, stoppedByUser } = await track(ctx, handle)
+  const result = await track(ctx, handle)
   const printed = { output: result.output, exitCode: result.exitCode }
   if (result.stopped && !result.timedOut)
-    return { interrupted: await stopRun(ctx, stoppedByUser), errorKind: 'stopped', ...printed }
+    return { interrupted: await stopRun(ctx), errorKind: 'stopped', ...printed }
   if (result.timedOut)
     return { failed: `timed out after ${String(step.timeout_minutes ?? 15)} minutes`, ...printed }
   if (result.exitCode !== 0 && !step.continue_on_error)
@@ -613,6 +645,12 @@ const stepRow = (step: PlaybookStep, position: number) => ({
   command: step.kind === 'run' ? step.command : null,
 })
 
+/** How a step's row says it ended. */
+const stepStatus = (end: StepEnd) => {
+  if ('interrupted' in end) return 'stopped'
+  return 'failed' in end ? 'failed' : 'succeeded'
+}
+
 /** A person has the card now (review, or a question): the rest of the playbook waits. */
 const handOver = async (ctx: Context) => {
   const [now] = await ctx.env.db.select().from(cards).where(eq(cards.id, ctx.card.id))
@@ -631,19 +669,28 @@ const handOver = async (ctx: Context) => {
 /** The playbook, step by step, until one stops it. */
 const play = async (ctx: Context): Promise<CardOutcome> => {
   const { env, steps } = ctx
+  const skipFrom = (index: number) =>
+    skipSteps(
+      env.db,
+      ctx.run.id,
+      steps.slice(index).map((s, i) => stepRow(s, index + i)),
+    )
   for (const [index, step] of steps.entries()) {
+    // asked to stop between two steps, or before the first
+    if (ctx.handle.halted) {
+      await skipFrom(index)
+      return { run: await stopRun(ctx), errorKind: 'stopped' }
+    }
     const row = await startStep(env.db, { run_id: ctx.run.id, ...stepRow(step, index) })
     const end =
       step.kind === 'claude' ? await claudeStep(ctx, step, index) : await runStep(ctx, step)
-    const status = 'interrupted' in end ? 'stopped' : 'failed' in end ? 'failed' : 'succeeded'
     await endStep(env.db, row.id, {
-      status,
+      status: stepStatus(end),
       exit_code: end.exitCode ?? null,
       output: end.output ?? null,
     })
     if ('next' in end) continue
-    const rest = steps.slice(index + 1).map((s, i) => stepRow(s, index + 1 + i))
-    await skipSteps(env.db, ctx.run.id, rest)
+    await skipFrom(index + 1)
     if ('interrupted' in end) return { run: end.interrupted, errorKind: end.errorKind }
     if ('failed' in end) return { run: await failCard(ctx, step, end.failed, end.output) }
     return { run: await handOver(ctx) }
@@ -692,6 +739,7 @@ const executeCard = async (
   if (!chosen) return { run: await noPlaybook(env, project, card, run) }
   const token = newToken()
   env.runTokens.set(token, { runId: run.id, cardId: card.id })
+  const handle = openRun(env, run.id)
   try {
     const runDir = await prepareRunDir(env, run.id, card.id)
     const environment = await childEnv(env)
@@ -708,10 +756,13 @@ const executeCard = async (
       logFile: run.log_path ?? join(logDir, `${String(run.id)}.jsonl`),
       staleMinutes: (await getSettings(env.db)).stale_minutes,
       seq: { value: 0 },
+      handle,
+      claudeDone: false,
     })
   } catch (error) {
     return { run: await broke(env, run, card, error) }
   } finally {
+    env.handles.delete(run.id)
     env.runTokens.delete(token)
     await rm(mcpConfigPath(env, project), { force: true })
     await rm(runDirOf(env, run.id), { recursive: true, force: true })

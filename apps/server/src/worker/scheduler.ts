@@ -12,7 +12,7 @@ import { markInterruptedRuns } from '../services/runs'
 import { cleanUp } from '../services/retention'
 import { claudeLimits, quotaHeld, resumeAt } from '../services/limits'
 import { getSettings } from '../services/settings'
-import { claudeHeld, type WorkerEnv } from './env'
+import { claudeHeld, haltRun, type WorkerEnv } from './env'
 import { recurringCard, skipMissed } from './recurring'
 import { releaseRunClaims } from './handoff'
 import { runAgentSchedule } from './agent'
@@ -590,6 +590,7 @@ export const createScheduler = (
     start: async () => {
       if (started) return
       stopping = false
+      env.stopping = false
       const until = resumeAt((await claudeLimits(env.db)).windows)
       if (until !== null) env.claude.hold = { until, reason: 'Claude usage limit reached' }
       // a command that was going when the last process stopped: its time stays, as stale
@@ -616,6 +617,7 @@ export const createScheduler = (
     },
     stop: async () => {
       stopping = true
+      env.stopping = true
       started = false
       const unsubscribe = unlisten?.()
       unlisten = undefined
@@ -623,7 +625,7 @@ export const createScheduler = (
       if (housekeepingTimer) clearInterval(housekeepingTimer)
       queue.length = 0
       fullRound.clear()
-      for (const handle of env.handles.values()) handle.stop()
+      for (const handle of env.handles.values()) haltRun(handle, 'shutdown')
       // a command left going would outlive this process, in a process group of its own
       for (const job of jobs.values()) job.stop()
       const hard = setTimeout(() => {
@@ -688,8 +690,7 @@ export const createScheduler = (
     stopRun: (runId: number) => {
       const handle = env.handles.get(runId)
       if (!handle) return false
-      handle.stoppedByUser = true
-      handle.stop()
+      haltRun(handle, 'user')
       return true
     },
     /** Stop for a command or URL check: every time of that schedule going now. */
@@ -700,10 +701,7 @@ export const createScheduler = (
       return !!job
     },
     stopAll: () => {
-      for (const handle of env.handles.values()) {
-        handle.stoppedByUser = true
-        handle.stop()
-      }
+      for (const handle of env.handles.values()) haltRun(handle, 'user')
       for (const job of jobs.values()) job.stop()
       return { stopped: env.handles.size + jobs.size }
     },

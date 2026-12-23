@@ -3,12 +3,33 @@ import type { Db } from '../db'
 import type { Agent } from '../db/schema'
 import { getSettings } from '../services/settings'
 
-/** What Stop reaches of the step a run is in: `claude -p` or a shell command. */
+/** Who ended a run early: a person's Stop, or kammacron itself stopping. */
+export type HaltedBy = 'user' | 'shutdown'
+
+/**
+ * A run going now, from its claim to its end, as Stop and shutdown reach it: `claude -p` or a shell
+ * command while a step goes, and the run itself between two steps, so the next one does not start.
+ */
 export type RunHandle = {
-  stop: () => void
-  stoppedByUser: boolean
+  /** Set once, by the first to ask; null while nobody has. */
+  halted: HaltedBy | null
+  /** Ends the step going now; null between steps. */
+  stop: (() => void) | null
   /** The process of the step going now, so the machine's session list can name its run. */
   pid?: number | undefined
+}
+
+/** Makes a run reachable by Stop; one that begins while kammacron stops is halted from the start. */
+export const openRun = (env: WorkerEnv, runId: number) => {
+  const entry: RunHandle = { halted: env.stopping ? 'shutdown' : null, stop: null }
+  env.handles.set(runId, entry)
+  return entry
+}
+
+/** Ends the step going now, and keeps the next from starting. */
+export const haltRun = (entry: RunHandle, by: HaltedBy) => {
+  entry.halted ??= by
+  entry.stop?.()
 }
 
 /** Until when an agent's runs wait, and why. */
@@ -63,8 +84,10 @@ export type WorkerEnv = {
   /** The `codex` executable. */
   codexBin: string
   notify: (title: string, message: string) => Promise<void>
-  /** Runs in flight (the step going now), so Stop can reach them. */
+  /** Runs in flight, so Stop can reach them. */
   handles: Map<number, RunHandle>
+  /** kammacron is stopping: a run that begins now ends before its first step. */
+  stopping: boolean
   /** How long a failing command waits before its first retry (the second waits twice that); 5 s unless set. */
   retryDelayMs?: number | undefined
 }

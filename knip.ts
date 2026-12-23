@@ -14,7 +14,7 @@ export default knip({
     'marked',
     // apps/docs: Astro's image service, and fonts named only as CSS paths in astro.config.mjs
     'sharp',
-    '@fontsource/anuphan',
+    '@fontsource-variable/noto-sans-thai',
     '@fontsource/jetbrains-mono',
     // apps/docs: imported only by the scripts of .astro components, which knip does not read
     '@20baht/stickers',

@@ -26,6 +26,7 @@ import { ServiceError } from './services/errors'
 const MCP_INSTRUCTIONS = `kammacron is a Kanban board with cron jobs: its "auto-pilot"-tagged cards are worked by unattended agents (the project's worker, and Claude or Codex on a schedule).
 Cards are numbered (#12). Use list_projects for project ids, list_cards to find cards, get_card for one card in full.
 ${CARD_RULES}
+Before you work on a card, take it: move_card to doing. If that is refused, someone else has it or it is finished: leave it alone.
 Moving a card to review needs a reason. Nothing is ever deleted: archive_card instead.
 To show an image (a screenshot of a bug), upload it with upload_image and put the markdown it returns in the card body or a comment.`
 

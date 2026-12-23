@@ -31,7 +31,7 @@ import {
 } from '../db/schema'
 import { fromServicePromise, runService } from '../effect/run'
 import { linkAttachments } from './attachments'
-import { invalid, notFound } from './errors'
+import { conflict, invalid, notFound } from './errors'
 
 export type Card = typeof cards.$inferSelect
 
@@ -445,6 +445,57 @@ export const claimCard = async (db: Executor, id: number, runId: number) => {
   return row ?? null
 }
 
+/** The owner put this card in doing for this run's schedule (`rule set doing`), and no run has it. */
+const placedForRun = async (db: Executor, card: Card, runId: number) => {
+  if (card.status !== 'doing' || card.claimed_by_run !== null) return false
+  const [rule] = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .innerJoin(runs, eq(runs.schedule_id, projects.doing_schedule))
+    .where(and(eq(projects.id, card.project_id), eq(runs.id, runId)))
+  return rule !== undefined
+}
+
+/** Why an agent schedule's run may not take this card; null when it may. */
+const closedToAgents = async (db: Executor, card: Card) => {
+  if (card.archived) return 'is archived'
+  if (card.human) return "is a person's"
+  if (!card.tags.includes(AUTOPILOT_TAG)) return `is not tagged "${AUTOPILOT_TAG}"`
+  const [waiting] = await db
+    .select({ id: cards.id })
+    .from(cards)
+    .where(and(eq(cards.id, card.id), sql`exists (${blocked(db)})`))
+  return waiting ? 'waits on a card that is not done' : null
+}
+
+/**
+ * A tool takes a card: from todo to doing, for one taker. The row is locked before it is read, so
+ * of two takers the second waits, then finds the card taken. `runId` is an agent schedule's run,
+ * which may take only what is open to agents; null is an MCP client a person works with.
+ */
+const takeCard = (db: Executor, id: number, position: number | undefined, runId: number | null) =>
+  db.transaction(async (tx) => {
+    const [card] = await tx.select().from(cards).where(eq(cards.id, id)).for('update')
+    if (!card) throw notFound('card', id)
+    // asked again by the run that has it
+    if (runId !== null && card.status === 'doing' && card.claimed_by_run === runId) return card
+    if (card.status !== 'todo' && !(runId !== null && (await placedForRun(tx, card, runId)))) {
+      const holder =
+        card.claimed_by_run === null ? '' : ` (run ${String(card.claimed_by_run)} has it)`
+      throw conflict(
+        'CARD_NOT_IN_TODO',
+        `card #${String(id)} is in ${card.status}${holder}; only a card in todo can be taken. Leave it and pick another`,
+      )
+    }
+    const closed = runId === null ? null : await closedToAgents(tx, card)
+    if (closed) throw invalid('NOT_OPEN_TO_AGENTS', `card #${String(id)} ${closed}; pick another`)
+    const moved = await moveCard(tx, id, { status: 'doing', position })
+    if (runId === null) return moved
+    return firstRow(
+      await tx.update(cards).set({ claimed_by_run: runId }).where(eq(cards.id, id)).returning(),
+    )
+  })
+
 export const cardService = {
   list: (db: Executor, query?: CardQuery) => Effect.promise(async () => queryCards(db, query)),
   get: readCard,
@@ -452,12 +503,7 @@ export const cardService = {
     fromServicePromise(() => createCards(...args)),
   update: (...args: Parameters<typeof updateCard>) => fromServicePromise(() => updateCard(...args)),
   move: (...args: Parameters<typeof moveCard>) => fromServicePromise(() => moveCard(...args)),
-  hold: (db: Executor, id: number, runId: number) =>
-    Effect.asVoid(
-      Effect.promise(async () =>
-        db.update(cards).set({ claimed_by_run: runId }).where(eq(cards.id, id)),
-      ),
-    ),
+  take: (...args: Parameters<typeof takeCard>) => fromServicePromise(() => takeCard(...args)),
   comment: commentOnCard,
   archive: archiveCard,
   sendBack: (...args: Parameters<typeof sendBack>) => fromServicePromise(() => sendBack(...args)),

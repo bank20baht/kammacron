@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
+import { runs } from '../src/db/schema'
 import { must, testApp, type TestApp } from './helpers'
 
 let t: TestApp
@@ -115,5 +116,105 @@ describe('mcp', () => {
       ['claude-worker', 7],
       ['mcp', null],
     ])
+  })
+})
+
+describe('taking a card', () => {
+  const RUN = 'token-of-run-seven'
+  type Held = { status: string; claimed_by_run: number | null }
+
+  /** One card in a project, and the token of an agent schedule's run there. */
+  const board = async (card: Record<string, unknown> = { tags: ['auto-pilot'] }) => {
+    const project = await t.json<{ id: number }>('POST', '/api/projects', { slug: 'p', name: 'P' })
+    const [made] = await t.json<{ id: number }[]>('POST', '/api/cards/batch', {
+      cards: [{ project_id: project.id, title: 'a card', ...card }],
+    })
+    t.ctx.worker.runTokens.set(RUN, { runId: 7, projectId: project.id })
+    return { project: project.id, card: must(made).id }
+  }
+  const owner = (id: number, status: string) =>
+    t.json('POST', `/api/cards/${String(id)}/move`, { status })
+  const held = async (id: number) => {
+    const card = await t.json<Held>('GET', `/api/cards/${String(id)}`)
+    return [card.status, card.claimed_by_run]
+  }
+  /** What the tool said when it refused; null when it did it. */
+  const move = async (id: number, status: string, run?: string) => {
+    const { body } = await rpc(
+      'tools/call',
+      { name: 'move_card', arguments: { id: String(id), status } },
+      run === undefined ? {} : { authorization: `Bearer ${run}` },
+    )
+    return body.result?.isError ? must(body.result.content?.[0]).text : null
+  }
+
+  test('a run does not take the card a person’s client works on', async () => {
+    const { card } = await board()
+    expect(await move(card, 'doing')).toBeNull()
+    expect(await move(card, 'doing', RUN)).toContain('is in doing')
+    expect(await held(card)).toEqual(['doing', null])
+  })
+
+  test('a person’s client does not take the card a run works on, and is told which run', async () => {
+    const { card } = await board()
+    expect(await move(card, 'doing', RUN)).toBeNull()
+    expect(await move(card, 'doing')).toContain('run 7 has it')
+    expect(await held(card)).toEqual(['doing', 7])
+    // the run asks again, and finishes
+    expect(await move(card, 'doing', RUN)).toBeNull()
+    expect(await move(card, 'done', RUN)).toBeNull()
+    expect(await held(card)).toEqual(['done', null])
+  })
+
+  test('of many takers at once, one gets it', async () => {
+    const { card } = await board()
+    const answers = await Promise.all(
+      Array.from({ length: 6 }, (_, i) => move(card, 'doing', i % 2 ? RUN : undefined)),
+    )
+    // the run may ask again for what it has: either it won all its asks, or one client won once
+    const [, holder] = await held(card)
+    expect(answers.filter((said) => said === null)).toHaveLength(holder === 7 ? 3 : 1)
+  })
+
+  test('a run takes only what is open to agents; a person’s client, what its person says', async () => {
+    const { project, card } = await board({ human: true, tags: ['auto-pilot'] })
+    const [untagged, first, waiting] = await t.json<{ id: number }[]>('POST', '/api/cards/batch', {
+      cards: [
+        { project_id: project, title: 'untagged' },
+        { project_id: project, title: 'first', ref: 'first' },
+        { project_id: project, title: 'waiting', tags: ['auto-pilot'], waits_on: ['first'] },
+      ],
+    })
+    expect(await move(card, 'doing', RUN)).toContain('a person')
+    expect(await move(must(untagged).id, 'doing', RUN)).toContain('not tagged')
+    expect(await move(must(waiting).id, 'doing', RUN)).toContain('waits on')
+    await owner(must(first).id, 'done')
+    expect(await move(must(waiting).id, 'doing', RUN)).toBeNull()
+    expect(await move(card, 'doing')).toBeNull()
+  })
+
+  test('a finished card is not taken; the owner moves a card anywhere', async () => {
+    const { card } = await board()
+    await owner(card, 'done')
+    expect(await move(card, 'doing')).toContain('is in done')
+    await owner(card, 'doing')
+    await owner(card, 'doing')
+    expect(await held(card)).toEqual(['doing', null])
+  })
+
+  test('the schedule a project runs on doing takes the card its owner put there', async () => {
+    const { project, card } = await board()
+    const job = await t.json<{ id: number }>('POST', `/api/projects/${String(project)}/schedules`, {
+      name: 'on doing',
+      agent: 'codex',
+      prompt: 'x',
+      cron: '@yearly',
+    })
+    await t.ctx.db.insert(runs).values({ id: 7, project_id: project, schedule_id: job.id })
+    await owner(card, 'doing')
+    expect(await move(card, 'doing', RUN)).toContain('is in doing')
+    await t.json('PATCH', `/api/projects/${String(project)}`, { doing_schedule: job.id })
+    expect(await move(card, 'doing', RUN)).toBeNull()
+    expect(await held(card)).toEqual(['doing', 7])
   })
 })

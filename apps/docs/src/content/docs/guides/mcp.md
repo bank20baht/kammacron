@@ -33,19 +33,29 @@ They connect over OAuth, which needs an `https://` address. Put a tunnel in fron
 
 ## Tools
 
-| Tool            | What it does                                                         |
-| --------------- | -------------------------------------------------------------------- |
-| `list_projects` | The projects cards belong to                                         |
-| `list_cards`    | Find cards by project, status, tag or text                           |
-| `get_card`      | A card with its comments, what it waits on, last run and attachments |
-| `create_cards`  | Create cards; cards of one batch can wait on each other by ref       |
-| `update_card`   | Change title, body, tags, human, priority or waits_on                |
-| `move_card`     | Move to todo, doing, review or done (review needs a reason)          |
-| `add_comment`   | Comment on a card                                                    |
-| `archive_card`  | Archive a card (there is no delete)                                  |
-| `upload_image`  | Upload an image; put the returned Markdown in a body or comment      |
-| `get_run`       | A run's summary, error, permission denials and newest 200 events     |
-| `get_calendar`  | The cron jobs with their next run, and runs in a range               |
+| Tool            | What it does                                                          |
+| --------------- | --------------------------------------------------------------------- |
+| `list_projects` | The projects cards belong to                                          |
+| `list_cards`    | Find cards by project, status, tag or text                            |
+| `get_card`      | A card with its comments, what it waits on, last run and attachments  |
+| `create_cards`  | Create cards; cards of one batch can wait on each other by ref        |
+| `update_card`   | Change title, body, tags, human, priority or waits_on                 |
+| `move_card`     | Move to todo, doing (takes the card), review (needs a reason) or done |
+| `add_comment`   | Comment on a card                                                     |
+| `archive_card`  | Archive a card (there is no delete)                                   |
+| `upload_image`  | Upload an image; put the returned Markdown in a body or comment       |
+| `get_run`       | A run's summary, error, permission denials and newest 200 events      |
+| `get_calendar`  | The cron jobs with their next run, and runs in a range                |
+
+## One taker per card
+
+Moving a card from **To do** to **Doing** takes it. `move_card` refuses a card that is already in Doing, and names the run that has it. Your Claude Code session and a cron job cannot both take the same card.
+
+- **Agent cron jobs** take only cards tagged `auto-pilot` that are not **Human** and not waiting on unfinished cards.
+- **Your own MCP client** takes any card in To do. To work on a finished card again, move it to To do first.
+- **You** can still move a card anywhere in the web app or with the CLI. If you put one in Doing and the project has a [`rule set doing`](/reference/cli/#webhooks-and-rules) job, that job's agent can take it.
+
+While the [project worker](/guides/worker/) is on, a card your client took goes back to To do if nobody edits it for 60 minutes (**Settings → Worker**). Set it to **Human** to keep it in Doing.
 
 ## The worker's own tokens
 

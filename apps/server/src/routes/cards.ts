@@ -9,7 +9,7 @@ import { runScopeOf, type AuthState } from '../auth'
 import type { AppContext } from '../context'
 import { AUTOPILOT_TAG, CARD_STATUSES, idempotencyKeys, type CommentAuthor } from '../db/schema'
 import { runService } from '../effect/run'
-import { cardService } from '../services/cards'
+import { cardService, type Move } from '../services/cards'
 import { invalid } from '../services/errors'
 import { idParams, oneOf } from './params'
 
@@ -64,12 +64,16 @@ const onlyItsCard = (ctx: AppContext, request: Request, id: number) =>
       return yield* invalid('NOT_YOUR_CARD', `card #${String(id)} is not in this run's project`)
   })
 
-/** An agent schedule's run that moves a card to doing holds it, as a worker round's run does. */
-const holdIfAgent = (ctx: AppContext, request: Request, id: number, status: string) => {
-  const run = isToolCall(request) ? runScopeOf(request, ctx.auth) : undefined
-  return status === 'doing' && run && !('cardId' in run)
-    ? cardService.hold(ctx.db, id, run.runId)
-    : Effect.void
+/**
+ * A tool call that moves a card to doing takes it, and is refused when someone has it. Not a
+ * worker round's run, which was given its card, nor the owner, who may put a card anywhere.
+ */
+const moveOrTake = (ctx: AppContext, request: Request, id: number, move: Move) => {
+  if (!isToolCall(request)) return cardService.move(ctx.db, id, move, true)
+  const run = runScopeOf(request, ctx.auth)
+  return move.status !== 'doing' || (run && 'cardId' in run)
+    ? cardService.move(ctx.db, id, move)
+    : cardService.take(ctx.db, id, move.position, run?.runId ?? null)
 }
 
 const NewCard = t.Object({
@@ -252,14 +256,7 @@ export const cardRoutes = (ctx: AppContext) => {
           runService(
             Effect.gen(function* () {
               yield* toolWrite(request, Number(params.id), { leavesReview: true })
-              const moved = yield* cardService.move(
-                ctx.db,
-                Number(params.id),
-                body,
-                !isToolCall(request),
-              )
-              yield* holdIfAgent(ctx, request, Number(params.id), body.status)
-              return moved
+              return yield* moveOrTake(ctx, request, Number(params.id), body)
             }),
           ),
         {
@@ -278,6 +275,8 @@ export const cardRoutes = (ctx: AppContext) => {
           detail: {
             operationId: 'move_card',
             summary: 'Move a card to todo, doing, review or done',
+            description:
+              'Moving a card from todo to doing takes it, before you work on it. Refused when it is not in todo: someone has it, or it is finished. Leave that card and pick another.',
             mcp: true,
           },
         },

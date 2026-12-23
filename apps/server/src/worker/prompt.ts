@@ -152,7 +152,7 @@ const boardRules = (projectName: string) => `
 ## The board
 The kammacron tools (list_cards, get_card, move_card, add_comment, update_card, create_cards) reach the board of "${projectName}". You may write to its cards only.
 - A card tagged "${AUTOPILOT_TAG}" is open to you. Never take a card that is not, nor one with human=true, nor one in review (review is the owner's decision).
-- Taking a card: move it to doing first (move_card), so no other run takes it; then read it whole (get_card).
+- Taking a card: move it to doing first (move_card), so nobody else takes it; then read it whole (get_card). If the move is refused, the card is not yours to work on: leave it as it is and take another, or stop when there is none.
 - Before you work, assess it: only reversible work with a clear done condition is yours. Security or auth, data or migrations, release or deploy, a breaking API, money or a product decision: set human=true, comment why, and move it back to todo.
 - Writing the result: comment on the card (add_comment) what changed and what you decided on the owner's behalf; then move it to done, or to review with the reason (what the person deciding needs to know).
 - To ask the owner: set human=true, move the card back to todo, and comment the question with the options and your recommendation.

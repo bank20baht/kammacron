@@ -89,12 +89,14 @@ kammacron คือเว็บแอปบน localhost ที่รวม Kanb
 **รันของ agent** หนึ่งรอบเท่ากับหนึ่ง run ที่มี step เดียว ไม่ผูกการ์ด
 
 - prompt คือกติกากลาง (directory, ไม่ push ถ้าโปรเจกต์ไม่ได้บอก, กติกาบอร์ด) + กฎของโปรเจกต์ (`CLAUDE.md` ฯลฯ และ Extra rules) + prompt ของผู้ใช้ ถ้า `use_board` เปิด จะมีรายการการ์ด `auto-pilot` ที่หยิบได้ (todo, ไม่ใช่ `human`, ไม่รอการ์ดอื่น) เรียงตาม priority ต่อท้าย
-- กติกาบอร์ด: ย้ายการ์ดไป doing ก่อน (กันอีก run หยิบซ้ำ) อ่านด้วย `get_card` ประเมินก่อนทำ เขียนผลด้วย `add_comment` แล้วย้ายไป done หรือ review พร้อมเหตุผล ถามคนด้วยการใส่ `human` ห้ามแตะการ์ดที่ไม่ใช่ `auto-pilot` การ์ด `human` หรือการ์ดใน review
+- กติกาบอร์ด: ย้ายการ์ดไป doing ก่อน (กันคนอื่นหยิบซ้ำ ถ้าถูกปฏิเสธให้ปล่อยใบนั้นไว้) อ่านด้วย `get_card` ประเมินก่อนทำ เขียนผลด้วย `add_comment` แล้วย้ายไป done หรือ review พร้อมเหตุผล ถามคนด้วยการใส่ `human` ห้ามแตะการ์ดที่ไม่ใช่ `auto-pilot` การ์ด `human` หรือการ์ดใน review
 - MCP ของ kammacron มีให้ทุก run ไม่ว่า `use_board` จะเปิดไหม ผู้ใช้จึงสั่งให้ใช้บอร์ดใน prompt ได้เอง
 - **Claude:** `claude -p` ด้วย allowlist เดียวกับ step ของ playbook, `--append-system-prompt` เป็นกติกา และใช้ MCP ของโปรเจกต์ที่เปิดไว้ ถ้ายังไม่ login หรือโควต้าหมด cron job ของ Claude รอ 1 ชั่วโมงเหมือนการ์ด
 - **Codex:** `codex exec --json --cd <dir> --sandbox workspace-write -c approval_policy="never"` ส่ง prompt ทาง stdin (กติกาอยู่ต้น prompt เพราะ Codex ไม่มี flag เพิ่ม system prompt) MCP ของ kammacron ส่งผ่าน `-c mcp_servers.kammacron.url=…` และ token อยู่ใน env `KAMMACRON_RUN_TOKEN` (`bearer_token_env_var`) จึงไม่โผล่ใน argv อ่าน event `thread.started` / `item.completed` / `turn.completed` / `turn.failed` แปลงเป็น `run_events` ชนิดเดียวกับของ Claude Codex รายงาน token ไม่รายงานเงิน `cost_usd` จึงว่าง ใช้ `KAMMACRON_CODEX_BIN` ถ้า `codex` ไม่อยู่ใน PATH ของ worker MCP ของโปรเจกต์จาก `.mcp.json` ยังไม่ส่งให้ Codex
 
 **ขอบเขตของ token** `RunScope` มีสองแบบ run ของ worker เขียนได้เฉพาะการ์ดของตัวเองเหมือนเดิม run ของ cron job เขียนได้เฉพาะการ์ดในโปรเจกต์ของตัวเอง (ตอบ `NOT_YOUR_CARD` ถ้าแตะโปรเจกต์อื่น) การจบ review ยังเป็นของคนเท่านั้น ถ้า run ของ cron job ย้ายการ์ดไป doing ระบบตั้ง `claimed_by_run` ให้ ถ้าจบ run แล้วการ์ดยังค้าง doing การกวาด stale จะคืนการ์ดไป todo ตามปกติ
+
+**การรับการ์ด (24 ธ.ค. 2026)** `move_card` ไป doing คือการรับการ์ด และรับได้คนเดียว `takeCard` ล็อกแถวก่อนอ่าน แล้วรับเฉพาะการ์ดที่อยู่ใน todo นอกนั้นตอบ `CARD_NOT_IN_TODO` พร้อมเลข run ที่ถืออยู่ ก่อนหน้านี้กันไว้แค่ใน prompt ทำให้ Claude Code ที่คนเปิดเองกับ cron job รับการ์ดใบเดียวกันได้ run ของ cron job รับได้เฉพาะการ์ด `auto-pilot` ที่ไม่ใช่ `human` ไม่ถูก archive และไม่รอการ์ดอื่น (`NOT_OPEN_TO_AGENTS`) ข้อยกเว้นคือ cron job ที่ตั้งไว้ใน `doing_schedule` รับการ์ดที่เจ้าของย้ายเข้า doing เองได้ ส่วนเว็บ, CLI และ run ของ worker (ซึ่งได้การ์ดจาก `claimCard` แล้ว) ไม่ผ่านกติกานี้ ที่ยังไม่กัน: run ของ cron job ย้ายการ์ดที่คนอื่นถืออยู่ออกจาก doing ได้
 
 **ที่ยังไม่ได้ทดสอบกับของจริง:** รัน Codex จริงครบวงจร (test ใช้ Codex ปลอมที่พิมพ์ JSON แบบเดียวกับ `codex exec --json` และเรียก MCP จริง) และฟอร์มใหม่ในเบราว์เซอร์
 

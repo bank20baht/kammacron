@@ -376,7 +376,10 @@ def capture(name, page_html, seconds, browser):
     page.close()
     out = os.path.join(OUT, name + '.mp4')
     subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-framerate', str(FPS),
-                    '-i', os.path.join(frames, '%04d.jpg'), '-vf', 'fade=out:st=%.2f:d=0.3' % (seconds - 0.3),
+                    '-i', os.path.join(frames, '%04d.jpg'), '-vf',
+                    # the JPEGs are full range; the scenes are not, and one file should not switch
+                    'scale=in_range=pc:out_range=tv,format=yuv420p,fade=out:st=%.2f:d=0.3' % (seconds - 0.3),
+                    '-color_range', 'tv',
                     '-c:v', 'libx264', '-preset', 'slow', '-crf', '18', '-pix_fmt', 'yuv420p', '-r', str(FPS), out],
                    check=True)
     return out
@@ -528,7 +531,9 @@ def factory(stats):
 
 def topbar(label, label_color, c):
     """The split scene's top strip: which run (or the fast-forward) and the factory's counts."""
-    parts = [(label, label_color), (f'📋 การ์ด auto pilot {c["found"]}', CORAL), (f'🔧 กำลังแก้ {c["doing"]}', YELLOW),
+    # a fifth chip (Review) needs the room: the cards' chip gets shorter, clear of the window labels
+    cards = 'การ์ด' if c.get('review') else 'การ์ด auto pilot'
+    parts = [(label, label_color), (f'📋 {cards} {c["found"]}', CORAL), (f'🔧 กำลังแก้ {c["doing"]}', YELLOW),
              (f'✅ Done {c["done"]}', GREEN)] + ([(f'👀 รอคนเช็ค {c["review"]}', PURPLE)] if c.get('review') else [])
     chips = ''.join(tag(t, col, 24, col in (BLUE, PURPLE, INK, CORAL)) for t, col in parts)
     body = f'<div style="position:absolute;left:0;right:0;top:10px;display:flex;justify-content:center;gap:14px">{chips}</div>'

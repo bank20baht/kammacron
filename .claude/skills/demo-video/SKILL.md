@@ -115,8 +115,9 @@ python3 "$SCRATCH/video/scripts/compose.py" journey         # -> out/kammacron-j
   cron job off as soon as its runs are shown, so nothing keeps running or spending.
 - Run `make.sh` in the background; it waits for real minutes.
 - Then read `clips/stats.json` (cards, fixed, review, human, runs, cost) and the cards' titles.
-  The end-of-section captions follow those numbers by themselves (`hunt_result`, `fix_result`
-  in `compose.py`); read them against what happened before you trust them.
+  The captions that state a result follow those numbers and the board's counts by themselves
+  (`cards_came`, `hunt_result`, `first_fix_result`, `fix_result` in `compose.py`); read them
+  against what happened before you trust them.
 
 ## Check before handing it over
 
@@ -128,7 +129,8 @@ python3 "$SCRATCH/video/scripts/compose.py" journey         # -> out/kammacron-j
   owner's name, email and `user.email`; blur the event list over any hit
   (`boxblur` on `crop=iw:ih-50:0:50` with `enable='between(t,a,b)'`), keep the original as
   `*.orig.webm`, OCR again, then compose. The shop repo has its own identity (`demo`), set by
-  `setup.sh`, so its commits never carry the owner's.
+  `setup.sh`, so its commits never carry the owner's. Look for the Mac account's name (`whoami`)
+  too: an agent's `ls -la` prints it.
 - The factory card's "แก้ + commit N" counts the shop's real commits (`stats.json` `commits`),
   not Done plus Review: a card in Review may hold an edit that was never committed.
 - `ffmpeg -af ebur128` says about −20 LUFS. You cannot hear it: say so, and that the chords
@@ -149,6 +151,9 @@ python3 "$SCRATCH/video/scripts/compose.py" journey         # -> out/kammacron-j
 
 ## Gotchas this kit already handles (do not relearn them)
 
+- Playwright says its browser "doesn't exist": another Playwright cleared the shared cache. Install
+  it beside the work dir (`PLAYWRIGHT_BROWSERS_PATH=… python3 -m playwright install --only-shell
+  chromium`) and keep that variable set for `make.sh` and `compose.py`.
 - Live pages keep an SSE stream open: wait for the `h1`, never `networkidle`.
 - The shell scrolls inside `.baht-shell-main` (`scroll="main"`), not the window: scroll that
   element (or `scrollIntoView`), never `window.scrollTo`.

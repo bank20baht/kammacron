@@ -59,6 +59,14 @@ SKILLED = json.load(open(os.path.join(CLIPS, 'skill.json'))) if os.path.exists(o
 HUNT_READY = READY - sum('auto-pilot' in c['tags'] and not c['human'] for c in SKILLED)
 
 
+def tally_at(mk, t):
+    cur = mk['tally'][0]
+    for row in mk['tally']:
+        if row['t'] <= t:
+            cur = row
+    return cur
+
+
 def hunt_result():
     """What the hunt left, in words that fit whatever this recording's agent did."""
     text = f'AI เปิดการ์ดบัค {STATS.get("bugs", STATS["cards"])} ใบ'
@@ -69,13 +77,29 @@ def hunt_result():
     return text
 
 
+def cards_came():
+    """How the hunt's cards showed up on the board: one after another, or all in one go."""
+    found = [row['found'] for row in H['tally']]
+    return 'ขึ้นมาพร้อมกัน' if max(b - a for a, b in zip(found, found[1:] or found)) > 2 else 'เกิดขึ้นทีละใบ'
+
+
 def fix_result():
+    """How the cards stand when the fixing stops: one caption line, whatever is left over included."""
     text = f'Done {STATS["fixed"]} ใบ คนละ commit'
     if STATS['review']:
-        text += f' · อีก {STATS["review"]} ใบ AI แก้แล้วแต่ส่งเข้า Review ให้คนเช็ค'
+        text += f' · {STATS["review"]} ใบอยู่ Review ให้คนเช็ค'
     if STATS['human']:
         text += f' · {STATS["human"]} ใบรอคนตัดสินใจ'
-    return text + ' · ไม่มีใครกดอะไรเลย'
+    left = FOUND - STATS['fixed'] - STATS['review']
+    return text + (f' · {left} ใบยังรอคิว' if left > 0 else ' · ไม่มีใครกดอะไรเลย')
+
+
+def first_fix_result():
+    """What the first fixing run did with its card, from the board's own counts: Done, or Review."""
+    if tally_at(F, F['run1_end'] + 1.5)['done'] > tally_at(F, F['run1_start'])['done']:
+        return 'รอบที่ 1: AI หยิบการ์ดบัค แก้โค้ด commit แล้วย้ายการ์ดไป Done เอง'
+    text = 'รอบที่ 1: AI หยิบการ์ดบัค แก้โค้ด แล้วส่งการ์ดเข้า Review ให้คนเช็ค'
+    return text + (' · ยังไม่ commit' if STATS['commits'] <= STATS['fixed'] else '')
 
 # the board's navigator folds on screen just before the hunt's marks start: show it
 if 'folded' in H:
@@ -84,6 +108,9 @@ if 'folded' in H:
 while F['runs'] > 1 and f'run{F["runs"]}_end' in F and F[f'run{F["runs"]}_end'] - F[f'run{F["runs"]}_open'] < 8 and READY == F['runs'] - 1:
     F['end'] = F[f'run{F["runs"] - 1}_end'] + 1.5
     F['runs'] -= 1
+# a scene ends inside its clips: past their last frame it would lose its fade, and the pops drift
+for key, mk in (('hunt', H), ('fix', F)):
+    mk['end'] = min(mk['end'], min(end_of(f'{key}_{side}.webm') for side in ('left', 'right')) - 0.85)
 
 def freezes(path, least=3.0):
     """[(from, to)] where a terminal clip stands still for `least` s or more (an agent at work),
@@ -171,6 +198,8 @@ def single_segs(key):
 # a wait between runs lasts this long on screen; the end of a split scene plays at this speed
 FF_LEN = 1.0 if JOURNEY else 1.5
 TAIL_SPEED = 1.6 if JOURNEY else 1.0
+# ... but slow enough that its caption, the scene's result, stays this long
+TAIL_LEAST = 2.0 if JOURNEY else 2.8
 
 
 def segments(mk, first_target, later_target):
@@ -189,20 +218,21 @@ def segments(mk, first_target, later_target):
         target = first_target if n == 1 else later_target
         segs.append((at, run_end, max(1.0, (run_end - at) / target), 'run', n))
         at = run_end
-    segs.append((at, mk['end'] + 0.8, TAIL_SPEED, 'tail', 0))
+    end = mk['end'] + 0.8
+    segs.append((at, end, min(TAIL_SPEED, (end - at) / TAIL_LEAST), 'tail', 0))
     return segs
 
 
 SPLITS = {
-    'hunt': dict(mk=H, color=BLUE, first=10 if JOURNEY else 16, later=6, start_index=0, job='Cron หาบัค', text={
+    'hunt': dict(mk=H, color=BLUE, first=9 if JOURNEY else 16, later=6, start_index=0, job='Cron หาบัค', text={
         'intro': 'หุบ sidebar ด้วยปุ่มบนหัวแอป บอร์ดได้พื้นที่เต็ม เห็น To do ถึง Done ในแถวเดียว',
         'ff': 'รอถึงรอบของ cron · ซ้ายคือบอร์ดที่ยังว่าง ขวาคือหน้า Runs · ไม่มีใครกดอะไร',
-        'run': 'AI อ่านโค้ดทั้งโปรเจกต์ แล้วสร้างการ์ดบัคขึ้นบอร์ดเองผ่าน MCP · ดูการ์ดทางซ้ายเกิดขึ้นทีละใบ',
+        'run': 'AI อ่านโค้ดทั้งโปรเจกต์ แล้วสร้างการ์ดบัคขึ้นบอร์ดเองผ่าน MCP · ดูการ์ดทางซ้าย' + cards_came(),
         'tail': hunt_result(),
     }),
-    'fix': dict(mk=F, color=GREEN, first=8 if JOURNEY else 13, later=3.0 if JOURNEY else 5.5, start_index=1, job='แก้บัค', text={
+    'fix': dict(mk=F, color=GREEN, first=7 if JOURNEY else 13, later=3.0 if JOURNEY else 5.5, start_index=1, job='แก้บัค', text={
         'ff': 'รอรอบถัดไปของ cron (ทุก 1 นาที)',
-        'run1': 'รอบที่ 1: AI หยิบการ์ดบัค แก้โค้ด commit แล้วย้ายการ์ดไป Done เอง',
+        'run1': first_fix_result(),
         'run': 'ทุกนาที รอบใหม่เริ่มเอง หยิบการ์ดใบถัดไป · โหมดโรงงาน เร่งให้ดู',
         'tail': fix_result(),
     }),
@@ -227,14 +257,6 @@ def split_captions(key, segs):
         else:
             caps.append((a, b, text))
     return caps
-
-
-def tally_at(mk, t):
-    cur = mk['tally'][0]
-    for row in mk['tally']:
-        if row['t'] <= t:
-            cur = row
-    return cur
 
 
 def topbars(key, segs):
@@ -425,7 +447,7 @@ def main():
     def add(name, secs, extra_pops=()):
         nonlocal total
         pops.extend(total + t for t in extra_pops)
-        total += secs
+        total += duration(p(name))  # the file's own length, so the pops stay on the picture
         parts.append(p(name))
         print(f'{name}: {secs:.1f} s')
 

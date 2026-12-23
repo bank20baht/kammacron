@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { startServer, type ServerLock } from '../src/server'
+import { processStart } from '../src/process'
+import { readLock, startServer, type ServerLock } from '../src/server'
 import { unload } from '../src/service'
 import { setup, type SetupDeps } from '../src/setup'
+import { must } from './helpers'
 
 const lock = (pid: number, port = 7420): ServerLock => ({
   pid,
@@ -112,6 +114,34 @@ test('a launchd job is waited out before another is put in its place', async () 
     return Promise.resolve({ code: codes.shift() ?? 113, stderr: '' })
   })
   expect(asked).toEqual(['bootout', 'print', 'print', 'print'])
+})
+
+test('files a crash left do not keep it from starting once their pid is another program', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'kammacron-lock-'))
+  const other = Bun.spawn(['sleep', '30'])
+  try {
+    const left = { ...lock(other.pid), process_start: 'Thu Jan  1 00:00:00 2026' }
+    await writeFile(join(dataDir, 'server.json'), JSON.stringify(left))
+    await mkdir(join(dataDir, '.owner'))
+    await writeFile(join(dataDir, '.owner', `${String(other.pid)}-left`), left.process_start)
+    expect(await readLock(dataDir)).toBeNull()
+
+    const began = Date.now()
+    const handle = await startServer({ port: 0, dataDir, worker: false })
+    expect(Date.now() - began).toBeLessThan(10_000) // it did not wait for the other to go
+    // its own is held: by the time it began, and by the pid alone when that is not written down
+    const mine = must(await readLock(dataDir))
+    expect(mine.pid).toBe(process.pid)
+    expect(mine.process_start).toBe(await processStart(process.pid))
+    await handle.stop()
+
+    const { process_start: _, ...older } = left
+    await writeFile(join(dataDir, 'server.json'), JSON.stringify(older))
+    expect(await readLock(dataDir)).toEqual(older)
+  } finally {
+    other.kill()
+    await rm(dataDir, { recursive: true, force: true })
+  }
 })
 
 test('a port someone holds is an error, even one that offers to share it', async () => {

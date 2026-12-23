@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { buildApp } from './app'
 import { buildContext } from './bootstrap'
 import { openDatabase, openPostgres } from './db'
+import { processStart, stillRunning } from './process'
 
 export type ServerOptions = {
   host?: string | undefined
@@ -40,6 +41,8 @@ export type ServerLock = {
   host: string
   port: number
   started_at: string
+  /** When the process began (processStart): the pid alone may be another program's by now. */
+  process_start?: string | null
 }
 
 const lockPath = (dataDir: string) => join(dataDir, 'server.json')
@@ -58,15 +61,6 @@ const findWebDir = async (given?: string) => {
   return null
 }
 
-const isAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
 /**
  * Where this machine's own clients reach a server bound to `host`: never an address it does not
  * hold, or whoever does would be sent the token.
@@ -80,7 +74,7 @@ export const clientHost = (host: string) => {
 export const readLock = async (dataDir: string): Promise<ServerLock | null> => {
   try {
     const lock = JSON.parse(await readFile(lockPath(dataDir), 'utf8')) as ServerLock
-    return isAlive(lock.pid) ? lock : null
+    return (await stillRunning(lock.pid, lock.process_start)) ? lock : null
   } catch {
     return null
   }
@@ -125,11 +119,13 @@ const reserve = async (dataDir: string) => {
   const lock = join(dataDir, '.owner')
   const temp = await mkdtemp(join(dataDir, '.starting-'))
   const marker = String(process.pid) + '-' + crypto.randomUUID()
-  await writeFile(join(temp, marker), '')
+  await writeFile(join(temp, marker), (await processStart(process.pid)) ?? '')
   try {
     const [old] = await readdir(lock).catch(() => [])
-    if (old && !isAlive(Number(old.split('-')[0]))) {
-      await rm(join(lock, old), { force: true })
+    if (old) {
+      const began = await readFile(join(lock, old), 'utf8').catch(() => '')
+      if (!(await stillRunning(Number(old.split('-')[0]), began)))
+        await rm(join(lock, old), { force: true })
     }
     await rename(temp, lock)
   } catch {
@@ -179,6 +175,7 @@ const listen = async (
       host,
       port: actualPort,
       started_at: new Date().toISOString(),
+      process_start: await processStart(process.pid),
     }
     await writeFile(lockPath(dataDir), JSON.stringify(lock), { mode: 0o600 })
 

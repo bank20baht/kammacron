@@ -68,7 +68,7 @@ By default, the first failure opens a card with the output and sends a [notifica
 
 Under **More options**, set a timeout (defaults to 30 minutes for commands and 30 seconds for URLs) and 0–5 retries. If the previous run is still active, skip the next one (default), queue it or run both at once.
 
-Use **History** for up to 100 recent results. **Stop** ends a running check. **Turn off** disables future runs.
+Use **History** for up to 100 recent results. **Stop** ends a running check. **Turn off** disables future runs. A job you turn on again waits for its next time and does not catch up.
 
 </details>
 

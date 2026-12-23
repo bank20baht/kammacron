@@ -77,7 +77,7 @@ Choose one action per schedule. Besides `--command` and `--create-card`, use `--
 
 ### Manage jobs
 
-`cron edit ID` changes a schedule. `cron run` requests its next execution now. Use `cron disable` and `cron enable` to suspend and resume a schedule. `cron stop` stops current command or URL executions. Command and URL jobs support `--overlap skip|queue|parallel`, `--backoff linear|exponential`, `--retries 0..5`, a failure notification threshold and automatic suspension. `--missed skip` skips a missed time after the next occurrence has passed. The default `run-once` catches up once.
+`cron edit ID` changes a schedule. `cron run` requests its next execution now. Use `cron disable` and `cron enable` to suspend and resume a schedule. An enabled schedule waits for its next time. `cron stop` stops current command or URL executions. Command and URL jobs support `--overlap skip|queue|parallel`, `--backoff linear|exponential`, `--retries 0..5`, a failure notification threshold and automatic suspension. `--missed skip` skips a missed time after the next occurrence has passed. The default `run-once` catches up once.
 
 ### Inspect runs
 

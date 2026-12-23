@@ -106,6 +106,26 @@ const firstRun = (s: ScheduleShape & { last_run_at?: Date | null | undefined }) 
       }
     : {}
 
+const TIMING = ['interval_minutes', 'cron', 'timezone', 'random_minutes'] as const
+
+/**
+ * The next time of a changed schedule: read again when its time, zone or window is another, and
+ * when it is turned on after a time it was off for went by. That one is not caught up: a deploy at
+ * 19:00 turned on in the morning waits for 19:00.
+ */
+const nextAfterChange = (
+  current: typeof schedules.$inferSelect,
+  patch: Partial<NewSchedule>,
+): { next_run_at?: Date | null } => {
+  const turnedOn = patch.enabled === true && !current.enabled
+  const wentBy = current.next_run_at !== null && current.next_run_at <= new Date()
+  if (!TIMING.some((key) => key in patch) && !(turnedOn && wentBy)) return {}
+  const cron = patch.cron === undefined ? current.cron : patch.cron
+  if (cron) return firstRun({ ...current, ...patch, cron })
+  const minutes = patch.interval_minutes ?? current.interval_minutes
+  return { next_run_at: new Date(Date.now() + minutes * 60_000) }
+}
+
 const getSchedule = (db: Executor, id: number) =>
   Effect.gen(function* () {
     const [row] = yield* Effect.promise(async () =>
@@ -182,19 +202,7 @@ export const scheduleService = {
           .update(schedules)
           .set({
             ...patch,
-            // another time, zone or window: its next time is read again
-            ...('interval_minutes' in patch ||
-            'cron' in patch ||
-            'timezone' in patch ||
-            'random_minutes' in patch
-              ? patch.cron === null || (patch.cron === undefined && !current.cron)
-                ? {
-                    next_run_at: new Date(
-                      Date.now() + (patch.interval_minutes ?? current.interval_minutes) * 60000,
-                    ),
-                  }
-                : firstRun({ ...current, ...patch })
-              : {}),
+            ...nextAfterChange(current, patch),
           })
           .where(eq(schedules.id, id))
           .returning(),

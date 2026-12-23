@@ -63,6 +63,38 @@ test('plan, apply, and recurring human task in a project without a directory', a
   }
 })
 
+test('a job turned on again waits for its next time; what went by while it was off is not run', async () => {
+  const t = await testApp()
+  try {
+    await t.json('POST', '/api/projects', { name: 'Demo', slug: 'demo', repo_path: t.dataDir })
+    type Row = { id: number; next_run_at: string | null }
+    const add = (timing: object) =>
+      t.json<Row>('POST', '/api/projects/1/schedules', { name: 'job', command: 'true', ...timing })
+    const set = (id: number, enabled: boolean) =>
+      t.json<Row>('PATCH', `/api/schedules/${String(id)}`, { enabled })
+    const daily = await add({ cron: '0 19 * * *' })
+    const hourly = await add({ interval_minutes: 60 })
+    for (const { id } of [daily, hourly]) {
+      await set(id, false)
+      await t.ctx.db
+        .update(schedules)
+        .set({ next_run_at: new Date(Date.now() - 7 * 86_400_000) })
+        .where(eq(schedules.id, id))
+    }
+    expect((await set(daily.id, true)).next_run_at).toBe(daily.next_run_at)
+    const inAnHour = Date.parse(must((await set(hourly.id, true)).next_run_at)) - Date.now()
+    expect(Math.round(inAnHour / 60_000)).toBe(60)
+
+    // off and on before its time came: that time stays
+    const soon = new Date(Date.now() + 5 * 60_000)
+    await t.ctx.db.update(schedules).set({ next_run_at: soon }).where(eq(schedules.id, hourly.id))
+    await set(hourly.id, false)
+    expect((await set(hourly.id, true)).next_run_at).toBe(soon.toISOString())
+  } finally {
+    await t.close()
+  }
+})
+
 test('suspension follows consecutive failures and missed jobs can skip', async () => {
   const t = await testApp({ worker: true })
   try {

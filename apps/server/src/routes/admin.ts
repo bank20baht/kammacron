@@ -3,6 +3,7 @@ import { Elysia, t } from 'elysia'
 import type { AppContext } from '../context'
 import { runService } from '../effect/run'
 import { adminService } from '../services/admin'
+import { whole } from './params'
 
 /** Settings' system box and the weekly numbers. None are tools. */
 export const adminRoutes = (ctx: AppContext) =>
@@ -12,8 +13,8 @@ export const adminRoutes = (ctx: AppContext) =>
     })
     .get('/stats', ({ query }) => runService(adminService.stats(ctx.db, query)), {
       query: t.Object({
-        weeks: t.Optional(t.Numeric({ minimum: 1, maximum: 52 })),
-        project_id: t.Optional(t.Numeric()),
+        weeks: t.Optional(whole({ minimum: 1, maximum: 52 })),
+        project_id: t.Optional(whole()),
       }),
       detail: {
         operationId: 'get_stats',

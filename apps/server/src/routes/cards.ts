@@ -11,7 +11,7 @@ import { AUTOPILOT_TAG, CARD_STATUSES, idempotencyKeys, type CommentAuthor } fro
 import { runService } from '../effect/run'
 import { cardService, type Move } from '../services/cards'
 import { invalid } from '../services/errors'
-import { idParams, oneOf } from './params'
+import { idParams, oneOf, whole } from './params'
 
 /** Rules for making cards, shared by the MCP server's instructions and the worker's prompt. */
 export const CARD_RULES = `A card tagged "${AUTOPILOT_TAG}" is open to agents: the project's worker runs its playbook on it, and an agent schedule may take it.
@@ -169,7 +169,7 @@ export const cardRoutes = (ctx: AppContext) => {
         {
           query: t.Object({
             project_id: t.Optional(
-              t.Numeric({ description: 'Only this project (list_projects for ids)' }),
+              whole({ description: 'Only this project (list_projects for ids)' }),
             ),
             status: t.Optional(Status),
             blocked: t.Optional(t.BooleanString()),
@@ -183,7 +183,7 @@ export const cardRoutes = (ctx: AppContext) => {
               }),
             ),
             limit: t.Optional(
-              t.Numeric({
+              whole({
                 minimum: 1,
                 maximum: 1000,
                 description: `At most this many cards (default ${String(TOOL_CARDS)}); narrow by project, status, tag or q instead of raising it`,

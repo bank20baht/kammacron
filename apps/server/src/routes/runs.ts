@@ -7,7 +7,7 @@ import { RUN_STATUSES } from '../db/schema'
 import { runService } from '../effect/run'
 import { executions, jobById } from '../services/executions'
 import { runsService } from '../services/runs'
-import { idParams, oneOf } from './params'
+import { idParams, oneOf, whole } from './params'
 
 /** Runs as a person and an agent read them: the list, the searched table, one run with its events. */
 export const runRoutes = (ctx: AppContext) =>
@@ -15,10 +15,10 @@ export const runRoutes = (ctx: AppContext) =>
     .use(liveMacro(ctx.live))
     .get('/executions', ({ query }) => executions(ctx.db, query), {
       query: t.Object({
-        project_id: t.Optional(t.Numeric()),
-        schedule_id: t.Optional(t.Numeric()),
+        project_id: t.Optional(whole()),
+        schedule_id: t.Optional(whole()),
         failed: t.Optional(t.BooleanString()),
-        limit: t.Optional(t.Numeric({ minimum: 1, maximum: 200 })),
+        limit: t.Optional(whole({ minimum: 1, maximum: 200 })),
       }),
     })
     .get(
@@ -40,11 +40,11 @@ export const runRoutes = (ctx: AppContext) =>
     .post('/executions/stop', () => ctx.scheduler?.stopAll() ?? { stopped: 0 })
     .get('/runs', ({ query }) => runService(runsService.list(ctx.db, query)), {
       query: t.Object({
-        project_id: t.Optional(t.Numeric()),
-        card_id: t.Optional(t.Numeric()),
+        project_id: t.Optional(whole()),
+        card_id: t.Optional(whole()),
         status: t.Optional(oneOf(RUN_STATUSES)),
-        limit: t.Optional(t.Numeric({ minimum: 1, maximum: 200 })),
-        before: t.Optional(t.Numeric({ description: 'Runs older than this run id' })),
+        limit: t.Optional(whole({ minimum: 1, maximum: 200 })),
+        before: t.Optional(whole({ description: 'Runs older than this run id' })),
       }),
       live: liveRoute(ctx.live, { topics: () => ['runs'], key: 'id' }),
       detail: { operationId: 'list_runs', summary: 'Worker runs, newest first' },
@@ -78,9 +78,9 @@ export const runRoutes = (ctx: AppContext) =>
       {
         params: idParams('Run id'),
         query: t.Object({
-          after: t.Optional(t.Numeric({ description: 'Only events after this seq, oldest first' })),
+          after: t.Optional(whole({ description: 'Only events after this seq, oldest first' })),
           before: t.Optional(
-            t.Numeric({ description: 'The page of events just before this seq (earlier ones)' }),
+            whole({ description: 'The page of events just before this seq (earlier ones)' }),
           ),
         }),
         // keyed by seq: while a run streams, a viewer gets the new events, not the whole run again

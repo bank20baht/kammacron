@@ -6,7 +6,7 @@ import { scheduleFields } from './schedule-schema'
 import { syncConfig } from '../services/config'
 import { runService } from '../effect/run'
 import { scheduleService } from '../services/schedules'
-import { idParams } from './params'
+import { idParams, whole } from './params'
 
 const Id = idParams()
 
@@ -81,7 +81,7 @@ export const scheduleRoutes = (ctx: AppContext) =>
         runService(scheduleService.runs(ctx.db, Number(params.id), query.limit ?? 50)),
       {
         params: Id,
-        query: t.Object({ limit: t.Optional(t.Numeric({ minimum: 1, maximum: 500 })) }),
+        query: t.Object({ limit: t.Optional(whole({ minimum: 1, maximum: 500 })) }),
         live: liveRoute(ctx.live, {
           topics: ({ params }) => [`schedule_runs@schedule_id=${params['id'] ?? ''}`],
           key: 'id',

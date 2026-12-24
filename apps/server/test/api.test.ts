@@ -222,6 +222,43 @@ describe('on a real server', () => {
       await server.stop()
     }
   })
+
+  // a fraction reached the database, which refused it: a 500 for the caller's own mistake
+  test('a number in a query is a whole one, or the answer is 422', async () => {
+    const server = t.app.listen({ hostname: '127.0.0.1', port: 0 })
+    try {
+      const base = `http://127.0.0.1:${String(must(server.server).port)}`
+      const headers = { authorization: `Bearer ${t.ctx.auth.apiToken}` }
+      const answers: Record<string, number> = {}
+      for (const path of [
+        '/api/cards?limit=1.5',
+        '/api/cards?project_id=1.5',
+        '/api/runs?limit=1.5',
+        '/api/runs?project_id=1.5',
+        '/api/runs?before=2.5',
+        '/api/stats?weeks=1.5',
+        '/api/cards?limit=5',
+        `/api/cards?project_id=${String(projectId)}`,
+        '/api/runs?limit=5',
+        '/api/stats?weeks=2',
+      ])
+        answers[path] = (await fetch(`${base}${path}`, { headers })).status
+      expect(answers).toEqual({
+        '/api/cards?limit=1.5': 422,
+        '/api/cards?project_id=1.5': 422,
+        '/api/runs?limit=1.5': 422,
+        '/api/runs?project_id=1.5': 422,
+        '/api/runs?before=2.5': 422,
+        '/api/stats?weeks=1.5': 422,
+        '/api/cards?limit=5': 200,
+        [`/api/cards?project_id=${String(projectId)}`]: 200,
+        '/api/runs?limit=5': 200,
+        '/api/stats?weeks=2': 200,
+      })
+    } finally {
+      await server.stop()
+    }
+  })
 })
 
 describe('runs search', () => {

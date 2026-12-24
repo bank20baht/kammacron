@@ -12,6 +12,13 @@ export const idParams = (description?: string) =>
   })
 
 /**
+ * A whole number in a query: a `limit`, or an id to filter by. `t.Numeric()` alone takes 1.5,
+ * which the database then refuses: a 500 for what is the caller's mistake, where this says 422.
+ */
+export const whole = (options: Parameters<typeof t.Numeric>[0] = {}) =>
+  t.Numeric({ multipleOf: 1, ...options })
+
+/**
  * One of fixed strings. Not `t.UnionEnum`: Elysia (1.4.32) fills an optional `UnionEnum` that was
  * not sent with its first value, so a list with no `status` filter became `status=todo`, and a
  * PATCH without `mode` would have set it.

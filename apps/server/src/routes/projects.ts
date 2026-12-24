@@ -56,10 +56,31 @@ const Playbooks = t.Array(
 
 const ProjectFields = {
   name: t.String({ minLength: 1, maxLength: 120 }),
-  repo_path: t.Optional(t.Nullable(t.String())),
+  repo_path: t.Optional(
+    t.Nullable(
+      t.String({
+        description:
+          'The directory runs happen in, as an absolute path (no `~`); kept without a trailing slash',
+      }),
+    ),
+  ),
   creation_tag: t.Optional(t.Nullable(t.String({ minLength: 1, maxLength: 60 }))),
-  doing_schedule: t.Optional(t.Nullable(t.Integer({ minimum: 1 }))),
-  review_schedule: t.Optional(t.Nullable(t.Integer({ minimum: 1 }))),
+  doing_schedule: t.Optional(
+    t.Nullable(
+      t.Integer({
+        minimum: 1,
+        description: 'A cron job of this project, woken by a move to doing',
+      }),
+    ),
+  ),
+  review_schedule: t.Optional(
+    t.Nullable(
+      t.Integer({
+        minimum: 1,
+        description: 'A cron job of this project, woken by a move to review',
+      }),
+    ),
+  ),
   job_limit: t.Optional(t.Integer({ minimum: 1, maximum: 16 })),
   worker_enabled: t.Optional(t.Boolean()),
   interval_minutes: t.Optional(t.Integer({ minimum: 1, maximum: 1440 })),

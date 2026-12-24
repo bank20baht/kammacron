@@ -1,8 +1,10 @@
-import { and, asc, eq } from 'drizzle-orm'
+import { isAbsolute, resolve } from 'node:path'
+
+import { and, asc, eq, inArray, ne } from 'drizzle-orm'
 import { Effect } from 'effect'
 
 import { firstRow, type Executor } from '../db'
-import { DEFAULT_PLAYBOOK_NAME, projects, runs, type Playbook } from '../db/schema'
+import { DEFAULT_PLAYBOOK_NAME, projects, runs, schedules, type Playbook } from '../db/schema'
 import { runService } from '../effect/run'
 import { gitIn, localGit } from '../worker/git'
 import { approveMcpServers } from '../worker/mcp-approvals'
@@ -38,6 +40,68 @@ const checkPlaybooks = (playbooks: readonly Playbook[] | undefined) => {
   return undefined
 }
 
+/**
+ * A relative directory would be read from wherever the server happened to be started (`/`, as a
+ * service), and `~` is the shell's to fill in, not ours.
+ */
+const checkRepoPath = (path: string | null | undefined) =>
+  path?.trim() && !isAbsolute(path.trim())
+    ? invalid(
+        'BAD_REPO_PATH',
+        'the directory must be an absolute path, like /Users/you/project (not ~/project or ./project)',
+      )
+    : undefined
+
+/**
+ * The directory as it is kept: no `..`, no doubled or trailing slash, so it is the very words the
+ * CLI finds a project by (`process.cwd()`); an empty one is no directory.
+ */
+const keptRepoPath = <T extends { repo_path?: string | null | undefined }>(fields: T): T => {
+  if (fields.repo_path === undefined || fields.repo_path === null) return fields
+  const path = fields.repo_path.trim()
+  return { ...fields, repo_path: path === '' ? null : resolve(path) }
+}
+
+/** Another project that has this slug already; `id` is the project being changed, if it is one. */
+const slugTaken = (db: Executor, slug: string, id?: number) =>
+  Effect.gen(function* () {
+    const [taken] = yield* Effect.promise(async () =>
+      db
+        .select({ id: projects.id })
+        .from(projects)
+        .where(and(eq(projects.slug, slug), id === undefined ? undefined : ne(projects.id, id))),
+    )
+    return taken ? conflict('SLUG_TAKEN', `slug "${slug}" is taken`) : undefined
+  })
+
+/**
+ * The cron jobs a card's move wakes are the project's own. Another project's would be kept and
+ * never woken (the move looks for it among the card's project's), a rule that does nothing.
+ */
+const checkMoveRules = (
+  db: Executor,
+  projectId: number | null,
+  patch: Pick<ProjectPatch, 'doing_schedule' | 'review_schedule'>,
+) =>
+  Effect.gen(function* () {
+    const ids = [patch.doing_schedule, patch.review_schedule].filter((id) => typeof id === 'number')
+    if (ids.length === 0) return undefined
+    // a project being made has no cron jobs yet
+    const own =
+      projectId === null
+        ? []
+        : yield* Effect.promise(async () =>
+            db
+              .select({ id: schedules.id })
+              .from(schedules)
+              .where(and(eq(schedules.project_id, projectId), inArray(schedules.id, ids))),
+          )
+    const other = ids.find((id) => !own.some((s) => s.id === id))
+    return other === undefined
+      ? undefined
+      : invalid('BAD_RULE', `cron job ${String(other)} is not one of this project's`)
+  })
+
 export const projectService = {
   list: (db: Executor, { archived = false } = {}) =>
     Effect.promise(async () =>
@@ -55,14 +119,17 @@ export const projectService = {
 
   create: (db: Executor, input: ProjectInput, dataDir: string) =>
     Effect.gen(function* () {
-      const error = checkSlug(input.slug) ?? checkPlaybooks(input.playbooks)
+      const error =
+        checkSlug(input.slug) ??
+        checkPlaybooks(input.playbooks) ??
+        checkRepoPath(input.repo_path) ??
+        (yield* slugTaken(db, input.slug)) ??
+        (yield* checkMoveRules(db, null, input))
       if (error) return yield* error
-      const [taken] = yield* Effect.promise(async () =>
-        db.select({ id: projects.id }).from(projects).where(eq(projects.slug, input.slug)),
-      )
-      if (taken) return yield* conflict('SLUG_TAKEN', `slug "${input.slug}" is taken`)
       const project = firstRow(
-        yield* Effect.promise(async () => db.insert(projects).values(input).returning()),
+        yield* Effect.promise(async () =>
+          db.insert(projects).values(keptRepoPath(input)).returning(),
+        ),
       )
       if (input.enabled_mcp_servers !== undefined)
         yield* Effect.promise(() => approveMcpServers(dataDir, project))
@@ -71,14 +138,20 @@ export const projectService = {
 
   update: (db: Executor, id: number, patch: ProjectPatch, dataDir: string) =>
     Effect.gen(function* () {
-      const error =
+      const shape =
         (patch.slug === undefined ? undefined : checkSlug(patch.slug)) ??
-        checkPlaybooks(patch.playbooks)
-      if (error) return yield* error
+        checkPlaybooks(patch.playbooks) ??
+        checkRepoPath(patch.repo_path)
+      if (shape) return yield* shape
       yield* projectService.get(db, id)
+      // asked before the write: the database's own refusal of a slug twice is not a 409
+      const refused =
+        (patch.slug === undefined ? undefined : yield* slugTaken(db, patch.slug, id)) ??
+        (yield* checkMoveRules(db, id, patch))
+      if (refused) return yield* refused
       const project = firstRow(
         yield* Effect.promise(async () =>
-          db.update(projects).set(patch).where(eq(projects.id, id)).returning(),
+          db.update(projects).set(keptRepoPath(patch)).where(eq(projects.id, id)).returning(),
         ),
       )
       if (patch.enabled_mcp_servers !== undefined)

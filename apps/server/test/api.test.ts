@@ -445,6 +445,36 @@ describe('calendar', () => {
       message: 'from must come before to, at most 62 days apart',
     })
   })
+
+  test('more runs than it lists: the newest are the ones kept, and it says some are left out', async () => {
+    const { runs } = await import('../src/db/schema')
+    const start = Date.now() - 10 * 86_400_000
+    // one a minute, oldest first: 1001 of them
+    await t.ctx.db.insert(runs).values(
+      Array.from({ length: 1001 }, (_, i) => ({
+        project_id: projectId,
+        status: 'succeeded' as const,
+        started_at: new Date(start + i * 60_000),
+        ended_at: new Date(start + i * 60_000 + 1000),
+      })),
+    )
+    const from = new Date(start - 86_400_000).toISOString()
+    const to = new Date().toISOString()
+    const cal = await t.json<{ runs: { started_at: string }[]; runs_truncated: boolean }>(
+      'GET',
+      `/api/calendar?from=${from}&to=${to}`,
+    )
+    expect(cal.runs_truncated).toBe(true)
+    expect(cal.runs).toHaveLength(1000)
+    // oldest first still, and it is the very oldest that is missing
+    expect(new Date(must(cal.runs[0]).started_at).getTime()).toBe(start + 60_000)
+    expect(new Date(must(cal.runs.at(-1)).started_at).getTime()).toBe(start + 1000 * 60_000)
+    const few = await t.json<{ runs_truncated: boolean }>(
+      'GET',
+      `/api/calendar?from=${new Date(start + 990 * 60_000).toISOString()}&to=${to}`,
+    )
+    expect(few.runs_truncated).toBe(false)
+  })
 })
 
 describe('settings', () => {

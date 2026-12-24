@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, lt, lte, ne, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, lt, lte, ne, sql } from 'drizzle-orm'
 import { Effect } from 'effect'
 
 import type { Db } from '../db'
@@ -197,9 +197,16 @@ const listCronJobs = async (
   return [...live.map((p) => workerJob(p, offOf(p))), ...scheduleJobs, housekeepingJob(status)]
 }
 
-/** The runs that started between two instants (from included, to excluded), oldest first. */
-const runsBetween = (db: Db, from: Date, to: Date) =>
-  db
+/** The most runs of a range the calendar is sent. */
+const MAX_RUNS = 1000
+
+/**
+ * The runs that started between two instants (from included, to excluded), oldest first. Past
+ * `MAX_RUNS` the newest are the ones kept, and `truncated` says so: the days nearest today are the
+ * ones looked at, and a range cut at its old end must not read as "nothing ran lately".
+ */
+const runsBetween = async (db: Db, from: Date, to: Date) => {
+  const newest = await db
     .select({
       id: runs.id,
       card_id: runs.card_id,
@@ -214,8 +221,10 @@ const runsBetween = (db: Db, from: Date, to: Date) =>
     .leftJoin(cards, eq(cards.id, runs.card_id))
     .leftJoin(schedules, eq(schedules.id, runs.schedule_id))
     .where(and(gte(runs.started_at, from), lt(runs.started_at, to)))
-    .orderBy(asc(runs.started_at))
-    .limit(1000)
+    .orderBy(desc(runs.started_at), desc(runs.id))
+    .limit(MAX_RUNS + 1)
+  return { runs: newest.slice(0, MAX_RUNS).reverse(), truncated: newest.length > MAX_RUNS }
+}
 
 /** A schedule's day with more runs than this is one line in the calendar, not a mark each. */
 const FEW_RUNS = 6
@@ -307,9 +316,16 @@ export const calendarService = {
 
       const loop = yield* Effect.promise(loopStatus)
       const jobs = yield* Effect.promise(() => listCronJobs(db, loop, { from, to }))
-      const history = yield* Effect.promise(async () => runsBetween(db, from, to))
+      const history = yield* Effect.promise(() => runsBetween(db, from, to))
       const days = yield* Effect.promise(() => commandDaysBetween(db, from, to))
       const commands = yield* Effect.promise(async () => commandRunsBetween(db, from, to))
-      return { jobs, runs: history, command_days: days, command_runs: commands }
+      return {
+        jobs,
+        runs: history.runs,
+        // more ran in the range than are listed: the oldest are the ones left out
+        runs_truncated: history.truncated,
+        command_days: days,
+        command_runs: commands,
+      }
     }),
 }

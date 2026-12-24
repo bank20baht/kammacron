@@ -53,6 +53,52 @@ describe('toolLists', () => {
     expect(allowed).not.toContain('WebFetch')
   })
 
+  test('the deny list reaches the other ways git spells a refused option', () => {
+    const { denied } = toolLists(project(), { kind: 'claude', name: 'Claude' }, [])
+    /** A rule as Claude Code reads it: `x:*` is `x` and anything after a space, `*` is any text. */
+    const refuses = (rule: string, command: string) => {
+      const body = /^Bash\((.*)\)$/.exec(rule)?.[1]
+      if (body === undefined) return false
+      if (body.endsWith(':*')) {
+        const prefix = body.slice(0, -2)
+        return command === prefix || command.startsWith(`${prefix} `)
+      }
+      const pattern = body.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
+      return new RegExp(`^${pattern}$`, 's').test(command)
+    }
+    const refused = (command: string) => denied.some((rule) => refuses(rule, command))
+    for (const command of [
+      // each of these ran a program, or deleted a remote branch, on git 2.39
+      'git push --exec="touch marker; git-receive-pack" origin main',
+      'git push origin main --exec=x',
+      'git push --e=x origin main',
+      'git push --rece=x origin main',
+      'git fetch --upl="touch marker; git-upload-pack" origin',
+      'git fetch origin --upload-pack=x',
+      'git pull --upl=x origin main',
+      'git push origin :feature',
+      'git push -d origin feature',
+      'git push origin --del feature',
+      'git push --mir origin',
+      'git push --no-veri origin main',
+      'git commit -nm "skip the hooks"',
+    ])
+      expect([command, refused(command)]).toEqual([command, true])
+    for (const command of [
+      'git push origin main',
+      'git push -u origin feature/x',
+      'git push origin HEAD:refs/heads/feature',
+      'git push --dry-run origin main',
+      'git push --follow-tags origin my-dev',
+      'git fetch --all --prune',
+      'git fetch --update-shallow origin',
+      'git pull --rebase origin main',
+      'git commit -am "explain the --exec option of push"',
+      'git commit --no-edit',
+    ])
+      expect([command, refused(command)]).toEqual([command, false])
+  })
+
   test("a step's own allow list adds to the project's; web tools only when on", () => {
     const { allowed } = toolLists(
       project({ web_tools: true }),

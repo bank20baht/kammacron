@@ -147,6 +147,30 @@ export const toolLists = (
     'Bash(git rebase --ex*)',
     'Bash(git * --upload-pack*)',
     'Bash(git * --receive-pack*)',
+    // The same options by the names git also takes them under: `push --exec` is `--receive-pack`,
+    // and any long option may be cut to a prefix no other option of the command shares
+    // (`fetch --upl=…`, `push --rece=…`, `push --e=…`). Each of these was run on a real git.
+    'Bash(git push --e*)',
+    'Bash(git push * --e*)',
+    'Bash(git push --rece*)',
+    'Bash(git push * --rece*)',
+    'Bash(git fetch --upl*)',
+    'Bash(git fetch * --upl*)',
+    'Bash(git pull --upl*)',
+    'Bash(git pull * --upl*)',
+    // a remote branch is also deleted by `-d`, by `--delete` cut short, and by pushing nothing to
+    // it (`git push origin :branch`); `--mirror` and `--no-verify` cut short are the same again
+    'Bash(git push -d:*)',
+    'Bash(git push * -d*)',
+    'Bash(git push --de*)',
+    'Bash(git push * --de*)',
+    // (`:**`, not `:*`: a rule that ends in `:*` is read as the older prefix form, not as a wildcard)
+    'Bash(git push * :**)',
+    'Bash(git push --mi*)',
+    'Bash(git push * --mi*)',
+    'Bash(git * --no-veri*)',
+    // `-n` written together with other short flags (`git commit -nm "…"`)
+    'Bash(git commit -n*)',
     // what decides what a later run may do
     'Edit(./.claude/**)',
     'Edit(./.claude-worker/**)',

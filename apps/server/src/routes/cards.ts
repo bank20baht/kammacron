@@ -65,6 +65,24 @@ const onlyItsCard = (ctx: AppContext, request: Request, id: number) =>
   })
 
 /**
+ * A run makes cards in its own project only: the one its card is in, or the one its schedule is
+ * in. A card tagged for agents in another project would be another project's worker's to run.
+ */
+const onlyItsProject = (ctx: AppContext, request: Request, cards: { project_id: number }[]) =>
+  Effect.gen(function* () {
+    const run = isToolCall(request) ? runScopeOf(request, ctx.auth) : undefined
+    if (!run) return
+    const own =
+      'cardId' in run ? (yield* cardService.get(ctx.db, run.cardId)).project_id : run.projectId
+    const other = cards.find((card) => card.project_id !== own)
+    if (other)
+      return yield* invalid(
+        'NOT_YOUR_PROJECT',
+        `this run makes cards in project ${String(own)} only, not in ${String(other.project_id)}`,
+      )
+  })
+
+/**
  * A tool call that moves a card to doing takes it, and is refused when someone has it. Not a
  * worker round's run, which was given its card, nor the owner, who may put a card anywhere.
  */
@@ -205,23 +223,33 @@ export const cardRoutes = (ctx: AppContext) => {
           mcp: true,
         },
       })
-      .post('/cards/batch', ({ body }) => runService(cardService.create(ctx.db, body.cards)), {
-        body: t.Object({
-          cards: t.Array(NewCard, {
-            minItems: 1,
-            maxItems: 50,
-            description: 'The cards to create, 1 to 50',
+      .post(
+        '/cards/batch',
+        ({ body, request }) =>
+          runService(
+            Effect.gen(function* () {
+              yield* onlyItsProject(ctx, request, body.cards)
+              return yield* cardService.create(ctx.db, body.cards)
+            }),
+          ),
+        {
+          body: t.Object({
+            cards: t.Array(NewCard, {
+              minItems: 1,
+              maxItems: 50,
+              description: 'The cards to create, 1 to 50',
+            }),
           }),
-        }),
-        headers: IdempotencyHeader,
-        idempotent: true,
-        detail: {
-          operationId: 'create_cards',
-          summary: 'Create one or more cards; cards of one batch can wait on each other by ref',
-          description: CARD_RULES,
-          mcp: true,
+          headers: IdempotencyHeader,
+          idempotent: true,
+          detail: {
+            operationId: 'create_cards',
+            summary: 'Create one or more cards; cards of one batch can wait on each other by ref',
+            description: CARD_RULES,
+            mcp: true,
+          },
         },
-      })
+      )
       .patch(
         '/cards/:id',
         ({ params, body, request }) =>

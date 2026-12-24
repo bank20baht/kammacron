@@ -119,6 +119,54 @@ describe('mcp', () => {
   })
 })
 
+describe('a run and other projects', () => {
+  const RUN = 'token-of-run-seven'
+  const make = async (projectId: number, run?: string) => {
+    const { body } = await rpc(
+      'tools/call',
+      {
+        name: 'create_cards',
+        arguments: { cards: [{ project_id: projectId, title: 'more work', tags: ['auto-pilot'] }] },
+      },
+      run === undefined ? {} : { authorization: `Bearer ${run}` },
+    )
+    return body.result?.isError ? must(body.result.content?.[0]).text : null
+  }
+  const two = async () => {
+    const mine = await t.json<{ id: number }>('POST', '/api/projects', { slug: 'a', name: 'A' })
+    const other = await t.json<{ id: number }>('POST', '/api/projects', { slug: 'b', name: 'B' })
+    const [card] = await t.json<{ id: number }[]>('POST', '/api/cards/batch', {
+      cards: [{ project_id: mine.id, title: 'a card', tags: ['auto-pilot'] }],
+    })
+    return { mine: mine.id, other: other.id, card: must(card).id }
+  }
+  const cardsOf = async (projectId: number) =>
+    (await t.json<unknown[]>('GET', `/api/cards?project_id=${String(projectId)}`)).length
+
+  test('a worker round’s run makes cards in its card’s project, and in no other', async () => {
+    const { mine, other, card } = await two()
+    t.ctx.worker.runTokens.set(RUN, { runId: 7, cardId: card })
+    expect(await make(other, RUN)).toContain('NOT_YOUR_PROJECT')
+    expect(await cardsOf(other)).toBe(0)
+    expect(await make(mine, RUN)).toBeNull()
+    expect(await cardsOf(mine)).toBe(2)
+  })
+
+  test('an agent cron job’s run makes cards in its own project, and in no other', async () => {
+    const { mine, other } = await two()
+    t.ctx.worker.runTokens.set(RUN, { runId: 7, projectId: mine })
+    expect(await make(other, RUN)).toContain('NOT_YOUR_PROJECT')
+    expect(await cardsOf(other)).toBe(0)
+    expect(await make(mine, RUN)).toBeNull()
+  })
+
+  test('the owner’s own client makes cards anywhere', async () => {
+    const { other } = await two()
+    expect(await make(other)).toBeNull()
+    expect(await cardsOf(other)).toBe(1)
+  })
+})
+
 describe('taking a card', () => {
   const RUN = 'token-of-run-seven'
   type Held = { status: string; claimed_by_run: number | null }

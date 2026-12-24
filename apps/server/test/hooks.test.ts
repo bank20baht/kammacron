@@ -1,9 +1,9 @@
-import { test, expect } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import { createHmac } from 'node:crypto'
 import { join } from 'node:path'
 import { chmod } from 'node:fs/promises'
 import { channels } from '../src/worker/notify'
-import { spawnShell } from '../src/worker/shell'
+import { dockerMount, spawnShell } from '../src/worker/shell'
 import { schedules } from '../src/db/schema'
 import { ensureSecrets, rotateToken } from '../src/services/settings'
 import { testApp } from './helpers'
@@ -162,4 +162,56 @@ test('SSH execution uses a separate argument for the host and streams the script
   } finally {
     await t.close()
   }
+})
+
+test('a project directory with a comma or a quote in its name is one field of the docker mount', () => {
+  expect(dockerMount('/srv/app')).toBe('type=bind,source=/srv/app,target=/work')
+  expect(dockerMount('/srv/a,b')).toBe('type=bind,"source=/srv/a,b",target=/work')
+  expect(dockerMount('/srv/say "hi", ok')).toBe(
+    'type=bind,"source=/srv/say ""hi"", ok",target=/work',
+  )
+})
+
+describe('a command and what it leaves running', () => {
+  const run = (command: string, timeoutMs = 20_000, secrets: string[] = []) => {
+    const chunks: string[] = []
+    const shell = spawnShell({
+      command,
+      cwd: '/tmp',
+      env: { PATH: process.env['PATH'] ?? '' },
+      timeoutMs,
+      secrets,
+      onChunk: (text) => void chunks.push(text),
+    })
+    return shell.result.then((result) => ({ ...result, chunks }))
+  }
+
+  test('it is over when its shell exits, not when a process it left behind lets go of the output', async () => {
+    const began = Date.now()
+    // the timeout is shorter than the process left behind: waiting for it would end as "timed out"
+    const result = await run('sleep 6 & echo started', 3000)
+    expect([result.exitCode, result.timedOut, result.stopped]).toEqual([0, false, false])
+    expect(Date.now() - began).toBeLessThan(2500)
+    expect(result.output).toContain('started')
+    expect(result.output).toContain('left running')
+  })
+
+  test('everything the command itself wrote is kept, however much and however late', async () => {
+    const much = await run('seq 1 60000; echo END')
+    expect(much.chunks.join('').split('\n').filter(Boolean)).toHaveLength(60_001)
+    expect(much.output.trimEnd().endsWith('END')).toBe(true)
+    expect(much.output).not.toContain('left running')
+    const slow = await run('echo one; sleep 0.6; echo two')
+    expect(slow.output).toBe('one\ntwo\n')
+  })
+
+  test('a secret cut off by the early end is still redacted, and a real timeout is still one', async () => {
+    const cut = await run('printf "token=sup3r-s3cret-value"; sleep 6 &', 20_000, [
+      'sup3r-s3cret-value',
+    ])
+    expect(cut.output).toContain('token=[redacted]')
+    expect(cut.chunks.join('')).not.toContain('sup3r')
+    const late = await run('sleep 6', 500)
+    expect(late.timedOut).toBe(true)
+  })
 })

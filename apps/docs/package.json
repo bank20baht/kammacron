@@ -2,7 +2,7 @@
   "name": "docs",
   "version": "0.1.0",
   "dependencies": {
-    "@20baht/stickers": "0.1.5",
+    "@20baht/stickers": "0.1.4",
     "@20baht/ui": "0.9.17",
     "@astrojs/starlight": "^0.43.1",
     "@fontsource-variable/noto-sans-thai": "^5.3.0",

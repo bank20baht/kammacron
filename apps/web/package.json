@@ -17,7 +17,7 @@
     "@20baht/dashboard": "^0.2.18",
     "@20baht/std": "^0.1.0",
     "@20baht/live": "^0.1.7",
-    "@20baht/stickers": "0.1.5",
+    "@20baht/stickers": "0.1.4",
     "@20baht/ui": "0.9.17",
     "@angular/common": "^22.2.0",
     "@angular/compiler": "^22.2.0",

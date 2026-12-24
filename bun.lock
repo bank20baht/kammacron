@@ -31,7 +31,7 @@
       "name": "docs",
       "version": "0.1.0",
       "dependencies": {
-        "@20baht/stickers": "0.1.5",
+        "@20baht/stickers": "0.1.4",
         "@20baht/ui": "0.9.17",
         "@astrojs/starlight": "^0.43.1",
         "@fontsource-variable/noto-sans-thai": "^5.3.0",
@@ -70,7 +70,7 @@
         "@20baht/dashboard": "^0.2.18",
         "@20baht/live": "^0.1.7",
         "@20baht/std": "^0.1.0",
-        "@20baht/stickers": "0.1.5",
+        "@20baht/stickers": "0.1.4",
         "@20baht/ui": "0.9.17",
         "@angular/common": "^22.2.0",
         "@angular/compiler": "^22.2.0",
@@ -130,7 +130,7 @@
 
     "@20baht/std": ["@20baht/std@0.1.0", "", {}, "sha512-eOtqMZbv5edDn93GXfEZqITrgkbwrBpGwmzrBySElm6cB+/mctBdPCsi1nriQCeQEZNyZ/kDP4z2qyYpy2+DjA=="],
 
-    "@20baht/stickers": ["@20baht/stickers@0.1.5", "", { "dependencies": { "lit": "^3.3.0" } }, "sha512-oNETWkBjq494+V0G5km2DRmCH6qxaT7A/cpWugvkxmpdUSfCumCXR3G71UGTXi75qSH0sUoH3y73kkok1fEAvg=="],
+    "@20baht/stickers": ["@20baht/stickers@0.1.4", "", { "dependencies": { "lit": "^3.3.0" } }, "sha512-xSybgMovWUpt8fJBsA/jraawWPg16CGm5xhUkCbtdQPTRWOGb4zLhb4w/0yu1yOawiW/3p19zaZch5xxKO3M2w=="],
 
     "@20baht/strict": ["@20baht/strict@0.9.17", "", { "peerDependencies": { "@20baht/ui": ">=0.1.0 <1", "@eslint/css": "^1 || ^2", "@eslint/js": "^9 || ^10", "angular-eslint": "^20 || ^21 || ^22", "eslint": "^9 || ^10", "eslint-config-prettier": "^10", "eslint-plugin-sonarjs": "^3 || ^4", "typescript-eslint": "^8" }, "optionalPeers": ["@20baht/ui", "angular-eslint"], "bin": { "20baht-strict": "bin/cli.js" } }, "sha512-s0GgBJq0nZxXjSAHx9KUN7hnq3p3ra3qDbDl5KUIJms1Cor2H7ZUALpHYevmnXbIP44XEFUgZPsjPZM6i4Q4Uw=="],
 

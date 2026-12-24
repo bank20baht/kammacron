@@ -1,6 +1,6 @@
 import { test, expect } from 'bun:test'
 import { join } from 'node:path'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 
 test('help never executes a command and typos fail', async () => {
@@ -48,7 +48,8 @@ test('help, argument errors and safe output', () => {
 })
 
 import { startServer } from '../src/server'
-const runCli = async (dataDir: string, ...args: string[]) => {
+/** The CLI as a person runs it, against the data dir: how it ended and what it wrote. */
+const exitOf = async (dataDir: string, ...args: string[]) => {
   const proc = Bun.spawn(
     [
       process.execPath,
@@ -65,8 +66,12 @@ const runCli = async (dataDir: string, ...args: string[]) => {
     new Response(proc.stderr).text(),
     proc.exited,
   ])
+  return { code, stdout: stdout.trim(), stderr: stderr.trim() }
+}
+const runCli = async (dataDir: string, ...args: string[]) => {
+  const { code, stdout, stderr } = await exitOf(dataDir, ...args)
   if (code) throw new Error(args.join(' ') + ' ' + stderr)
-  return stdout.trim()
+  return stdout
 }
 
 test('terminal workflow uses the authenticated HTTP server', async () => {
@@ -111,3 +116,138 @@ test('terminal fits compact and full boards and completes subcommands', () => {
   expect(frame(b, state, 120, 10)).toContain('REVIEW')
   for (const shell of ['bash', 'zsh', 'fish']) expect(completion(shell)).toContain('explain')
 })
+
+import { identityProof } from '../src/auth'
+import { connect, proves } from '../src/cli/client'
+import { CliError } from '../src/cli/errors'
+import { writeSecrets, secretsPath } from '../src/secrets'
+
+/** A data dir that says a server of ours is at `port`: this process stands in for its pid. */
+const installAt = async (port: number, token = 'the-token') => {
+  const dir = await mkdtemp(join(tmpdir(), 'cli-'))
+  await Bun.write(
+    join(dir, 'server.json'),
+    JSON.stringify({ pid: process.pid, host: '127.0.0.1', port, started_at: '2026-12-25' }),
+  )
+  await writeSecrets(secretsPath(dir), { api_token: token, session_secret: 's', hook_key: 'h' })
+  return dir
+}
+/** A port nothing listens on: one that was just given back. */
+const freePort = async () => {
+  const server = Bun.serve({ port: 0, fetch: () => new Response('') })
+  const port = server.port ?? 0
+  await server.stop(true)
+  return port
+}
+const refused = (dir: string) =>
+  connect(dir)
+    .then((client) => client.request('get', 'status'))
+    .catch((error: unknown) => error)
+
+test('a server that does not answer is unavailable (3); one that is not ours is not trusted (5)', async () => {
+  const dirs: string[] = []
+  const asked: string[] = []
+  let followed = 0
+  const elsewhere = Bun.serve({
+    port: 0,
+    fetch: () => {
+      followed++
+      return Response.json({ proof: 'made up' })
+    },
+  })
+  const answers = (answer: () => Response) =>
+    Bun.serve({
+      port: 0,
+      fetch: (request) => {
+        asked.push(new URL(request.url).pathname)
+        return answer()
+      },
+    })
+  const others = [
+    answers(() => new Response('<html>another program</html>')),
+    answers(() => Response.json({ proof: 'made up' })),
+    answers(() => Response.json(null)),
+    answers(() => new Response('busy', { status: 503 })),
+    answers(() => Response.redirect(`http://127.0.0.1:${String(elsewhere.port)}/`)),
+  ]
+  try {
+    const gone = await installAt(await freePort())
+    dirs.push(gone)
+    const unavailable = await refused(gone)
+    expect(unavailable).toBeInstanceOf(CliError)
+    expect(unavailable).toMatchObject({ code: 3 })
+    expect((unavailable as CliError).message).toContain('did not answer')
+    expect((await exitOf(gone, 'status')).code).toBe(3)
+
+    for (const other of others) {
+      const dir = await installAt(other.port ?? 0)
+      dirs.push(dir)
+      const untrusted = await refused(dir)
+      expect(untrusted).toBeInstanceOf(CliError)
+      expect(untrusted).toMatchObject({ code: 5 })
+      expect(await proves(`http://127.0.0.1:${String(other.port)}`, 'the-token')).toBe(false)
+    }
+    // the token went to none of them: each was asked who it is and nothing after, a redirect not followed
+    expect([...new Set(asked)]).toEqual(['/api/identity'])
+    expect(followed).toBe(0)
+    const { code, stderr } = await exitOf(dirs[1] ?? '', 'status')
+    expect(code).toBe(5)
+    expect(stderr).toContain('Could not verify')
+  } finally {
+    for (const server of [elsewhere, ...others]) await server.stop(true)
+    for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  }
+}, 30000)
+
+test('a server that proves it holds the token is asked, with the token', async () => {
+  const seen: (string | null)[] = []
+  const ours = Bun.serve({
+    port: 0,
+    fetch: (request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/identity')
+        return Response.json({
+          proof: identityProof('the-token', url.searchParams.get('nonce') ?? ''),
+        })
+      seen.push(request.headers.get('authorization'))
+      return Response.json({ worker_enabled: false })
+    },
+  })
+  const dir = await installAt(ours.port ?? 0)
+  try {
+    const client = await connect(dir)
+    expect(await client.request('get', 'status')).toMatchObject({ worker_enabled: false })
+    expect(seen).toEqual(['Bearer the-token'])
+    expect(await proves(client.url, 'the-token')).toBe(true)
+    expect(await proves(client.url, 'another-token')).toBe(false)
+  } finally {
+    await ours.stop(true)
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a directory whose name gives no slug asks for one, before anything is sent', async () => {
+  // the server is not there: nothing below may need it
+  const dir = await installAt(await freePort())
+  try {
+    for (const name of ['งาน', '---', '(!)']) {
+      const path = join(dir, name)
+      await mkdir(path)
+      const none = await exitOf(dir, 'init', '--path', path)
+      expect(none.code).toBe(2)
+      expect(none.stderr).toContain('gives no slug')
+      expect(none.stderr).toContain(`kammacron init <slug> --path ${path}`)
+      // with one passed, the directory may be named anything
+      const given = await exitOf(dir, 'project', 'add', 'work', '--path', path, '--dry-run', '--json') // prettier-ignore
+      expect(given.code).toBe(0)
+      expect(JSON.parse(given.stdout)).toEqual({ slug: 'work', name: 'work', repo_path: path })
+    }
+    // a name with letters in it makes its own, and the command goes on to the server (not there: 3)
+    await mkdir(join(dir, 'My Shop'))
+    const made = await exitOf(dir, 'init', '--path', join(dir, 'My Shop'))
+    expect(made.code).toBe(3)
+    expect(made.stderr).toContain('did not answer')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}, 30000)

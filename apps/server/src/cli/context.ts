@@ -48,6 +48,11 @@ const createProject = async (ctx: Context) => {
       .replace(/[^a-z0-9-]+/g, '-')
       .replace(/^-+/, '')
       .slice(0, 63)
+  // a folder named in another script (งาน) or in signs alone leaves no letter to make one from
+  if (!slug)
+    return usage(
+      `The directory name "${basename(path)}" gives no slug (a-z, 0-9 and "-"). Pass one: kammacron ${ctx.key} <slug> --path ${path}`,
+    )
   const body = { slug, name: slug, repo_path: path }
   if (ctx.values['dry-run']) {
     print(ctx.values, body)

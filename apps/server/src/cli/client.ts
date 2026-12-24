@@ -5,16 +5,37 @@ import { clientHost, readLock, type ServerLock } from '../server'
 import { CliError } from './errors'
 
 export const urlOf = (lock: ServerLock) => `http://${clientHost(lock.host)}:${String(lock.port)}`
-export const proves = async (url: string, token: string) => {
+
+/** The proof in an answer to `/api/identity`; anything else (a web page, an error) has none. */
+const proofIn = (answer: string): unknown => {
+  try {
+    return (JSON.parse(answer) as { proof?: unknown } | null)?.proof
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Who answers at `url`, asked before the token is sent there: `ours` holds this install's token,
+ * `other` answered and does not (another program on the port, another install), `unreachable`
+ * did not answer at all (stopped, or too busy to in time). The last is no question of trust.
+ */
+const identify = async (url: string, token: string) => {
   const nonce = newToken()
-  const proof = await fetch(`${url}/api/identity?nonce=${nonce}`, {
-    redirect: 'error',
+  // `manual`: a redirect is an answer of something else, read as one and never followed
+  const answer = await fetch(`${url}/api/identity?nonce=${nonce}`, {
+    redirect: 'manual',
     signal: AbortSignal.timeout(5000),
   })
-    .then(async (r) => ((await r.json()) as { proof?: string }).proof)
-    .catch(() => undefined)
-  return typeof proof === 'string' && sameSecret(proof, identityProof(token, nonce))
+    .then((response) => response.text())
+    .catch(() => null)
+  // refused, timed out, or cut off before the end of what it was saying
+  if (answer === null) return 'unreachable' as const
+  const proof = proofIn(answer)
+  const held = typeof proof === 'string' && sameSecret(proof, identityProof(token, nonce))
+  return held ? ('ours' as const) : ('other' as const)
 }
+export const proves = async (url: string, token: string) => (await identify(url, token)) === 'ours'
 
 type Routes = App['~Routes']['api']
 type Wire<T> = T extends Date ? string : T extends object ? { [K in keyof T]: Wire<T[K]> } : T
@@ -56,7 +77,11 @@ export const connect = async (dataDir: string) => {
       requestKey?: string
     } = {},
   ): Promise<Result<Endpoint<P, M>>> => {
-    if (!(await proves(url, token)))
+    const answering = await identify(url, token)
+    // 3: not there to ask (start it, or wait for it); 5: there, and not to be trusted with the token
+    if (answering === 'unreachable')
+      throw new CliError(3, `kammacron at ${url} did not answer. Is it running, or busy?`)
+    if (answering === 'other')
       throw new CliError(5, 'Could not verify the kammacron server at ' + url)
     const target = new URL('/api/' + path.replace(':id', String(options.id)), url)
     for (const [k, v] of Object.entries(options.query ?? {}))

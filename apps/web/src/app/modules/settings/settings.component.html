@@ -1,4 +1,5 @@
 <div class="app-page">
+  @let s = saved();
   <baht-page-header [heading]="t('settings.heading')" [description]="t('settings.description')">
     <app-illustration data-slot="art" art="toolbox" />
   </baht-page-header>
@@ -18,15 +19,25 @@
           [heading]="t('settings.projects.heading')"
           [description]="t('settings.projects.description')"
         ></baht-section-header>
-        <baht-table
-          [showIndex]="false"
-          [columns]="projectColumns()"
-          [items]="projectRows()"
-          [total]="projectRows().length"
-          clickable
-          [emptyMessage]="t('settings.projects.empty')"
-          (bahtRowClick)="openProject($event.id)"
-        ></baht-table>
+        @if (projectsFailed()) {
+          <baht-error-state
+            [heading]="t('settings.projects.loadError')"
+            [message]="t('common.loadErrorHint')"
+            [retryLabel]="t('common.retry')"
+            (bahtRetry)="retryProjects()"
+          ></baht-error-state>
+        } @else {
+          <baht-table
+            [showIndex]="false"
+            [columns]="projectColumns()"
+            [items]="projectRows()"
+            [total]="projectRows().length"
+            [loading]="!projects().data"
+            clickable
+            [emptyMessage]="t('settings.projects.empty')"
+            (bahtRowClick)="openProject($event.id)"
+          ></baht-table>
+        }
         <div class="row">
           <baht-button variant="primary" icon="plus" (click)="addingProject.set(true)">{{
             t('settings.projects.add')
@@ -43,18 +54,33 @@
           [heading]="t('settings.mcp.connect')"
           [subtitle]="t('settings.mcp.connectSubtitle')"
         >
-          <baht-code variant="block" [code]="mcpCommand()"></baht-code>
-          <div class="row">
-            <baht-copy-button [text]="mcpCommand()" [label]="t('common.copy')"></baht-copy-button>
-            <baht-button variant="ghost" [disabled]="busy()" (click)="rotate()">{{
-              t('settings.mcp.rotate')
-            }}</baht-button>
-          </div>
+          @if (token.error(); as e) {
+            <baht-error-state
+              [heading]="t('settings.mcp.loadError')"
+              [message]="describeError(e)"
+              [retryLabel]="t('common.retry')"
+              (bahtRetry)="token.reload()"
+            ></baht-error-state>
+          } @else if (mcpCommand(); as command) {
+            <baht-code variant="block" [code]="command"></baht-code>
+            <div class="row">
+              <baht-copy-button [text]="command" [label]="t('common.copy')"></baht-copy-button>
+              <baht-button variant="ghost" [disabled]="busy()" (click)="rotate()">{{
+                t('settings.mcp.rotate')
+              }}</baht-button>
+            </div>
+          } @else {
+            <baht-skeleton variant="text"></baht-skeleton>
+          }
         </baht-card>
       </div>
 
       <div data-tab="worker" class="stack">
-        @if (settings.value(); as s) {
+        @if (!s && settings.error(); as e) {
+          <ng-container *ngTemplateOutlet="settingsFailed; context: { $implicit: e }" />
+        } @else if (!s) {
+          <baht-skeleton variant="text"></baht-skeleton>
+        } @else {
           <baht-card [heading]="t('settings.worker.heading')">
             <div class="row">
               <baht-badge
@@ -77,7 +103,11 @@
       </div>
 
       <div data-tab="access" class="stack">
-        @if (settings.value()) {
+        @if (!s && settings.error(); as e) {
+          <ng-container *ngTemplateOutlet="settingsFailed; context: { $implicit: e }" />
+        } @else if (!s) {
+          <baht-skeleton variant="text"></baht-skeleton>
+        } @else {
           <baht-card [heading]="t('settings.access.heading')">
             <baht-form #af="bahtForm" [form]="forms().access" [value]="accessValue()"></baht-form>
             <baht-button variant="primary" [disabled]="busy()" (click)="saveAccess(af)">{{
@@ -94,7 +124,16 @@
       </div>
 
       <div data-tab="machine" class="stack">
-        @if (system.value(); as sys) {
+        @if (system.error(); as e) {
+          <baht-error-state
+            [heading]="t('settings.machine.loadError')"
+            [message]="describeError(e)"
+            [retryLabel]="t('common.retry')"
+            (bahtRetry)="system.reload()"
+          ></baht-error-state>
+        } @else if (!machine()) {
+          <baht-skeleton variant="text"></baht-skeleton>
+        } @else if (machine(); as sys) {
           <baht-card [heading]="t('settings.machine.heading')" [subtitle]="sys.data_dir">
             @for (tool of sys.tools; track tool.name) {
               <div class="row">
@@ -124,7 +163,11 @@
     </baht-tabs>
 
     <baht-card class="status">
-      @if (settings.value(); as s) {
+      @if (!s && settings.error()) {
+        <p class="muted">{{ t('settings.status.unknown') }}</p>
+      } @else if (!s) {
+        <baht-skeleton variant="text"></baht-skeleton>
+      } @else {
         <div class="state">
           <baht-badge
             [tone]="s.paused ? 'danger' : 'success'"
@@ -138,3 +181,13 @@
     </baht-card>
   </div>
 </div>
+
+<!-- the settings never loaded: said in each place that needs them, with a way to ask again -->
+<ng-template #settingsFailed let-e>
+  <baht-error-state
+    [heading]="t('settings.loadError')"
+    [message]="describeError(e)"
+    [retryLabel]="t('common.retry')"
+    (bahtRetry)="settings.reload()"
+  ></baht-error-state>
+</ng-template>

@@ -33,3 +33,26 @@
   margin: 0;
   color: var(--baht-color-text-muted);
 }
+/* the discussion: one bordered entry a comment, its markdown drawn as the card's body is */
+.comments {
+  display: grid;
+  gap: var(--baht-space-2);
+  margin: 0 0 var(--baht-space-3);
+  padding: 0;
+  list-style: none;
+}
+.comment {
+  min-width: 0;
+  padding: var(--baht-space-2) var(--baht-space-3);
+  border: 1px solid var(--baht-color-border);
+  border-radius: var(--baht-radius-md);
+  overflow-wrap: anywhere;
+}
+.comment-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--baht-space-2);
+  margin-bottom: var(--baht-space-1);
+  font-size: var(--baht-text-sm);
+}

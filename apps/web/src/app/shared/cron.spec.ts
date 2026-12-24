@@ -1,6 +1,7 @@
 import { t } from '../core/i18n/i18n.service'
 import {
   busyDays,
+  cronWords,
   daysWith,
   describeCron,
   describeRandom,
@@ -127,5 +128,20 @@ describe('cron', () => {
     expect(
       busyDays([day(1, '2026-11-25T00:00:00', 10, 3), day(2, '2026-11-25T00:00:00', 2)]),
     ).toEqual([{ schedule_id: 1, project_id: 1, day: '2026-11-25', count: 10, failed: 3 }])
+  })
+})
+
+describe('a job’s times in words', () => {
+  it('says the plain shapes as a sentence', () => {
+    expect(cronWords('0 9 * * 1-5')).toBe('Runs on weekdays at 09:00')
+    expect(cronWords('*/15 * * * *')).toBe('Runs every 15 minutes')
+    expect(cronWords('30 7 * * 2,4')).toBe('Runs on Tue and Thu at 07:30')
+  })
+
+  it('keeps the expression when no sentence says it', () => {
+    // "a custom schedule" would say less than the five fields do
+    expect(cronWords('0 9,17 * * *')).toBe('0 9,17 * * *')
+    expect(cronWords('0 0 1 * *')).toBe('0 0 1 * *')
+    expect(cronWords('not cron')).toBe('not cron')
   })
 })

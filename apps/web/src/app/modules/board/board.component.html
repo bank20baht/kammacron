@@ -34,7 +34,7 @@
           t('board.projectSettings')
         }}</a>
       </div>
-      @if (gitState.value(); as g) {
+      @if (git(); as g) {
         <!-- a directory that is not a git repository has no branch to show: the playbook decides -->
         @if (g.repo) {
           <div class="meta">
@@ -112,86 +112,112 @@
       </baht-alert>
     }
 
-    @if ((projects().data ?? []).length === 0 && projects().data) {
-      <baht-empty-state [message]="t('board.noProject')" [hint]="t('board.noProjectHint')">
-        <app-illustration data-slot="art" art="cloud" />
-        <baht-button variant="primary" (click)="go('/welcome')">{{
-          t('board.getStarted')
-        }}</baht-button>
-      </baht-empty-state>
-    } @else {
-      <app-kanban
-        [label]="t('board.cards')"
-        [columns]="kanbanColumns()"
-        [lanes]="byColumn()"
-        [selected]="openCard()"
-        (move)="move($event)"
-        (opened)="open($event)"
-      >
-        <ng-template kanbanTile let-item>
-          @if (cardOf()(item); as card) {
-            <div class="meta">
-              <span class="num">#{{ card.id }}</span>
-              @if (!slug()) {
-                <span class="muted">{{ projectName()(card.project_id) }}</span>
+    @switch (state()) {
+      @case ('failed') {
+        <baht-error-state
+          [heading]="t('board.loadError')"
+          [message]="t('board.loadErrorHint')"
+          [retryLabel]="t('common.retry')"
+          (bahtRetry)="retry()"
+        ></baht-error-state>
+      }
+      @case ('loading') {
+        <baht-skeleton variant="text"></baht-skeleton>
+      }
+      @case ('no-project') {
+        <baht-empty-state [message]="t('board.noProject')" [hint]="t('board.noProjectHint')">
+          <app-illustration data-slot="art" art="cloud" />
+          <baht-button variant="primary" (click)="go('/welcome')">{{
+            t('board.getStarted')
+          }}</baht-button>
+        </baht-empty-state>
+      }
+      @case ('unknown') {
+        <baht-empty-state
+          [message]="t('board.unknownProject', { slug: slug() ?? '' })"
+          [hint]="t('board.unknownProjectHint')"
+        >
+          <app-illustration data-slot="art" art="cloud" />
+          <baht-button variant="primary" (click)="go('/board')">{{
+            t('board.allBoards')
+          }}</baht-button>
+        </baht-empty-state>
+      }
+      @default {
+        <app-kanban
+          [label]="t('board.cards')"
+          [columns]="kanbanColumns()"
+          [lanes]="byColumn()"
+          [selected]="openCard()"
+          [itemName]="tileName()"
+          (move)="move($event)"
+          (opened)="open($event)"
+        >
+          <ng-template kanbanTile let-item>
+            @if (cardOf()(item); as card) {
+              <div class="meta">
+                <span class="num">#{{ card.id }}</span>
+                @if (!slug()) {
+                  <span class="muted">{{ projectName()(card.project_id) }}</span>
+                }
+                @if (card.priority !== 0) {
+                  <baht-badge
+                    tone="mono"
+                    [label]="t('board.priority', { priority: card.priority })"
+                  ></baht-badge>
+                }
+              </div>
+              <div class="title" [attr.title]="card.title">{{ card.title }}</div>
+              <div class="badges">
+                @if (card.status === 'doing' && card.claimed_by_run) {
+                  <baht-badge tone="info" busy [label]="t('board.claudeWorking')"></baht-badge>
+                }
+                @if (card.human) {
+                  <baht-badge tone="info" [label]="t('card.human')"></baht-badge>
+                } @else if (card.tags.includes(autopilot)) {
+                  <baht-badge tone="neutral" [label]="t('card.autopilot')"></baht-badge>
+                }
+                @for (tag of shownTags()(card.tags); track tag) {
+                  <baht-badge tone="mono" [label]="tag"></baht-badge>
+                }
+                @if (hiddenTags()(card.tags); as hidden) {
+                  <baht-badge
+                    tone="outline"
+                    [label]="t('board.moreTags', { count: hidden })"
+                    [attr.title]="otherTags()(card.tags).join(', ')"
+                  ></baht-badge>
+                }
+              </div>
+              @if (card.status === 'review') {
+                <div class="review-row">
+                  <span class="reason" [attr.title]="card.review_reason">{{
+                    card.review_reason
+                  }}</span>
+                  <baht-button
+                    size="sm"
+                    variant="primary"
+                    (click)="open(card.id); $event.stopPropagation()"
+                    >{{ t('board.review') }}</baht-button
+                  >
+                </div>
               }
-              @if (card.priority !== 0) {
-                <baht-badge
-                  tone="mono"
-                  [label]="t('board.priority', { priority: card.priority })"
-                ></baht-badge>
-              }
-            </div>
-            <div class="title" [attr.title]="card.title">{{ card.title }}</div>
-            <div class="badges">
-              @if (card.status === 'doing' && card.claimed_by_run) {
-                <baht-badge tone="info" busy [label]="t('board.claudeWorking')"></baht-badge>
-              }
-              @if (card.human) {
-                <baht-badge tone="info" [label]="t('card.human')"></baht-badge>
-              } @else if (card.tags.includes(autopilot)) {
-                <baht-badge tone="neutral" [label]="t('card.autopilot')"></baht-badge>
-              }
-              @for (tag of shownTags()(card.tags); track tag) {
-                <baht-badge tone="mono" [label]="tag"></baht-badge>
-              }
-              @if (hiddenTags()(card.tags); as hidden) {
-                <baht-badge
-                  tone="outline"
-                  [label]="t('board.moreTags', { count: hidden })"
-                  [attr.title]="otherTags()(card.tags).join(', ')"
-                ></baht-badge>
-              }
-            </div>
-            @if (card.status === 'review') {
-              <div class="review-row">
-                <span class="reason" [attr.title]="card.review_reason">{{
-                  card.review_reason
-                }}</span>
-                <baht-button
-                  size="sm"
-                  variant="primary"
-                  (click)="open(card.id); $event.stopPropagation()"
-                  >{{ t('board.review') }}</baht-button
-                >
+            }
+          </ng-template>
+          <ng-template kanbanFooter let-column>
+            @if (column.key === 'todo' && project()) {
+              <div class="quick">
+                <baht-form
+                  #qa="bahtForm"
+                  [form]="quickAddForm()"
+                  submit-on-enter
+                  [busy]="busy()"
+                  (bahtSubmit)="quickAdd(qa)"
+                ></baht-form>
               </div>
             }
-          }
-        </ng-template>
-        <ng-template kanbanFooter let-column>
-          @if (column.key === 'todo' && project()) {
-            <div class="quick">
-              <baht-form
-                #qa="bahtForm"
-                [form]="quickAddForm()"
-                submit-on-enter
-                [busy]="busy()"
-                (bahtSubmit)="quickAdd(qa)"
-              ></baht-form>
-            </div>
-          }
-        </ng-template>
-      </app-kanban>
+          </ng-template>
+        </app-kanban>
+      }
     }
   </div>
 

@@ -1,5 +1,5 @@
 import { inject, Injectable } from '@angular/core'
-import { liveClient, typedLive } from '@20baht/live/browser'
+import { liveClient, typedLive, type LiveClient } from '@20baht/live/browser'
 import type { App } from '@kammacron/kit'
 
 import { SessionService } from './session.service'
@@ -12,12 +12,33 @@ import { SessionService } from './session.service'
 @Injectable({ providedIn: 'root' })
 export class LiveService {
   private readonly session = inject(SessionService)
-  readonly live = typedLive<App>(
-    liveClient({
+  readonly live = typedLive<App>(this.client())
+
+  /**
+   * The client, with its writes watched: `mutate` sends its own `fetch`, past the HTTP
+   * interceptor that ends the session on a 401, so a write refused for the cookie says so here.
+   */
+  private client(): LiveClient {
+    const client = liveClient({
       url: '/live',
       onUnauthorized: () => {
         this.session.expired()
       },
-    }),
-  )
+    })
+    return {
+      subscribe: (request, listener) => client.subscribe(request, listener),
+      close: () => {
+        client.close()
+      },
+      mutate: async (request, options) => {
+        try {
+          return await client.mutate(request, options)
+        } catch (error) {
+          // by its status, not its class: a federated remote may bring its own copy of the client
+          if ((error as { status?: unknown } | null)?.status === 401) this.session.expired()
+          throw error
+        }
+      },
+    }
+  }
 }

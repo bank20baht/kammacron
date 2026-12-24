@@ -19,6 +19,7 @@ import { Api, describeError } from '@kammacron/kit'
 import { firstValueFrom } from 'rxjs'
 
 import { I18n } from '../../core/i18n/i18n.service'
+import { modalDraft } from '../../shared/draft'
 import { REGISTRY } from '../../shared/forms'
 import {
   PROJECT_STEPS,
@@ -56,7 +57,7 @@ type Data = Record<string, Record<string, unknown> | undefined>
       size="lg"
       [heading]="t('settings.projects.wizard.heading')"
       [open]="open()"
-      (bahtClose)="closed.emit()"
+      (bahtClose)="draft.close($event.reason)"
     >
       @if (open()) {
         @if (error(); as message) {
@@ -124,12 +125,19 @@ export class ProjectWizardComponent {
         this.error.set(null)
         this.autoName = ''
         this.made = null
+        this.draft.touched = false
       })
     })
   }
 
+  /** What was entered since it opened: Escape, × and the scrim ask before it is thrown away. */
+  protected readonly draft = modalDraft(this.t, () => {
+    this.closed.emit()
+  })
+
   /** The name follows the folder until it is typed over. */
   protected changed(data: Data): void {
+    this.draft.touched = true
     const el = this.workflow()?.nativeElement
     const s = PROJECT_STEPS
     const folder = data[s.folder]

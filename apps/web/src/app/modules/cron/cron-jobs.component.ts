@@ -8,7 +8,7 @@ import { firstValueFrom } from 'rxjs'
 
 import { I18n } from '../../core/i18n/i18n.service'
 import { LiveService } from '../../services/live.service'
-import { describeRandom } from '../../shared/cron'
+import { cronWords, describeRandom } from '../../shared/cron'
 import { ago } from '../../shared/format'
 import { liveFailed } from '../../shared/live-state'
 import type { CronJob } from '../../shared/cron-wizard'
@@ -118,10 +118,13 @@ import '@20baht/ui/components/skeleton'
             <baht-badge tone="info" [label]="t('project.schedules.board')"></baht-badge>
           }
           @if (s.ssh_host) {
-            <baht-badge tone="info" [label]="'SSH · ' + s.ssh_host"></baht-badge>
+            <baht-badge tone="info" [label]="t('cron.overSsh', { host: s.ssh_host })"></baht-badge>
           }
           @if (s.docker_image) {
-            <baht-badge tone="info" [label]="'Docker · ' + s.docker_image"></baht-badge>
+            <baht-badge
+              tone="info"
+              [label]="t('cron.inDocker', { image: s.docker_image })"
+            ></baht-badge>
           }
           @if (s.timezone) {
             <baht-badge tone="neutral" [label]="s.timezone"></baht-badge>
@@ -143,7 +146,9 @@ import '@20baht/ui/components/skeleton'
               last: ago(s.last_run_at),
               result:
                 s.last_result ??
-                (s.last_exit_code === null ? t('common.none') : 'exit ' + s.last_exit_code),
+                (s.last_exit_code === null
+                  ? t('common.none')
+                  : t('run.exit', { code: s.last_exit_code })),
             })
           }}</span>
           <span class="grow"></span>
@@ -364,6 +369,8 @@ export class CronJobsComponent {
         window: this.t(`project.schedules.leftoverWindow.${s.leftover.window}`),
         percent: Math.round(s.leftover.left * 100),
       })
-    return s.cron ?? this.t('project.schedules.every', { minutes: s.interval_minutes })
+    return s.cron
+      ? cronWords(s.cron)
+      : this.t('project.schedules.every', { minutes: s.interval_minutes })
   }
 }

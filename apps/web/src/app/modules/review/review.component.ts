@@ -10,19 +10,21 @@ import {
   input,
   linkedSignal,
   signal,
+  viewChild,
 } from '@angular/core'
 import { Router } from '@angular/router'
 import { BAHT_UI } from '@20baht/angular'
 import { liveSignal } from '@20baht/angular/live'
 
 import { IllustrationComponent } from '../../shared/illustration/illustration.component'
+import type { HasDraft } from '../../core/draft.guard'
 import { I18n } from '../../core/i18n/i18n.service'
 import { LiveService } from '../../services/live.service'
 import { ago } from '../../shared/format'
 import { liveFailed } from '../../shared/live-state'
 import { narrowScreen } from '../../shared/narrow'
 import { CardDialogComponent } from '../board/card-dialog.component'
-import { pickCard } from './pick-card'
+import { showCard, type Shown } from './pick-card'
 
 // the elements this component's template draws: they arrive with it (see src/elements.ts)
 import '@20baht/ui/components/card'
@@ -140,7 +142,8 @@ const ONE_COLUMN = '(width < 900px)'
         <app-illustration data-slot="art" art="mirror" />
       </baht-page-header>
       @if (cards().data; as all) {
-        @if (all.length === 0) {
+        <!-- a card that left the queue with a draft in it is still shown: see showing -->
+        @if (all.length === 0 && selected() === null) {
           <baht-empty-state [message]="t('review.empty')" [hint]="t('review.emptyHint')">
             <app-illustration data-slot="art" art="cloud" />
           </baht-empty-state>
@@ -208,12 +211,23 @@ const ONE_COLUMN = '(width < 900px)'
     </div>
   `,
 })
-export class ReviewComponent {
+export class ReviewComponent implements HasDraft {
   private readonly live = inject(LiveService).live
   private readonly router = inject(Router)
   protected readonly t = inject(I18n).t
   /** `?card=12` picks a card; the first one otherwise. */
   readonly card = input<string>()
+
+  /** The card shown: it says whether it holds a draft. */
+  private readonly dialog = viewChild(CardDialogComponent)
+
+  /**
+   * Another card picked, the way back to the queue and leaving the page all go through the
+   * router (the card is `?card=`), so a draft in the card shown asks once for all of them.
+   */
+  canLeave(): boolean | Promise<boolean> {
+    return this.dialog()?.canLeave() ?? true
+  }
 
   /** Bumped by Try again: the queue's subscription is taken anew. */
   private readonly attempt = signal(0)
@@ -231,19 +245,23 @@ export class ReviewComponent {
 
   /**
    * The card shown: `?card=`, else the first. One that leaves the queue (approved, sent back)
-   * gives way to the card that came after it, so a decision moves on down the queue.
+   * gives way to the card that came after it, so a decision moves on down the queue. A card with
+   * a draft in it waits for the draft: the next card in the same dialog would wipe it, and no
+   * navigation happens for the route's guard to ask at.
    */
-  protected readonly selected = linkedSignal<
-    { ids: readonly number[]; wanted: number | null },
-    number | null
+  private readonly showing = linkedSignal<
+    { ids: readonly number[]; wanted: number | null; holding: boolean },
+    Shown
   >({
     source: () => ({
       ids: (this.cards().data ?? []).map((c) => c.id),
       wanted: this.card() ? Number(this.card()) : null,
+      holding: this.dialog()?.hasDraft() ?? false,
     }),
-    computation: ({ ids, wanted }, previous) =>
-      pickCard(ids, wanted, previous && { ids: previous.source.ids, shown: previous.value }),
+    computation: ({ ids, wanted, holding }, previous) =>
+      showCard(ids, wanted, holding, previous?.value),
   })
+  protected readonly selected = computed(() => this.showing().shown)
 
   /** One column, and a card asked for: it fills the page, the queue a tap away. */
   protected readonly oneColumn = narrowScreen(ONE_COLUMN)
@@ -292,8 +310,9 @@ export class ReviewComponent {
     })
     // one column: the card takes the page (once the route says so); the keyboard starts at its way back
     if (id !== null && this.oneColumn())
-      void moved.then(() => {
-        this.focusLater('.detail baht-button.back')
+      void moved.then((went) => {
+        // false: the card shown holds a draft and the person stayed with it
+        if (went) this.focusLater('.detail baht-button.back')
       })
     return moved
   }
@@ -301,8 +320,8 @@ export class ReviewComponent {
   /** Back to the queue (one column), on the card that was open. */
   protected backToQueue(): void {
     const id = this.selected()
-    void this.select(null).then(() => {
-      if (id !== null) this.focusLater(`.queue [data-card="${String(id)}"]`)
+    void this.select(null).then((went) => {
+      if (went && id !== null) this.focusLater(`.queue [data-card="${String(id)}"]`)
     })
   }
 

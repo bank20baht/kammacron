@@ -14,12 +14,14 @@
         <baht-badge tone="outline" [label]="'' + (lanes()[column.key]?.length ?? 0)"></baht-badge>
       </header>
       @let lane = lanes()[column.key] ?? [];
-      @for (item of lane.slice(0, limit(column.key)); track item.id) {
+      @let count = drawn(column.key, lane);
+      @for (item of lane.slice(0, count); track item.id) {
         <article
           class="tile"
           draggable="true"
           tabindex="0"
           [attr.data-item]="item.id"
+          [attr.aria-label]="name(item)"
           [attr.aria-keyshortcuts]="'Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown'"
           [class.selected]="selected() === item.id"
           [class.dragging]="dragging() === item.id"
@@ -37,9 +39,9 @@
       } @empty {
         <p class="empty">{{ emptyText() ?? t('kanban.empty') }}</p>
       }
-      @if (lane.length > limit(column.key)) {
+      @if (lane.length > count) {
         <baht-button size="sm" variant="ghost" (click)="showMore(column.key)">{{
-          t('kanban.more', { count: Math.min(lane.length - limit(column.key), 50) })
+          t('kanban.more', { count: Math.min(lane.length - count, 50) })
         }}</baht-button>
       }
       @if (footer(); as f) {
@@ -48,3 +50,5 @@
     </section>
   }
 </div>
+<!-- what the keyboard just did, for a screen reader: a moved tile is redrawn, never announced -->
+<p class="said" aria-live="polite">{{ said() }}</p>

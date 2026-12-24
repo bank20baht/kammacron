@@ -165,7 +165,14 @@ const validDay = (key: string | undefined): key is string =>
         }
       </div>
       @if (calendar().error) {
-        <baht-alert tone="danger" [message]="t('calendar.loadFailed')"></baht-alert>
+        <baht-alert tone="danger" [message]="t('calendar.loadFailed')">
+          <baht-button data-slot="actions" variant="secondary" size="sm" (click)="retry()">{{
+            t('common.retry')
+          }}</baht-button>
+        </baht-alert>
+      }
+      @if (calendar().data?.runs_truncated) {
+        <baht-alert tone="info" [message]="t('calendar.runsTruncated')"></baht-alert>
       }
       <baht-calendar
         [label]="t('calendar.label')"
@@ -230,14 +237,21 @@ export class CalendarComponent {
     return { from: midnight(from), to: midnight(to, 1) }
   })
 
-  protected readonly calendar = liveSignal(() =>
-    this.live.subscribe('GET', '/api/calendar', {
+  /** Bumped by Try again: the calendar is asked for anew. */
+  private readonly attempt = signal(0)
+  protected readonly calendar = liveSignal(() => {
+    this.attempt()
+    return this.live.subscribe('GET', '/api/calendar', {
       query: {
         from: this.range().from.toISOString(),
         to: this.range().to.toISOString(),
       },
-    }),
-  )
+    })
+  })
+
+  protected retry(): void {
+    this.attempt.update((n) => n + 1)
+  }
   private readonly projects = liveSignal(() =>
     this.live.subscribe('GET', '/api/projects', { query: {} }),
   )
@@ -275,11 +289,11 @@ export class CalendarComponent {
       job: j.command
         ? this.t('calendar.jobWithCommand', { name: this.nameOf(j), command: j.command })
         : this.nameOf(j),
-      project: j.project_name ?? '—',
+      project: j.project_name ?? this.t('common.none'),
       every: this.cadence(j),
-      next: j.off ? '—' : ago(j.next_at),
+      next: j.off ? this.t('common.none') : ago(j.next_at),
       last: ago(j.last_at),
-      result: j.last_result ?? '—',
+      result: j.last_result ?? this.t('common.none'),
       // the reason a job is off is the server's words
       state: j.off ? this.t('calendar.off', { reason: j.off }) : this.t('calendar.on'),
       on: !j.off,

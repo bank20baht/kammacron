@@ -1,8 +1,18 @@
-import type { Routes } from '@angular/router'
+import type { Route, Routes } from '@angular/router'
 
 import type { MessageKey } from './core/i18n/i18n.service'
 import { draftGuard } from './core/draft.guard'
 import { sessionGuard } from './core/session.guard'
+
+/**
+ * A page whose card is in the address (`?card=12`) and may hold a draft: the draft guard is asked
+ * when the card changes too, not only when the page is left, so closing the card, opening another
+ * and the browser's Back all go through the one question.
+ */
+const CARD_DRAFT = {
+  canDeactivate: [draftGuard],
+  runGuardsAndResolvers: 'paramsOrQueryParamsChange',
+} satisfies Partial<Route>
 
 /** One lazy page per route; `title` is a message key (`I18nTitle` puts it in the tab). A new page also gets a line in `core/navigation/navigation.ts`. */
 export const routes: Routes = [
@@ -19,18 +29,21 @@ export const routes: Routes = [
       {
         path: 'board',
         title: 'titles.board' satisfies MessageKey,
+        ...CARD_DRAFT,
         loadComponent: () =>
           import('./modules/board/board.component').then((m) => m.BoardComponent),
       },
       {
         path: 'board/:slug',
         title: 'titles.board' satisfies MessageKey,
+        ...CARD_DRAFT,
         loadComponent: () =>
           import('./modules/board/board.component').then((m) => m.BoardComponent),
       },
       {
         path: 'review',
         title: 'titles.review' satisfies MessageKey,
+        ...CARD_DRAFT,
         loadComponent: () =>
           import('./modules/review/review.component').then((m) => m.ReviewComponent),
       },

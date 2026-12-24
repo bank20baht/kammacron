@@ -35,6 +35,8 @@ export const adminService = {
         path_source: settings.worker_path ? ('settings' as const) : ('process' as const),
         tools,
         platform: process.platform,
+        // the zone a job with no zone of its own runs in: the web names it beside the times
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         worker: ctx.scheduler !== null,
       }
     }),

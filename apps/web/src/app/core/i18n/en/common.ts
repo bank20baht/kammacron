@@ -8,4 +8,12 @@ export const common = {
   none: '—',
   loading: 'Loading…',
   retry: 'Try again',
+  loadErrorHint: 'The server could not be reached. Try again when it is back.',
+  /** The question a draft asks before it is put away (a page left, a dialog closed). */
+  draft: {
+    title: 'Leave without saving?',
+    message: 'The changes you have not saved will be lost.',
+    stay: 'Stay',
+    discard: 'Discard and leave',
+  },
 } as const

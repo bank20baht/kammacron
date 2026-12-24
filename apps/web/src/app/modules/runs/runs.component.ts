@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core'
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core'
 import { Router } from '@angular/router'
 import { BAHT_UI } from '@20baht/angular'
 import { liveSignal } from '@20baht/angular/live'
@@ -9,11 +9,14 @@ import { IllustratedCardComponent } from '../../shared/illustration/illustrated-
 import { I18n, type Translate } from '../../core/i18n/i18n.service'
 import { status } from '../../core/i18n/en/status'
 import { LiveService } from '../../services/live.service'
+import { trimmed } from '../../shared/form-data'
 import { cost, duration, stamp } from '../../shared/format'
+import { liveFailed } from '../../shared/live-state'
 import { runLabel } from '../../shared/schedule'
 import { RUN_TONE } from '../../shared/tones'
 
 // the elements this component's template draws: they arrive with it (see src/elements.ts)
+import '@20baht/ui/components/error-state'
 import '@20baht/ui/components/filter'
 import '@20baht/ui/components/page-header'
 import '@20baht/ui/components/search'
@@ -55,6 +58,9 @@ const STATUSES: (keyof typeof status.run)[] = [
   'stale',
 ]
 
+/** The columns the server sorts by, as the address may name them (`?sort=started:desc`). */
+const SORTABLE = ['id', 'started', 'turns', 'cost']
+
 type Condition = { field: string; op: 'eq'; value: string }
 type Query = {
   term?: string | undefined
@@ -66,7 +72,8 @@ type Query = {
 
 /**
  * Every run, live: one search box, a status and a project filter, sorted and paged on the
- * server (@20baht/table-query).
+ * server (@20baht/table-query). What is searched for lives in the address (`?q=`, `status`,
+ * `project`, `sort`, `page`), so coming back from a run finds the same page of the same list.
  */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -116,13 +123,14 @@ type Query = {
         <baht-search
           [placeholder]="t('runs.searchPlaceholder')"
           [label]="t('runs.searchLabel')"
+          [value]="q() ?? ''"
           (bahtSearch)="search($event.value)"
         ></baht-search>
         <span class="muted">{{ t('runs.status') }}</span>
         <baht-filter
           [label]="t('runs.status')"
           [options]="statusOptions()"
-          [selected]="status()"
+          [selected]="statusPicked()"
           (bahtChange)="setStatus($event.selected)"
         ></baht-filter>
         @if (projectOptions().length > 1) {
@@ -130,26 +138,36 @@ type Query = {
           <baht-filter
             [label]="t('runs.project')"
             [options]="projectOptions()"
-            [selected]="project()"
+            [selected]="projectPicked()"
             (bahtChange)="setProject($event.selected)"
           ></baht-filter>
         }
       </div>
-      <baht-table
-        [showIndex]="false"
-        [columns]="columns()"
-        [items]="rows()"
-        [total]="total()"
-        [page]="query().page"
-        [totalPages]="pages()"
-        [loading]="!runs().data"
-        sortable
-        clickable
-        [emptyMessage]="t('runs.empty')"
-        (bahtRowClick)="open($event.id)"
-        (bahtSortChange)="sort($event)"
-        (bahtPageChange)="go($event.page)"
-      ></baht-table>
+      @if (failed()) {
+        <baht-error-state
+          [heading]="t('runs.loadError')"
+          [message]="t('common.loadErrorHint')"
+          [retryLabel]="t('common.retry')"
+          (bahtRetry)="retry()"
+        ></baht-error-state>
+      } @else {
+        <baht-table
+          [showIndex]="false"
+          [columns]="columns()"
+          [items]="rows()"
+          [total]="total()"
+          [page]="query().page"
+          [totalPages]="pages()"
+          [loading]="!runs().data"
+          sortable
+          [sort]="sorted()"
+          clickable
+          [emptyMessage]="t('runs.empty')"
+          (bahtRowClick)="open($event.id)"
+          (bahtSortChange)="sortBy($event)"
+          (bahtPageChange)="go($event.page)"
+        ></baht-table>
+      }
     </div>
   `,
 })
@@ -163,10 +181,45 @@ export class RunsComponent {
   protected readonly statusOptions = computed(() =>
     STATUSES.map((key) => ({ key, label: this.t(`status.run.${key}`) })),
   )
-  protected readonly query = signal<Query>({ page: 1, pageSize: PAGE_SIZE })
+  /** The address: the term, one status, one project, `key:asc|desc`, the page. */
+  readonly q = input<string>()
+  readonly status = input<string>()
+  readonly project = input<string>()
+  readonly sort = input<string>()
+  readonly page = input<string>()
+
   /** One of each at a time: the filter's conditions must all hold. */
-  protected readonly status = signal<string[]>([])
-  protected readonly project = signal<string[]>([])
+  protected readonly statusPicked = computed(() => {
+    const status = this.status()
+    return status && isRunStatus(status) ? [status] : []
+  })
+  protected readonly projectPicked = computed(() => {
+    const project = this.project()
+    return project ? [project] : []
+  })
+  /** The sort the address names; one it should not name (typed by hand) is no sort. */
+  protected readonly sorted = computed<{ key: string; direction: 'asc' | 'desc' } | null>(() => {
+    const [key, direction] = (this.sort() ?? '').split(':')
+    return key && SORTABLE.includes(key) && (direction === 'asc' || direction === 'desc')
+      ? { key, direction }
+      : null
+  })
+  /** What the server is asked for: the address, read. */
+  protected readonly query = computed<Query>(() => {
+    const conditions: Condition[] = [
+      ...this.statusPicked().map((value) => ({ field: 'status', op: 'eq' as const, value })),
+      ...this.projectPicked().map((value) => ({ field: 'project', op: 'eq' as const, value })),
+    ]
+    const sort = this.sorted()
+    const page = Number(this.page())
+    return {
+      term: trimmed(this.q()) || undefined,
+      sort: sort ? { key: sort.key, dir: sort.direction } : undefined,
+      filter: conditions.length ? { match: 'all', conditions } : undefined,
+      page: Number.isInteger(page) && page > 0 ? page : 1,
+      pageSize: PAGE_SIZE,
+    }
+  })
 
   private readonly projects = liveSignal(() =>
     this.live.subscribe('GET', '/api/projects', { query: {} }),
@@ -177,9 +230,18 @@ export class RunsComponent {
 
   protected readonly worker = liveSignal(() => this.live.subscribe('GET', '/api/status'))
 
-  protected readonly runs = liveSignal(() =>
-    this.live.subscribe('POST', '/api/runs/search', { body: this.query() }),
-  )
+  /** Bumped by Try again: the runs are asked for anew. */
+  private readonly attempt = signal(0)
+  protected readonly runs = liveSignal(() => {
+    this.attempt()
+    return this.live.subscribe('POST', '/api/runs/search', { body: this.query() })
+  })
+  /** No runs yet, and the server answered with an error or the stream is down. */
+  protected readonly failed = computed(() => liveFailed(this.runs()))
+
+  protected retry(): void {
+    this.attempt.update((n) => n + 1)
+  }
   protected readonly total = computed(() => this.runs().data?.total ?? 0)
   protected readonly pages = computed(() => Math.max(1, Math.ceil(this.total() / PAGE_SIZE)))
   protected readonly rows = computed(() =>
@@ -189,44 +251,43 @@ export class RunsComponent {
       status: r.status,
       started: stamp(r.started_at),
       took: duration(r.started_at, r.ended_at),
-      turns: String(r.num_turns ?? '—'),
+      turns: String(r.num_turns ?? this.t('common.none')),
       cost: cost(r.cost_usd),
     })),
   )
 
-  private refilter(): void {
-    const conditions: Condition[] = [
-      ...this.status().map((value) => ({ field: 'status', op: 'eq' as const, value })),
-      ...this.project().map((value) => ({ field: 'project', op: 'eq' as const, value })),
-    ]
-    this.query.update((q) => ({
-      ...q,
-      page: 1,
-      filter: conditions.length ? { match: 'all', conditions } : undefined,
-    }))
+  /**
+   * Writes to the address: null takes a key out. In place of the entry before it, so Back leaves
+   * the list rather than stepping through every letter searched for. Anything but another page
+   * starts at the first one.
+   */
+  private show(change: Record<string, string | number | null>): void {
+    void this.router.navigate([], {
+      queryParams: { page: null, ...change },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    })
   }
 
   protected search(term: string): void {
-    this.query.update((q) => ({ ...q, term: term || undefined, page: 1 }))
+    this.show({ q: term.trim() || null })
   }
 
   protected setStatus(selected: string[]): void {
-    this.status.set(selected.slice(-1))
-    this.refilter()
+    this.show({ status: selected.at(-1) ?? null })
   }
 
   protected setProject(selected: string[]): void {
-    this.project.set(selected.slice(-1))
-    this.refilter()
+    this.show({ project: selected.at(-1) ?? null })
   }
 
-  protected sort(event: { key?: string; direction?: 'asc' | 'desc' | null }): void {
-    const { key, direction: dir } = event
-    this.query.update((q) => ({ ...q, sort: key && dir ? { key, dir } : undefined, page: 1 }))
+  protected sortBy(event: { key?: string; direction?: 'asc' | 'desc' | null }): void {
+    const { key, direction } = event
+    this.show({ sort: key && direction ? `${key}:${direction}` : null })
   }
 
   protected go(page: number): void {
-    this.query.update((q) => ({ ...q, page }))
+    this.show({ page: page > 1 ? page : null })
   }
 
   protected open(id: number | undefined): void {

@@ -7,6 +7,7 @@ export const runs = {
   status: 'Status',
   project: 'Project',
   empty: 'No runs match',
+  loadError: 'The runs did not load',
   column: {
     id: 'Run',
     card: 'Card',

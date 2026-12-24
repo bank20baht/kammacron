@@ -51,13 +51,22 @@ const choice = (
 /** The Time zone choice that means the server's own clock (saved as no zone). */
 export const SERVER_ZONE = '~server'
 
-/** The zones a job's times can be read in: the server's own first, then the ones this browser knows. */
-const zoneOptions = (t: Translate) => {
+/**
+ * The zones a job's times can be read in: the server's own first, then the ones this browser knows.
+ * `server` is the zone the server says it is in (`GET /api/system`); never this browser's, which is
+ * another clock whenever the board is opened from somewhere else. Unknown, the choice names none.
+ */
+const zoneOptions = (t: Translate, server: string | null) => {
   const own = Intl.DateTimeFormat().resolvedOptions().timeZone
   const known =
     'supportedValuesOf' in Intl ? Intl.supportedValuesOf('timeZone') : [own, 'UTC', 'Asia/Bangkok']
   return [
-    { key: SERVER_ZONE, label: t('forms.schedule.timezoneServer', { zone: own }) },
+    {
+      key: SERVER_ZONE,
+      label: server
+        ? t('forms.schedule.timezoneServer', { zone: server })
+        : t('forms.schedule.timezoneServerUnknown'),
+    },
     ...['UTC', ...known.filter((zone) => zone !== 'UTC')].map((zone) => ({
       key: zone,
       label: zone,
@@ -89,6 +98,8 @@ export type CronWizardInput = {
    * stay so (the interval is kept); a time picked makes it a timed job.
    */
   interval?: number | null
+  /** The server's time zone (an IANA name), for the choice that means its clock; null until read. */
+  serverZone?: string | null
 }
 
 /** A Model field of one CLI: its default, its models, or another typed in. */
@@ -396,7 +407,7 @@ export const cronWizard = (t: Translate, c: CronWizardInput): WorkflowDefinition
       label: t('forms.schedule.timezone'),
       help: t('forms.schedule.timezoneHelp'),
       width: '1/2',
-      options: zoneOptions(t),
+      options: zoneOptions(t, c.serverZone ?? null),
     },
   ]
 
@@ -688,6 +699,15 @@ export type CronJob = {
   retries: number
   overlap: string
 }
+
+/**
+ * The interval a job being edited may keep with no time picked: a plain interval job's, nothing
+ * else. A leftover job has an interval too (how often it looks at the window), but that is not a
+ * schedule to keep: turned into a job at set times with no time given, it would run every ten
+ * minutes for good.
+ */
+export const keptInterval = (job: CronJob | null): number | null =>
+  job && !job.cron && !job.leftover ? job.interval_minutes : null
 
 /** What a job runs, from the column that says it. */
 const jobKind = (job: CronJob): ScheduleKind =>

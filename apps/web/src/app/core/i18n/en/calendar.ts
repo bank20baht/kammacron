@@ -11,7 +11,10 @@ export const calendar = {
     housekeeping: 'Housekeeping',
     runs: 'Runs',
   },
-  loadFailed: 'The calendar did not load. Try again in a moment.',
+  loadFailed: 'The calendar did not load.',
+  /** The server sends the newest 1,000 runs of a range and says when there were more. */
+  runsTruncated:
+    'This range has more than 1,000 runs: the newest 1,000 are shown. Pick a shorter range to see the earlier ones.',
   label: 'Cron calendar',
   jobs: 'Jobs',
   jobsSubtitle: 'Everything on a timer, and why a job that is off is off',

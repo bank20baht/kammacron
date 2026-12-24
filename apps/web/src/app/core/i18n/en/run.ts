@@ -20,6 +20,16 @@ export const run = {
     filter: 'Show',
     filters: { all: 'All events', tools: 'Tools', messages: 'Messages', errors: 'Errors' },
     status: { success: 'Success', error: 'Error', denied: 'Denied' },
+    /** An event's kind, as the agent's stream names it. */
+    kind: {
+      tool_use: 'tool_use',
+      tool_result: 'tool_result',
+      assistant: 'assistant',
+      result: 'result',
+      system: 'system',
+    },
+    /** Before a failed result's text (drawn by CSS, so it is not part of what is copied). */
+    errorPrefix: 'error: ',
     openAll: 'Open all',
     foldAll: 'Fold all',
     open: 'Show all of it',

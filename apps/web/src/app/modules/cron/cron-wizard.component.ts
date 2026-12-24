@@ -7,6 +7,7 @@ import {
   inject,
   input,
   output,
+  resource,
   signal,
   untracked,
 } from '@angular/core'
@@ -23,9 +24,12 @@ import {
   cronJobPatch,
   cronStart,
   cronWizard,
+  keptInterval,
   randomProblem,
 } from '../../shared/cron-wizard'
+import { modalDraft } from '../../shared/draft'
 import { REGISTRY, type AgentOptions } from '../../shared/forms'
+import { valueOf } from '../../shared/resource-state'
 
 // the elements this component's template draws: they arrive with it (see src/elements.ts)
 import '@20baht/ui/components/alert'
@@ -61,7 +65,7 @@ type Data = Record<string, Record<string, unknown> | undefined>
       size="lg"
       [heading]="job() ? t('cron.wizard.editHeading') : t('cron.wizard.heading')"
       [open]="open()"
-      (bahtClose)="closed.emit()"
+      (bahtClose)="draft.close($event.reason)"
     >
       @if (open()) {
         @if (error(); as message) {
@@ -115,6 +119,14 @@ export class CronWizardComponent {
   /** What the chosen project's machine can run; null while it is read. */
   private readonly options = signal<AgentOptions | null>(null)
   private readonly loaded = signal(false)
+  /**
+   * The server's clock, asked for when the modal opens: the Time zone choice names it. A read
+   * that fails leaves the choice without a name; the job is saved the same either way.
+   */
+  private readonly system = resource({
+    params: () => (this.open() ? true : undefined),
+    loader: () => firstValueFrom(this.api.system.get()),
+  })
   /** The steps for the chosen project: a new one keeps the run (the same `workflow_id`). */
   protected readonly definition = computed(() => {
     if (!this.loaded()) return null
@@ -125,7 +137,8 @@ export class CronWizardComponent {
       projects: this.fixed() || job ? null : list,
       options: this.options(),
       playbooks: (list.find((p) => String(p.id) === id)?.playbooks ?? []).map((p) => p.name),
-      interval: job && !job.cron ? job.interval_minutes : null,
+      interval: keptInterval(job),
+      serverZone: valueOf(this.system)?.timezone ?? null,
     })
   })
   /** Where a run starts: given once when the modal opens, not on each change. */
@@ -152,10 +165,16 @@ export class CronWizardComponent {
       untracked(() => {
         this.error.set(null)
         this.loaded.set(false)
+        this.draft.touched = false
         void this.load(id, true)
       })
     })
   }
+
+  /** What was entered since it opened: Escape, × and the scrim ask before it is thrown away. */
+  protected readonly draft = modalDraft(this.t, () => {
+    this.closed.emit()
+  })
 
   /** Reads what the project can run; `fresh`: a new run begins on it. */
   private async load(id: string | null, fresh: boolean): Promise<void> {
@@ -178,6 +197,7 @@ export class CronWizardComponent {
 
   /** Another project picked: its agents and models, the run kept. */
   protected changed(data: Data): void {
+    this.draft.touched = true
     const project = data[CRON_STEPS.what]?.['project_id']
     if (
       !this.fixed() &&

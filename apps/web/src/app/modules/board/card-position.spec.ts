@@ -27,4 +27,13 @@ describe('where a dropped card sits', () => {
   it('goes to the end when the card it was dropped before is gone', () => {
     expect(positionAt(column, 99)).toBe(5)
   })
+
+  it('reads a newest-first column from its highest position down', () => {
+    const newest = [...column].reverse()
+    // in front of the first tile is the newest place, past the last one the oldest
+    expect(positionAt(newest, 3, true)).toBe(5)
+    expect(positionAt(newest, null, true)).toBe(0)
+    expect(positionAt(newest, 2, true)).toBe(3)
+    expect(positionAt([], null, true)).toBe(1)
+  })
 })

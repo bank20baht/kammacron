@@ -15,6 +15,7 @@ import { Api, describeError } from '@kammacron/kit'
 import { firstValueFrom } from 'rxjs'
 
 import { I18n } from '../../core/i18n/i18n.service'
+import { modalDraft } from '../../shared/draft'
 import { trimmed } from '../../shared/form-data'
 import { newCardForm, REGISTRY } from '../../shared/forms'
 import { newCardBody } from './new-card'
@@ -38,7 +39,8 @@ import '@20baht/ui/components/form-modal'
         [registry]="registry"
         [error]="error()"
         (bahtSubmit)="create($event.data)"
-        (bahtClose)="closed.emit()"
+        (bahtClose)="draft.close($event.reason)"
+        (baht-dirty-change)="dirtied($event)"
       ></baht-form-modal>
     }
   `,
@@ -91,8 +93,19 @@ export class NewCardComponent {
           tags: [],
         })
         this.error.set('')
+        this.draft.touched = false
       })
     })
+  }
+
+  /** What was entered since it opened: Cancel, Escape, × and the scrim ask before it is thrown away. */
+  protected readonly draft = modalDraft(this.t, () => {
+    this.closed.emit()
+  })
+
+  /** The form inside the modal says when it holds an edit: its event comes up through the modal. */
+  protected dirtied(event: Event): void {
+    this.draft.touched = (event as CustomEvent<{ dirty: boolean }>).detail.dirty
   }
 
   protected async create(submitted: Record<string, unknown>): Promise<void> {

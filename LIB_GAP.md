@@ -2,8 +2,8 @@
 
 Verified against the published `@20baht/ui`, `@20baht/angular`, `@20baht/engine` and
 `@20baht/strict` **0.3.47** (with `@20baht/dashboard` **0.2.8**), `@20baht/element` **0.1.1**, on
-2026-11-28. None is open. The two found on 2026-11-30 against **0.3.52** while adding the weekly
-usage pace (the first two below) were answered in **0.3.53** (`@20baht/dashboard` **0.2.9**), which
+2026-11-28. None of those is open. The two found on 2026-11-30 against **0.3.52** while adding the
+weekly usage pace (the first two Resolved below) were answered in **0.3.53** (`@20baht/dashboard` **0.2.9**), which
 the app is on. The thirty-three after them were resolved before: one in 0.3.47
 (`registered-element`'s `perComponent` no longer passes a component that imports a type of the
 library), two in 0.3.46 (a form loads four field elements only when it has such a field; elements
@@ -19,6 +19,94 @@ reads its field elements from the engine, and fails on a drawn element nothing r
 actions, an app's field type named and framed through `@20baht/ui`, segmented-nav items that keep
 their width), four in 0.3.38 (a `schedule` field type, `baht-cron`, the app shell's fold button,
 `clock` and `bot` icons).
+
+Five are open, found on 2026-12-25 against `@20baht/ui` and `@20baht/angular` **0.9.17** and
+`@20baht/live` **0.1.7** while fixing the web review's findings (the five below). Each is worked
+around in the app; none blocks it.
+
+## Open (`@20baht/ui`): `<baht-comments>` shows a comment as plain text and empties its box before the host has stored it
+
+Affected: `<baht-comments>`; owner: `@20baht/ui`.
+
+**Is.** A comment's `body` is drawn as text (`white-space: pre-wrap`). kammacron's agents write
+their comments in markdown, with the screenshots they upload (`![…](/files/12)`), so a person read
+the source. And `baht-submit` clears the box at once: when the server refuses the comment (it is
+down, the session ran out), what was written is gone. The element has no `draft` / `value`
+property to put it back with, and nothing says a draft is being written, so a host cannot ask
+before closing the dialog either.
+
+**Worked around with.** The card's discussion is the app's own list and box
+(`apps/web/src/app/modules/board/card-dialog.component.html`): each comment through
+`<baht-markdown-view>` with the same-origin image rule, and a one-field `<baht-form>` that is
+reset only once the comment is stored.
+
+**Asked for.** A `format: 'markdown'` (with `allowImage`, as `<baht-markdown-view>` has) or a
+renderer for the body; and a box the host owns: a `draft` property with `baht-draft-change`, and
+either a cancelable `baht-submit` or the box kept until the host says the comment is in
+(`busy` going false after `entries` grew).
+
+## Open (`@20baht/ui`): a new `value` on a form with unsaved edits makes it clean
+
+Affected: `<baht-form>`; owner: `@20baht/ui`.
+
+**Is.** Setting `value` keeps the edits to the keys the new value does not change (as documented),
+then takes the form as it is, edits included, as the clean state: `dirty` goes false and
+`baht-dirty-change { dirty: false }` fires while the edits are still in the boxes. A page that
+reloads its record after another save (project settings: the playbook saved, the project resumed)
+lost its save bar and its leave-page question with the edits unsaved.
+
+**Worked around with.** `ProjectSettingsComponent` does not hand the form a reloaded project
+while the form is dirty: it waits for Save or Discard
+(`apps/web/src/app/modules/settings/project-settings.component.ts`).
+
+**Asked for.** After a new `value`, the clean state is the new value; edits that were kept stay
+edits, and `dirty` stays true.
+
+## Open (`@20baht/ui`): `<baht-form>`'s `reset()` empties the form instead of going back to its `value`
+
+Affected: `<baht-form>`; owner: `@20baht/ui`.
+
+**Is.** `reset()` sets `value` to `{}`: every box is emptied, not put back to what the form was
+given. A host that binds `[value]` to a signal sees no change on its side, so nothing is handed
+over again: Cancel on a card and Discard in project settings left an empty form. `reset()` has no
+doc line in the element's types to say which of the two it does.
+
+**Worked around with.** After `reset()` the host hands the same data over again as a new object
+(`cancel()` and `dropDraft()` in `card-dialog.component.ts`, `discard()` in
+`project-settings.component.ts`).
+
+**Asked for.** `reset()` goes back to the `value` given (or a `discard()` that does), and says so
+in its doc.
+
+## Open (`@20baht/ui`): a form modal and a workflow do not say when they hold something typed
+
+Affected: `<baht-form-modal>`, `<baht-workflow>`; owner: `@20baht/ui`.
+
+**Is.** Neither has a `dirty` property or a `baht-dirty-change` of its own, so a host that wants
+to ask before Escape, × or the scrim throws the entry away has to work it out. The inner
+`<baht-form>`'s `baht-dirty-change` does bubble out of `<baht-form-modal>`, but the Angular
+directive relays only the element's own events, so the template listens to the DOM event by name.
+
+**Worked around with.** `modalDraft` (`apps/web/src/app/shared/draft.ts`): the new-card modal
+takes `(baht-dirty-change)` from inside the modal, the two wizards count any `bahtDataChange`
+since they opened as something typed.
+
+**Asked for.** `dirty` and `baht-dirty-change` on both, and on the Angular directives.
+
+## Open (`@20baht/live`): a write refused with 401 does not reach `onUnauthorized`
+
+Affected: `liveClient`'s `mutate`; owner: `@20baht/live`.
+
+**Is.** The stream calls `onUnauthorized` when the server refuses its cookie; `mutate` sends its
+own `fetch` and only throws `LiveMutationError(401)`. A write through the live client (a card
+moved on the board) is also past the app's HTTP interceptor, so a session that ran out showed
+"the write answered 401" and left the person on the page.
+
+**Worked around with.** `LiveService` wraps the client's `mutate` and ends the session on a 401
+(`apps/web/src/app/services/live.service.ts`); `describeError` reads the error's `body`.
+
+**Asked for.** `mutate` calls `onUnauthorized` on a 401 as the stream does; and a
+`LiveMutationError` whose `message` is the body's `message` when it has one.
 
 ## Resolved (`@20baht/engine`, `@20baht/ui`): a form cannot disable one field from another's value
 

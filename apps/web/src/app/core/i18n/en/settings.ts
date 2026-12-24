@@ -2,6 +2,7 @@
 export const settings = {
   heading: 'Settings',
   description: 'One person, one machine: the worker and its projects.',
+  loadError: 'The settings did not load',
   tabs: {
     projects: 'Projects',
     mcp: 'MCP',
@@ -14,6 +15,7 @@ export const settings = {
     heading: 'Projects',
     description: 'Each with a directory is worked through its playbook',
     empty: 'No project yet',
+    loadError: 'The projects did not load',
     add: 'Add project',
     columns: { name: 'Name', slug: 'Slug', worker: 'Worker', checked: 'Last checked' },
     every: 'every {minutes} min',
@@ -43,6 +45,7 @@ export const settings = {
     connect: 'Connect Claude Code',
     connectSubtitle: 'Optional: adds this board as an MCP server',
     rotate: 'Rotate token',
+    loadError: 'The token did not load',
   },
   worker: {
     heading: 'Worker',
@@ -56,6 +59,7 @@ export const settings = {
     heading: 'This machine',
     notFound: 'not found on the worker PATH',
     noWorker: 'This process runs without the worker (--no-worker).',
+    loadError: 'Could not check this machine',
   },
   language: { heading: 'Language', form: 'Language', label: 'Language' },
   languages: { en: 'English' },
@@ -64,6 +68,7 @@ export const settings = {
     workerOn: 'Worker on',
     pausedHint: 'No new runs start until you resume.',
     onHint: 'Ready for the next pickable card.',
+    unknown: 'The worker’s state is not known: the settings did not load.',
   },
   data: {
     heading: 'How long data is kept',

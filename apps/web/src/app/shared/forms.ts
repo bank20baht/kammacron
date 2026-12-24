@@ -160,6 +160,26 @@ export const sendBackForm = (t: Translate) =>
     ],
   })
 
+/**
+ * The discussion's composer: one box. A form of the app's own, so what is written stays in it
+ * until the server has taken it (a comment that fails to post is still there to send again).
+ */
+export const commentForm = (t: Translate) =>
+  defineForm({
+    form_id: 'comment',
+    form_name: t('forms.comment.name'),
+    fields: [
+      {
+        order: 1,
+        type: 'textarea',
+        key: 'body',
+        label: t('forms.comment.body'),
+        required: true,
+        help: t('forms.comment.bodyHelp'),
+      },
+    ],
+  })
+
 export const loginForm = (t: Translate) =>
   defineForm({
     form_id: 'login',

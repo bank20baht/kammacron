@@ -35,6 +35,11 @@ export const forms = {
     comment: 'What to change',
     commentHelp: 'The worker reads it next run',
   },
+  comment: {
+    name: 'Comment',
+    body: 'Add a comment',
+    bodyHelp: 'Markdown. Claude reads every comment on its next run.',
+  },
   login: { name: 'Login', token: 'API token' },
   worker: {
     name: 'Worker',
@@ -172,6 +177,7 @@ export const forms = {
     timezone: 'Time zone',
     timezoneHelp: 'The clock these times are read on',
     timezoneServer: 'The server’s own ({zone})',
+    timezoneServerUnknown: 'The server’s own',
     trigger: 'Runs',
     triggerOption: { time: 'At set times', leftover: 'Before unused usage is lost' },
     triggerHelp: {

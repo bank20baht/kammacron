@@ -1,3 +1,5 @@
+import { cronProblem, cronSummary } from '@20baht/ui/engine'
+
 import type { Translate } from '../core/i18n/i18n.service'
 
 /** A job that runs on a timer, as `GET /api/calendar` lists it. */
@@ -76,6 +78,20 @@ export const dayKey = (d: Date): string => {
 
 /** The local days, `YYYY-MM-DD`, a job runs on in `[from, to)`. */
 export const daysWith = (times: Date[]): string[] => [...new Set(times.map(dayKey))]
+
+/** What the engine says of an expression it has no sentence for. */
+const NO_SENTENCE = cronSummary('1,2 3,4 5,6 7,8 *')
+
+/**
+ * A job's times as a sentence, in the engine's words ("Runs on weekdays at 09:00"): what a list
+ * of jobs shows in place of `0 9 * * 1-5`. The expression itself when no sentence says it (the
+ * engine then only says "a custom schedule") or it is not cron at all.
+ */
+export const cronWords = (expression: string): string => {
+  if (cronProblem(expression)) return expression
+  const words = cronSummary(expression)
+  return words === NO_SENTENCE ? expression : words
+}
 
 /**
  * A cron expression in words (every 30 minutes → "every 30 min", nine o'clock each day → "daily

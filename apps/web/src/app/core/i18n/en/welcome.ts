@@ -6,6 +6,7 @@ export const welcome = {
     heading: 'Tools',
     subtitle: 'On the PATH the worker uses. Install what your commands need.',
     notFound: 'not found',
+    loadError: 'Could not check this machine',
   },
   project: {
     heading: 'Project',
@@ -14,6 +15,7 @@ export const welcome = {
     noneYet: 'none yet',
     edit: 'Edit',
     add: 'Add a project',
+    loadError: 'The projects did not load',
   },
   goBoard: 'Go to the board',
 } as const

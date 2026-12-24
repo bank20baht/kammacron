@@ -19,6 +19,7 @@ import { IllustrationComponent } from '../../shared/illustration/illustration.co
 import { I18n } from '../../core/i18n/i18n.service'
 import { LiveService } from '../../services/live.service'
 import { cost, duration, stamp } from '../../shared/format'
+import { liveFailed } from '../../shared/live-state'
 import { RUN_TONE, STEP_TONE } from '../../shared/tones'
 import { mergeEvents, type RunEventRow } from './run-events'
 import { RunTimelineComponent } from './run-timeline.component'
@@ -137,7 +138,8 @@ type StepStatus = 'running' | 'succeeded' | 'failed' | 'stopped' | 'skipped'
             <baht-badge tone="danger" [label]="r.error_kind"></baht-badge>
           }
           @if (r.card_id !== null) {
-            <a [routerLink]="['/review']" [queryParams]="{ card: r.card_id }">{{
+            <!-- the board opens any card; Review shows only the ones waiting on a decision -->
+            <a [routerLink]="['/board']" [queryParams]="{ card: r.card_id }">{{
               t('run.card', { id: r.card_id })
             }}</a>
           } @else if (r.schedule_id !== null) {
@@ -162,7 +164,7 @@ type StepStatus = 'running' | 'succeeded' | 'failed' | 'stopped' | 'skipped'
           </div>
           <div>
             <dt>{{ t('run.turns') }}</dt>
-            <dd>{{ r.num_turns ?? '—' }}</dd>
+            <dd>{{ r.num_turns ?? t('common.none') }}</dd>
           </div>
           <div>
             <dt>{{ t('run.cost') }}</dt>
@@ -263,18 +265,20 @@ type StepStatus = 'running' | 'succeeded' | 'failed' | 'stopped' | 'skipped'
           <dl class="facts" data-panel="technical">
             <div>
               <dt>{{ t('run.session') }}</dt>
-              <dd><baht-code [code]="r.session_id ?? '—'"></baht-code></dd>
+              <dd><baht-code [code]="r.session_id ?? t('common.none')"></baht-code></dd>
             </div>
             <div>
               <dt>{{ t('run.log') }}</dt>
-              <dd><baht-code [code]="r.log_path ?? '—'"></baht-code></dd>
+              <dd><baht-code [code]="r.log_path ?? t('common.none')"></baht-code></dd>
             </div>
           </dl>
         </baht-accordion>
-      } @else if (run().error) {
+      } @else if (failed()) {
         <baht-error-state
           [heading]="t('run.loadFailed')"
           [message]="t('run.heading', { id: id() })"
+          [retryLabel]="t('common.retry')"
+          (bahtRetry)="retry()"
         ></baht-error-state>
       } @else {
         <baht-skeleton variant="text"></baht-skeleton>
@@ -288,9 +292,18 @@ export class RunComponent {
   private readonly api = inject(Api).client.api
   private readonly router = inject(Router)
   readonly id = input.required<string>()
-  protected readonly run = liveSignal(() =>
-    this.live.subscribe('GET', '/api/runs/:id', { params: { id: this.id() }, query: {} }),
-  )
+  /** Bumped by Try again: the run is asked for anew. */
+  private readonly attempt = signal(0)
+  protected readonly run = liveSignal(() => {
+    this.attempt()
+    return this.live.subscribe('GET', '/api/runs/:id', { params: { id: this.id() }, query: {} })
+  })
+  /** No run yet, and the server answered with an error or the stream is down. */
+  protected readonly failed = computed(() => liveFailed(this.run()))
+
+  protected retry(): void {
+    this.attempt.update((n) => n + 1)
+  }
   /**
    * The run's events the page holds: the live answer's newest page, the ones that page has
    * moved past while the run went on, and earlier pages asked for. A new run starts empty.
@@ -325,7 +338,7 @@ export class RunComponent {
   protected readonly stepsDone = computed(() => {
     const steps = this.run().data?.steps ?? []
     const done = steps.filter((s) => s.status === 'succeeded').length
-    return steps.length ? `${String(done)} / ${String(steps.length)}` : '—'
+    return steps.length ? `${String(done)} / ${String(steps.length)}` : this.t('common.none')
   })
 
   protected readonly crumbs = computed<Crumb[]>(() => [
@@ -335,7 +348,7 @@ export class RunComponent {
 
   protected readonly took = computed(() => {
     const r = this.run().data
-    return r ? duration(r.started_at, r.ended_at) : '—'
+    return r ? duration(r.started_at, r.ended_at) : this.t('common.none')
   })
 
   protected readonly tabs = computed<TabItem[]>(() => {

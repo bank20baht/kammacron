@@ -231,7 +231,7 @@ const clock = (d: Date) =>
     }
     li[data-status='denied'] pre.mono::before,
     li[data-status='error'] pre.mono::before {
-      content: 'error: ';
+      content: attr(data-error);
       color: var(--baht-color-danger);
     }
     p {
@@ -300,7 +300,7 @@ const clock = (d: Date) =>
           <div class="card" [class.open]="open" [class.folded]="!open">
             <div class="head">
               <span class="title">
-                <span class="kind">{{ e.kind }}</span>
+                <span class="kind">{{ kindLabel(e.kind) }}</span>
                 @if (e.kind === 'system') {
                   <span class="sub">{{ e.tool }}</span>
                 } @else if (e.tool) {
@@ -337,7 +337,14 @@ const clock = (d: Date) =>
                 @if (e.look === 'text') {
                   <p>{{ text }}</p>
                 } @else {
-                  <pre [class]="e.look">{{ text }}</pre>
+                  <pre
+                    [class]="e.look"
+                    [attr.data-error]="
+                      e.status === 'error' || e.status === 'denied'
+                        ? t('run.timeline.errorPrefix')
+                        : null
+                    "
+                    >{{ text }}</pre>
                 }
               </div>
             }
@@ -351,6 +358,9 @@ const clock = (d: Date) =>
 })
 export class RunTimelineComponent {
   protected readonly t = inject(I18n).t
+  /** An event's kind in the locale's words. */
+  protected readonly kindLabel = (kind: TimelineEvent['kind']) =>
+    this.t(`run.timeline.kind.${kind}`)
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef)
   readonly events = input.required<readonly RunEventRow[]>()
   /** The run goes on: new events come, and the list can follow them. */

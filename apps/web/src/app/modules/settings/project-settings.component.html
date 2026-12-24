@@ -1,5 +1,15 @@
 <div class="app-page">
-  @if (project.value(); as p) {
+  @let p = shown();
+  @if (!p && project.error()) {
+    <baht-error-state
+      [heading]="t('project.loadError')"
+      [message]="t('project.id', { id: id() })"
+      [retryLabel]="t('common.retry')"
+      (bahtRetry)="project.reload()"
+    ></baht-error-state>
+  } @else if (!p) {
+    <baht-skeleton variant="text"></baht-skeleton>
+  } @else {
     <baht-breadcrumbs [items]="crumbs()" (bahtNavigate)="go('/settings')"></baht-breadcrumbs>
     <baht-page-header [heading]="p.name">
       <app-illustration
@@ -141,12 +151,5 @@
         [playbooks]="p.playbooks"
       ></web-cron-jobs>
     }
-  } @else if (project.error()) {
-    <baht-error-state
-      [heading]="t('project.loadError')"
-      [message]="t('project.id', { id: id() })"
-    ></baht-error-state>
-  } @else {
-    <baht-skeleton variant="text"></baht-skeleton>
   }
 </div>

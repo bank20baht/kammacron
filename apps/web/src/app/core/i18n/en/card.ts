@@ -25,11 +25,12 @@ export const card = {
   waitsOn: 'Waits on',
   lastRun: 'Last run {id} ·',
   discussion: 'Discussion',
-  commentPlaceholder: 'Add a comment. Claude reads every comment on its next run.',
+  comment: 'Comment',
   noComments: 'No comments yet',
   authorRun: 'Claude (run {run})',
   authorSchedule: 'kammacron (schedule)',
   authorMcp: 'Claude (MCP)',
   authorYou: 'You',
   notLoaded: 'This card did not load',
+  saveFirst: 'Save or cancel your changes to this card first.',
 } as const

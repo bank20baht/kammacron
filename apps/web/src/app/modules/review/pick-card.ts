@@ -22,3 +22,24 @@ export const pickCard = (
   }
   return shown !== null && stays(shown) ? shown : (ids[0] ?? null)
 }
+
+/** The card shown, and the queue as it was when that card was last in it. */
+export type Shown = { shown: number | null; queue: readonly number[] }
+
+/**
+ * `pickCard` for a card that may hold a draft. While it does (`holding`) and no other card is
+ * asked for, it stays shown though it has left the queue (someone else decided it, or the person
+ * approved it with a comment half written): the card that takes its place would wipe what was
+ * typed. Once the draft is saved or dropped the page moves on, from the queue as it was.
+ */
+export const showCard = (
+  ids: readonly number[],
+  wanted: number | null,
+  holding: boolean,
+  previous?: Shown,
+): Shown => {
+  const shown = previous?.shown ?? null
+  const left = shown !== null && !ids.includes(shown)
+  if (previous && left && holding && (wanted === null || wanted === shown)) return previous
+  return { shown: pickCard(ids, wanted, previous && { ids: previous.queue, shown }), queue: ids }
+}

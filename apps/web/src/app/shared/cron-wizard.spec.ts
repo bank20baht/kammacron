@@ -7,6 +7,7 @@ import {
   cronJobPatch,
   cronStart,
   cronWizard,
+  keptInterval,
   randomProblem,
   type CronJob,
 } from './cron-wizard'
@@ -163,6 +164,39 @@ describe('editing a cron job', () => {
     expect(
       cronJobPatch(back, edited(back, 'when', { trigger: 'time', when: '0 9 * * *' })),
     ).toEqual({ cron: '0 9 * * *', leftover: null })
+  })
+
+  it('a leftover job turned into set times must be given a time', () => {
+    const leftoverJob = job({
+      cron: null,
+      interval_minutes: 10,
+      leftover: { window: 'short', left: 0.3, within_minutes: 60 },
+    })
+    // its ten minutes are how often it looks, not an interval to keep: with When left empty it
+    // would be saved as a plain job that runs every ten minutes
+    expect(keptInterval(leftoverJob)).toBeNull()
+    expect(keptInterval(job({ cron: null, interval_minutes: 45 }))).toBe(45)
+    expect(keptInterval(job())).toBeNull()
+    expect(keptInterval(null)).toBeNull()
+    const when = cronWizard(t, {
+      projects: null,
+      options,
+      playbooks: [],
+      interval: keptInterval(leftoverJob),
+    }).forms[2]?.fields.find((f) => f.key === 'when')
+    expect(when?.required).toBe(true)
+    expect(when?.help).toBeUndefined()
+  })
+
+  it('names the server’s time zone, never this browser’s', () => {
+    const own = (zone: { serverZone?: string | null } = {}) =>
+      cronWizard(t, { projects: null, options, playbooks: [], ...zone })
+        .forms[2]?.fields.find((f) => f.key === 'timezone')
+        ?.options?.find((o) => o.key === SERVER_ZONE)?.label
+    expect(own({ serverZone: 'America/New_York' })).toBe('The server’s own (America/New_York)')
+    // not read yet, or the read failed: no zone is named, rather than the wrong one
+    expect(own({ serverZone: null })).toBe('The server’s own')
+    expect(own()).toBe('The server’s own')
   })
 
   it('offers the fallback only when this machine has both agents', () => {

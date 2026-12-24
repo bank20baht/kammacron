@@ -2,10 +2,12 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
   inject,
   input,
   resource,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core'
 import { Router } from '@angular/router'
@@ -21,7 +23,9 @@ import { I18n } from '../../core/i18n/i18n.service'
 import { ago } from '../../shared/format'
 import { projectForm } from '../../shared/forms'
 import { attemptWithNotice, type Notice } from '../../shared/attempt'
+import { draftQuestion, typedIn } from '../../shared/draft'
 import { countOf, filled, trimmed, type FormOf } from '../../shared/form-data'
+import { lastValue } from '../../shared/resource-state'
 import { CronJobsComponent } from '../cron/cron-jobs.component'
 import { PlaybookEditorComponent } from './playbook-editor.component'
 
@@ -40,6 +44,15 @@ type Check = {
   ok: boolean
   checks: { name: string; ok: boolean; detail: string }[]
 }
+
+type Project = { id: number; repo_path: string | null; model: string | null }
+
+/** The project as its form holds it: an empty box, not null, where nothing is set. */
+const formValue = <P extends Project>(p: P) => ({
+  ...p,
+  repo_path: p.repo_path ?? '',
+  model: p.model ?? '',
+})
 
 const SECTIONS = ['general', 'playbook', 'worker', 'permissions', 'schedules', 'advanced'] as const
 
@@ -87,31 +100,52 @@ export class ProjectSettingsComponent implements HasDraft {
   protected readonly dirty = signal(false)
   /** The playbook editor, there only while its tab is open: it keeps its own draft. */
   private readonly editor = viewChild(PlaybookEditorComponent)
-  /** The question being asked, so a second click while it is open does not ask twice. */
-  private asking: Promise<boolean> | null = null
+  private readonly askToDiscard = draftQuestion(this.t)
   protected readonly crumbs = computed<Crumb[]>(() => [
     { label: this.t('nav.settings') },
-    { label: this.project.value()?.name ?? '…' },
+    { label: this.shown()?.name ?? '…' },
   ])
 
   protected readonly project = resource({
     params: () => this.id(),
     loader: ({ params }) => firstValueFrom(this.api.projects({ id: params }).get()),
   })
+  /**
+   * The project the page draws: the last one read. A reload that fails (after a save, a resume)
+   * leaves the page and what is typed into it; only a project that never loaded is an error page.
+   */
+  protected readonly shown = lastValue(this.project, this.id)
   protected readonly check = signal<Check | null>(null)
   protected readonly message = signal<Notice | null>(null)
   protected readonly busy = signal(false)
   protected readonly ago = ago
   protected readonly projectForm = computed(() => projectForm(this.t))
-  protected readonly value = computed(() => {
-    const p = this.project.value()
-    if (!p) return {}
-    return {
-      ...p,
-      repo_path: p.repo_path ?? '',
-      model: p.model ?? '',
-    }
-  })
+  /**
+   * What the form starts from. Not the project as it is read each time: a `<baht-form>` given a
+   * new value takes what it holds as clean, so a reload that lands on a form with unsaved edits
+   * (the playbook saved, the project resumed) would hide the save bar and let the page be left
+   * with the edits lost. The reloaded project waits here until the form is saved or discarded.
+   */
+  protected readonly value = signal<Record<string, unknown>>({})
+  private given: Project | null = null
+
+  constructor() {
+    effect(() => {
+      const p = this.shown()
+      if (!p || p === this.given) return
+      // another project's page (the route kept the component): never the last one's draft
+      const same = this.given?.id === p.id
+      if (same && this.dirty()) return
+      this.given = p
+      untracked(() => {
+        if (!same) {
+          this.form()?.element.reset()
+          this.dirty.set(false)
+        }
+        this.value.set(formValue(p))
+      })
+    })
+  }
 
   private async act(work: () => Promise<unknown>, done: string): Promise<void> {
     await attemptWithNotice(this.busy, this.message, async () => {
@@ -126,7 +160,8 @@ export class ProjectSettingsComponent implements HasDraft {
 
   /** The draft guard's question: a draft (the project's or the playbook's) asks first. */
   canLeave(): boolean | Promise<boolean> {
-    return this.dirty() || this.editor()?.dirty() ? this.askToDiscard() : true
+    const typed = typedIn(this.form())
+    return typed || this.dirty() || this.editor()?.dirty() ? this.askToDiscard() : true
   }
 
   /**
@@ -142,25 +177,25 @@ export class ProjectSettingsComponent implements HasDraft {
     this.picked.set(value)
   }
 
-  private askToDiscard(): Promise<boolean> {
-    this.asking ??= dialog
-      .confirm(this.t('project.leave.message'), {
-        title: this.t('project.leave.title'),
-        tone: 'warning',
-        confirmText: this.t('project.leave.discard'),
-        cancelText: this.t('project.leave.stay'),
-      })
-      .finally(() => (this.asking = null))
-    return this.asking
-  }
-
   protected go(url: string): void {
     void this.router.navigateByUrl(url)
   }
 
+  /** The project's form, there once the project is read. */
+  private readonly form = viewChild<FormOf<typeof projectForm>>('pf')
+
+  /** The edits go; the form shows the project as it was last read (a reload held back included). */
   protected discard(form: FormOf<typeof projectForm>): void {
+    // `reset()` empties the form: the value is handed over again after it, as a new object
     form.element.reset()
+    const p = this.shown()
+    if (p) {
+      this.given = p
+      this.value.set(formValue(p))
+    }
     this.dirty.set(false)
+    // what a refused save said was about the edits that are gone now
+    this.message.set(null)
   }
 
   protected save(form: FormOf<typeof projectForm>): Promise<void> {

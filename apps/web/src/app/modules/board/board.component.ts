@@ -6,6 +6,7 @@ import {
   input,
   resource,
   signal,
+  viewChild,
 } from '@angular/core'
 import { Router, RouterLink } from '@angular/router'
 import { BAHT_UI } from '@20baht/angular'
@@ -16,10 +17,13 @@ import { Api, describeError } from '@kammacron/kit'
 import { firstValueFrom } from 'rxjs'
 
 import { IllustrationComponent } from '../../shared/illustration/illustration.component'
+import type { HasDraft } from '../../core/draft.guard'
 import { I18n } from '../../core/i18n/i18n.service'
 import { LiveService } from '../../services/live.service'
 import { ago } from '../../shared/format'
 import { quickAddForm } from '../../shared/forms'
+import { liveFailed } from '../../shared/live-state'
+import { valueOf } from '../../shared/resource-state'
 import { statusLabel, type CardStatus } from '../../shared/tones'
 import { trimmed, type FormOf } from '../../shared/form-data'
 import {
@@ -39,13 +43,20 @@ import { NewCardComponent } from './new-card.component'
 // the elements this component's template draws: they arrive with it (see src/elements.ts)
 import '@20baht/ui/components/alert'
 import '@20baht/ui/components/empty-state'
+import '@20baht/ui/components/error-state'
 import '@20baht/ui/components/form'
 import '@20baht/ui/components/modal'
 import '@20baht/ui/components/page-header'
 import '@20baht/ui/components/segmented-nav'
+import '@20baht/ui/components/skeleton'
 import '@20baht/ui/components/split-button'
 
 const COLUMNS: CardStatus[] = ['todo', 'doing', 'review', 'done']
+/**
+ * The column read from its newest card down: what was finished last is what a person looks for,
+ * and a card that lands there (the server puts it last) is drawn at once, not under "Show more".
+ */
+const NEWEST_FIRST: CardStatus = 'done'
 /** Tags a tile shows before the rest become "+N" (the card itself shows them all). */
 const TILE_TAGS = 4
 const ACCENT: Record<CardStatus, string> = {
@@ -74,7 +85,7 @@ const isStatus = (value: string): value is CardStatus => COLUMNS.some((c) => c =
   styleUrl: './board.component.css',
   templateUrl: './board.component.html',
 })
-export class BoardComponent {
+export class BoardComponent implements HasDraft {
   private readonly live = inject(LiveService).live
   private readonly api = inject(Api).client.api
   private readonly router = inject(Router)
@@ -85,13 +96,17 @@ export class BoardComponent {
   /** `?card=12` opens a card. */
   readonly card = input<string>()
 
-  protected readonly projects = liveSignal(() =>
-    this.live.subscribe('GET', '/api/projects', { query: {} }),
-  )
+  /** Bumped by Try again: the projects and the cards are asked for anew. */
+  private readonly attempt = signal(0)
+  protected readonly projects = liveSignal(() => {
+    this.attempt()
+    return this.live.subscribe('GET', '/api/projects', { query: {} })
+  })
   protected readonly project = computed(
     () => (this.projects().data ?? []).find((p) => p.slug === this.slug()) ?? null,
   )
   protected readonly cards = liveSignal(() => {
+    this.attempt()
     const project = this.project()
     if (this.slug() && !project) return null
     return this.live.subscribe('GET', '/api/cards', {
@@ -99,6 +114,23 @@ export class BoardComponent {
       query: project ? { project_id: String(project.id), lean: 'true' } : { lean: 'true' },
     })
   })
+
+  /**
+   * What the page draws under its header: the board, or why there is none. An address whose
+   * project is gone says so, rather than an empty board that looks like a project with no cards.
+   */
+  protected readonly state = computed(() => {
+    const projects = this.projects()
+    if (liveFailed(projects) || liveFailed(this.cards())) return 'failed'
+    if (!projects.data) return 'loading'
+    if (projects.data.length === 0) return 'no-project'
+    if (this.slug() && !this.project()) return 'unknown'
+    return this.cards().data ? 'board' : 'loading'
+  })
+
+  protected retry(): void {
+    this.attempt.update((n) => n + 1)
+  }
 
   protected readonly kanbanColumns = computed<KanbanColumn[]>(() =>
     COLUMNS.map((key) => ({ key, label: statusLabel(this.t, key), accent: ACCENT[key] })),
@@ -135,9 +167,18 @@ export class BoardComponent {
       typeof all
     >
     for (const card of all) groups[card.status].push(card)
-    for (const status of COLUMNS)
-      groups[status].sort((a, b) => a.position - b.position || a.id - b.id)
+    for (const status of COLUMNS) {
+      const way = status === NEWEST_FIRST ? -1 : 1
+      groups[status].sort((a, b) => way * (a.position - b.position || a.id - b.id))
+    }
     return groups
+  })
+
+  /** What a tile is called to someone who cannot see it: its number and title. */
+  protected readonly tileName = computed(() => {
+    const titles = new Map((this.cards().data ?? []).map((c) => [c.id, c.title]))
+    return (item: { id: number }) =>
+      this.t('board.tileName', { id: item.id, title: titles.get(item.id) ?? '' })
   })
 
   /** The card a tile draws (the kanban hands back items as it got them, untyped). */
@@ -162,6 +203,8 @@ export class BoardComponent {
     },
     loader: ({ params }) => firstValueFrom(this.api.projects({ id: params.id }).git.get()),
   })
+  /** Nothing while it is read and when the read failed: the badge is an extra, the board goes on. */
+  protected readonly git = computed(() => valueOf(this.gitState))
 
   protected due(at: string | Date): boolean {
     return new Date(at).getTime() <= Date.now()
@@ -221,6 +264,17 @@ export class BoardComponent {
     void this.router.navigateByUrl(url)
   }
 
+  /** The card in the modal: it says whether it holds a draft. */
+  private readonly dialog = viewChild(CardDialogComponent)
+
+  /**
+   * Closing the card, opening another and leaving the page all go through the router (the card is
+   * `?card=`), so this one question covers Escape, a tile, a link and the browser's Back.
+   */
+  canLeave(): boolean | Promise<boolean> {
+    return this.dialog()?.canLeave() ?? true
+  }
+
   protected open(id: number | null): void {
     void this.router.navigate([], { queryParams: { card: id }, queryParamsHandling: 'merge' })
   }
@@ -264,14 +318,16 @@ export class BoardComponent {
   protected async move({ id, to, before }: KanbanMove): Promise<void> {
     if (!isStatus(to)) return
     const status = to
-    const position = positionAt(
-      this.byColumn()[status].filter((c) => c.id !== id),
-      before,
-    )
+    const newestFirst = status === NEWEST_FIRST
+    const lane = this.byColumn()[status]
+    const others = lane.filter((c) => c.id !== id)
+    // a card that comes into the newest-first column with no place asked for is its newest
+    const arrives = newestFirst && before === null && others.length === lane.length
+    const position = positionAt(others, arrives ? (others[0]?.id ?? null) : before, newestFirst)
     const board = this.cards.subscription()
     const body =
       status === 'review'
-        ? { status, position, reason: 'moved to review by hand' }
+        ? { status, position, reason: this.t('board.movedByHand') }
         : { status, position }
     try {
       await this.live.mutate(

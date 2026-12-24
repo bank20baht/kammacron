@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core'
 import { Router } from '@angular/router'
 import { BAHT_UI } from '@20baht/angular'
+import { describeError } from '@kammacron/kit'
 
 import { I18n } from '../../core/i18n/i18n.service'
 import { SessionService } from '../../services/session.service'
@@ -99,8 +100,20 @@ import '@20baht/ui/components/form'
             <baht-code code="kammacron token"></baht-code>
             <baht-copy-button text="kammacron token" [label]="t('login.copy')"></baht-copy-button>
           </div>
-          @if (error()) {
-            <baht-alert tone="danger" [message]="t('login.wrong')"></baht-alert>
+          @if (error(); as message) {
+            <baht-alert tone="danger" [message]="message"></baht-alert>
+          } @else if (session.problem(); as problem) {
+            <!-- the session could not be asked about: a token may not be what is missing -->
+            <baht-alert tone="danger" [message]="problem">
+              <baht-button
+                data-slot="actions"
+                variant="secondary"
+                size="sm"
+                [loading]="busy()"
+                (click)="retry()"
+                >{{ t('common.retry') }}</baht-button
+              >
+            </baht-alert>
           }
           <baht-form
             #f="bahtForm"
@@ -108,7 +121,7 @@ import '@20baht/ui/components/form'
             submit-on-enter
             (bahtSubmit)="submit(f)"
           ></baht-form>
-          <baht-button variant="primary" block (click)="submit(f)">{{
+          <baht-button variant="primary" block [loading]="busy()" (click)="submit(f)">{{
             t('login.open')
           }}</baht-button>
         </div>
@@ -117,10 +130,12 @@ import '@20baht/ui/components/form'
   `,
 })
 export class LoginComponent {
-  private readonly session = inject(SessionService)
+  protected readonly session = inject(SessionService)
   private readonly router = inject(Router)
   readonly next = input<string>()
-  protected readonly error = signal(false)
+  /** Why the last try did not sign in, in words. */
+  protected readonly error = signal<string | null>(null)
+  protected readonly busy = signal(false)
   protected readonly t = inject(I18n).t
   protected readonly form = computed(() => loginForm(this.t))
   protected readonly backdrop: readonly BackdropPiece[] = [
@@ -135,18 +150,55 @@ export class LoginComponent {
     if (code) void this.useCode(code)
   }
 
+  /**
+   * One try at signing in. Only a refused credential is "wrong": a server that cannot be reached
+   * or that refuses this address says so in its own words, so nobody hunts for another token.
+   */
+  private async signIn(open: () => Promise<boolean>, wrong: string): Promise<boolean> {
+    this.busy.set(true)
+    this.error.set(null)
+    try {
+      if (await open()) return true
+      this.error.set(wrong)
+    } catch (error) {
+      this.error.set(describeError(error))
+    } finally {
+      this.busy.set(false)
+    }
+    return false
+  }
+
+  /** In: on to where the person was going. */
+  private enter(): void {
+    // the OAuth consent page is the server's, not a route of this app
+    if (this.next()?.startsWith('/oauth/')) globalThis.location.assign(this.next() ?? '/')
+    else void this.router.navigateByUrl(this.next() ?? '/board')
+  }
+
   /** The code works once; it leaves the address either way. */
   private async useCode(code: string): Promise<void> {
     globalThis.history.replaceState(null, '', globalThis.location.pathname)
-    if (await this.session.loginWithCode(code)) void this.router.navigateByUrl('/board')
+    if (await this.signIn(() => this.session.loginWithCode(code), this.t('login.codeUsed')))
+      void this.router.navigateByUrl('/board')
   }
 
   protected async submit(form: FormOf<typeof loginForm>): Promise<void> {
     const token = trimmed(form.getData().token)
-    if (token && (await this.session.login(token))) {
-      // the OAuth consent page is the server's, not a route of this app
-      if (this.next()?.startsWith('/oauth/')) globalThis.location.assign(this.next() ?? '/')
-      else void this.router.navigateByUrl(this.next() ?? '/board')
-    } else this.error.set(true)
+    if (!token) {
+      this.error.set(this.t('login.wrong'))
+      return
+    }
+    if (await this.signIn(() => this.session.login(token), this.t('login.wrong'))) this.enter()
+  }
+
+  /** The session could not be asked about (no server, a refused address): ask again. */
+  protected async retry(): Promise<void> {
+    this.busy.set(true)
+    this.session.problem.set(null)
+    try {
+      if ((await this.session.ensure()) === 'open') this.enter()
+    } finally {
+      this.busy.set(false)
+    }
   }
 }

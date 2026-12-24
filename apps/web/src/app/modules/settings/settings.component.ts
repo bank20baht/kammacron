@@ -6,12 +6,13 @@ import {
   resource,
   signal,
 } from '@angular/core'
+import { NgTemplateOutlet } from '@angular/common'
 import { Router } from '@angular/router'
 import { BAHT_UI } from '@20baht/angular'
 import { liveSignal } from '@20baht/angular/live'
 import type { ColumnMap, TabItem } from '@20baht/ui'
 import { defineForm } from '@20baht/ui/engine'
-import { Api } from '@kammacron/kit'
+import { Api, describeError } from '@kammacron/kit'
 import { firstValueFrom } from 'rxjs'
 
 import { IllustrationComponent } from '../../shared/illustration/illustration.component'
@@ -21,6 +22,8 @@ import { ago } from '../../shared/format'
 import { accessForm, workerForm } from '../../shared/forms'
 import { attemptWithNotice, type Notice } from '../../shared/attempt'
 import { filled, trimmed, type FormOf } from '../../shared/form-data'
+import { liveFailed } from '../../shared/live-state'
+import { lastValue, valueOf } from '../../shared/resource-state'
 import { DataSettingsComponent } from './data-settings.component'
 import { ProjectWizardComponent } from './project-wizard.component'
 import { UsagePaceComponent } from './usage-pace.component'
@@ -30,9 +33,11 @@ import '@20baht/ui/components/alert'
 import '@20baht/ui/components/card'
 import '@20baht/ui/components/code'
 import '@20baht/ui/components/copy-button'
+import '@20baht/ui/components/error-state'
 import '@20baht/ui/components/form'
 import '@20baht/ui/components/page-header'
 import '@20baht/ui/components/section-header'
+import '@20baht/ui/components/skeleton'
 import '@20baht/ui/components/table'
 import '@20baht/ui/components/tabs'
 
@@ -73,6 +78,7 @@ const languageForm = (t: Translate, locales: readonly AppLocale[]) =>
   imports: [
     IllustrationComponent,
     BAHT_UI,
+    NgTemplateOutlet,
     DataSettingsComponent,
     ProjectWizardComponent,
     UsagePaceComponent,
@@ -89,9 +95,26 @@ export class SettingsComponent {
   protected readonly settings = resource({ loader: () => firstValueFrom(this.api.settings.get()) })
   protected readonly system = resource({ loader: () => firstValueFrom(this.api.system.get()) })
   protected readonly token = resource({ loader: () => firstValueFrom(this.api.token.get()) })
-  protected readonly projects = liveSignal(() =>
-    this.live.subscribe('GET', '/api/projects', { query: {} }),
-  )
+  /**
+   * The settings the page draws: the last ones read, so the read after a save that fails leaves
+   * the forms and what is typed into them. Each of the three is read through `hasValue()`:
+   * `value()` throws once a read has failed, and the whole page would stop drawing.
+   */
+  protected readonly saved = lastValue(this.settings)
+  protected readonly machine = computed(() => valueOf(this.system))
+  protected readonly describeError = describeError
+  /** Bumped by Try again: the projects are asked for anew. */
+  private readonly attempt = signal(0)
+  protected readonly projects = liveSignal(() => {
+    this.attempt()
+    return this.live.subscribe('GET', '/api/projects', { query: {} })
+  })
+  /** No project list yet, and the server answered with an error or the stream is down. */
+  protected readonly projectsFailed = computed(() => liveFailed(this.projects()))
+
+  protected retryProjects(): void {
+    this.attempt.update((n) => n + 1)
+  }
 
   protected readonly message = signal<Notice | null>(null)
   protected readonly busy = signal(false)
@@ -125,7 +148,7 @@ export class SettingsComponent {
   protected readonly languageValue = computed(() => ({ locale: this.i18n.locale() }))
 
   protected readonly workerValue = computed(() => {
-    const s = this.settings.value()
+    const s = this.saved()
     return s
       ? {
           stale_minutes: s.stale_minutes,
@@ -135,7 +158,7 @@ export class SettingsComponent {
       : {}
   })
   protected readonly accessValue = computed(() => {
-    const s = this.settings.value()
+    const s = this.saved()
     return s
       ? {
           allowed_hosts: s.allowed_hosts,
@@ -146,8 +169,10 @@ export class SettingsComponent {
       : {}
   })
 
+  /** The command with the token in it; null until the token is read (a failed read says so). */
   protected readonly mcpCommand = computed(() => {
-    const token = this.token.value()?.token ?? '…'
+    const token = valueOf(this.token)?.token
+    if (!token) return null
     return `claude mcp add --transport http kammacron ${globalThis.location.origin}/mcp --header "Authorization: Bearer ${token}"`
   })
 

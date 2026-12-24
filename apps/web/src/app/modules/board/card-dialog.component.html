@@ -50,7 +50,11 @@
       ></baht-choice-group>
       @switch (decision()) {
         @case ('send-back') {
-          <baht-form #back="bahtForm" [form]="sendBackForm()"></baht-form>
+          <baht-form
+            #back="bahtForm"
+            [form]="sendBackForm()"
+            (bahtDirtyChange)="noteDirty.set($event.dirty)"
+          ></baht-form>
           <div class="actions">
             <baht-button variant="primary" [loading]="busy()" (click)="sendBack(back)">{{
               t('card.decision.sendBack')
@@ -129,18 +133,48 @@
 
   <section>
     <h3 class="section">{{ t('card.discussion') }}</h3>
-    <baht-comments
-      [entries]="comments()"
-      [placeholder]="t('card.commentPlaceholder')"
-      [emptyMessage]="t('card.noComments')"
-      [busy]="busy()"
-      (bahtSubmit)="comment($event.body)"
-    ></baht-comments>
+    <ol class="comments">
+      @for (comment of comments(); track comment.id) {
+        <li class="comment">
+          <div class="comment-head">
+            <strong>{{ comment.author }}</strong>
+            <span class="muted">{{ comment.time }}</span>
+          </div>
+          <baht-markdown-view
+            [source]="comment.body"
+            [allowImage]="allowImage"
+          ></baht-markdown-view>
+        </li>
+      } @empty {
+        <li class="muted">{{ t('card.noComments') }}</li>
+      }
+    </ol>
+    @if (commentError(); as message) {
+      <baht-alert
+        tone="danger"
+        [message]="message"
+        dismissible
+        (bahtDismiss)="commentError.set(null)"
+      ></baht-alert>
+    }
+    <baht-form
+      #cf="bahtForm"
+      [form]="commentForm()"
+      [busy]="posting()"
+      (bahtDirtyChange)="commentDirty.set($event.dirty)"
+    ></baht-form>
+    <div class="actions save">
+      <baht-button variant="secondary" [loading]="posting()" (click)="comment(cf)">{{
+        t('card.comment')
+      }}</baht-button>
+    </div>
   </section>
-} @else if (card().error) {
+} @else if (failed()) {
   <baht-error-state
     [heading]="t('card.notLoaded')"
     [message]="t('card.heading', { id: cardId() })"
+    [retryLabel]="t('common.retry')"
+    (bahtRetry)="retry()"
   ></baht-error-state>
 } @else {
   <baht-skeleton variant="text"></baht-skeleton>

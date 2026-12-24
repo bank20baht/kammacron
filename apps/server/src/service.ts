@@ -1,4 +1,4 @@
-import { access, mkdir, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -20,12 +20,38 @@ export type ServiceSpec = {
   path: string
   /** Carried into the service, which does not see the shell's environment. */
   noUpdateCheck?: boolean
+  /**
+   * The variables a person added to the service file by hand (`DATABASE_URL`, a chat channel's):
+   * the file is written whole each time, so they are read from the old one and written again.
+   */
+  env?: Record<string, string>
+  /** systemd `EnvironmentFile=` lines the person added, kept the same way. */
+  envFiles?: string[]
 }
 
 export const logFile = (dataDir: string) => join(dataDir, 'logs', 'server.log')
 
 const xml = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const unxml = (text: string) =>
+  text
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&')
+
+/** What kammacron sets itself each time, from the shell it is installed from. */
+const OWN_ENV = new Set(['PATH', 'HOME'])
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+/** kammacron's own variables, then the person's: theirs never replace `PATH` or `HOME`. */
+const serviceEnv = (spec: ServiceSpec, own: Record<string, string>) =>
+  Object.entries({
+    ...own,
+    ...Object.fromEntries(Object.entries(spec.env ?? {}).filter(([name]) => !(name in own))),
+    ...(spec.noUpdateCheck ? { KAMMACRON_NO_UPDATE_CHECK: '1' } : {}),
+  })
 
 export const launchdPlist = (spec: ServiceSpec) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -40,9 +66,9 @@ export const launchdPlist = (spec: ServiceSpec) => `<?xml version="1.0" encoding
     <string>--data-dir</string><string>${xml(spec.dataDir)}</string>
   </array>
   <key>EnvironmentVariables</key>
-  <dict>
-    <key>PATH</key><string>${xml(spec.path)}</string>
-    <key>HOME</key><string>${xml(homedir())}</string>${spec.noUpdateCheck ? '\n    <key>KAMMACRON_NO_UPDATE_CHECK</key><string>1</string>' : ''}
+  <dict>${serviceEnv(spec, { PATH: spec.path, HOME: homedir() })
+    .map(([name, value]) => `\n    <key>${xml(name)}</key><string>${xml(value)}</string>`)
+    .join('')}
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
@@ -62,7 +88,12 @@ After=network-online.target
 [Service]
 Type=simple
 ExecStart=${systemdQuote(spec.bun)}${spec.entry === null ? '' : ` ${BUN_FLAGS.join(' ')} ${systemdQuote(spec.entry)}`} start --port ${String(spec.port)} --data-dir ${systemdQuote(spec.dataDir)}
-Environment=${systemdQuote(`PATH=${spec.path}`)}${spec.noUpdateCheck ? '\nEnvironment="KAMMACRON_NO_UPDATE_CHECK=1"' : ''}
+${[
+  ...serviceEnv(spec, { PATH: spec.path }).map(
+    ([name, value]) => `Environment=${systemdQuote(`${name}=${value}`)}`,
+  ),
+  ...(spec.envFiles ?? []).map((file) => `EnvironmentFile=${file}`),
+].join('\n')}
 Restart=always
 RestartSec=10
 StandardOutput=append:${logFile(spec.dataDir)}
@@ -71,6 +102,70 @@ StandardError=append:${logFile(spec.dataDir)}
 [Install]
 WantedBy=default.target
 `
+
+/** The variables in a launchd plist's `EnvironmentVariables` that are not kammacron's own. */
+export const plistEnv = (plist: string): Record<string, string> => {
+  const dict = /<key>EnvironmentVariables<\/key>\s*<dict>([\s\S]*?)<\/dict>/.exec(plist)?.[1] ?? ''
+  const found: Record<string, string> = {}
+  for (const [, key, value] of dict.matchAll(
+    /<key>([^<]*)<\/key>\s*(?:<string>([^<]*)<\/string>|<string\/>)/g,
+  )) {
+    const name = unxml(key ?? '')
+    if (ENV_NAME.test(name) && !OWN_ENV.has(name)) found[name] = unxml(value ?? '')
+  }
+  return found
+}
+
+/**
+ * The same of a systemd unit: its `Environment=` assignments (one or several to a line, quoted or
+ * not) and its `EnvironmentFile=` lines.
+ */
+export const unitEnv = (unit: string): { env: Record<string, string>; envFiles: string[] } => {
+  const env: Record<string, string> = {}
+  const envFiles: string[] = []
+  for (const line of unit.split('\n')) {
+    const file = /^\s*EnvironmentFile=(.+)$/.exec(line)?.[1]
+    if (file !== undefined) envFiles.push(file.trim())
+    const assigned = /^\s*Environment=(.*)$/.exec(line)?.[1]
+    if (assigned === undefined) continue
+    for (const [, quoted, single, bare] of assigned.matchAll(
+      /"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+)/g,
+    )) {
+      const text = quoted === undefined ? (single ?? bare ?? '') : quoted.replace(/\\(.)/g, '$1')
+      const at = text.indexOf('=')
+      const name = text.slice(0, Math.max(at, 0))
+      if (ENV_NAME.test(name) && !OWN_ENV.has(name)) env[name] = text.slice(at + 1)
+    }
+  }
+  return { env, envFiles }
+}
+
+/** The spec with what the person added to the installed file, read before it is written over. */
+const withKept = async (
+  spec: ServiceSpec,
+  path: string,
+  read: (text: string) => Pick<ServiceSpec, 'env' | 'envFiles'>,
+): Promise<ServiceSpec> => {
+  const kept = read(await readFile(path, 'utf8').catch(() => ''))
+  return {
+    ...spec,
+    env: { ...kept.env, ...spec.env },
+    envFiles: [...new Set([...(kept.envFiles ?? []), ...(spec.envFiles ?? [])])],
+  }
+}
+
+/** Readable by this account only: a variable the person added may be a database password. */
+const writePrivate = async (path: string, text: string) => {
+  await writeFile(path, text, { mode: 0o600 })
+  // the mode above is for a new file; one from an earlier install keeps its own
+  await chmod(path, 0o600)
+}
+
+/** Names only: a value may be a database password. */
+const keptLine = (spec: ServiceSpec) => {
+  const names = [...Object.keys(spec.env ?? {}), ...(spec.envFiles ?? [])]
+  return names.length > 0 ? [`Kept from the service file: ${names.join(', ')}`] : []
+}
 
 const plistPath = () => join(homedir(), 'Library', 'LaunchAgents', `${LABEL}.plist`)
 const unitPath = () => join(homedir(), '.config', 'systemd', 'user', UNIT)
@@ -102,12 +197,14 @@ export const installService = async (spec: ServiceSpec): Promise<string[]> => {
     const path = plistPath()
     await mkdir(join(homedir(), 'Library', 'LaunchAgents'), { recursive: true })
     const domain = `gui/${String(process.getuid?.() ?? 0)}`
+    const full = await withKept(spec, path, (text) => ({ env: plistEnv(text) }))
     await unload(domain)
-    await writeFile(path, launchdPlist(spec))
+    await writePrivate(path, launchdPlist(full))
     const r = await exec(['launchctl', 'bootstrap', domain, path], { cwd: '/' })
     if (r.code !== 0) throw new Error(`launchctl bootstrap: ${r.stderr.trim()}`)
     return [
       `Installed ${path}`,
+      ...keptLine(full),
       `Logs: ${logFile(spec.dataDir)}`,
       `Stop: kammacron uninstall-service`,
     ]
@@ -115,19 +212,21 @@ export const installService = async (spec: ServiceSpec): Promise<string[]> => {
   if (process.platform === 'linux') {
     const path = unitPath()
     await mkdir(join(homedir(), '.config', 'systemd', 'user'), { recursive: true })
-    await writeFile(path, systemdUnit(spec))
+    const full = await withKept(spec, path, unitEnv)
+    await writePrivate(path, systemdUnit(full))
     for (const args of [['daemon-reload'], ['enable', '--now', UNIT], ['restart', UNIT]]) {
       const r = await exec(['systemctl', '--user', ...args], { cwd: '/' })
       if (r.code !== 0) throw new Error(`systemctl --user ${args.join(' ')}: ${r.stderr.trim()}`)
     }
     return [
       `Installed ${path}`,
+      ...keptLine(full),
       `Logs: ${logFile(spec.dataDir)}`,
       'To keep it running after you log out: loginctl enable-linger',
     ]
   }
   throw new Error(
-    'install-service supports macOS (launchd) and Linux (systemd --user). On Windows run `kammacron start`, or see the Task Scheduler notes in the README.',
+    'install-service supports macOS (launchd) and Linux (systemd --user). On Windows run `kammacron start`.',
   )
 }
 

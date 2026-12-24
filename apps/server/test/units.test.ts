@@ -7,7 +7,7 @@ import { brotliDecompressSync } from 'node:zlib'
 import { newLoginCode, useLoginCode } from '../src/auth'
 import { banner, bannerText } from '../src/banner'
 import { spin } from '../src/spinner'
-import { launchdPlist, systemdUnit } from '../src/service'
+import { launchdPlist, plistEnv, systemdUnit, unitEnv } from '../src/service'
 import { linkedIds, sniffImage } from '../src/services/attachments'
 import {
   paceAllowance,
@@ -200,6 +200,54 @@ describe('service files', () => {
     expect(unit).toContain(
       'ExecStart="/opt/bun/bin/bun" --no-env-file --config=/dev/null "/g/kammacron/cli.js" start --port 7420',
     )
+  })
+
+  // `reference/environment` tells people to add variables to the service file; `setup` and
+  // `install-service` write the file whole, so they read them back first
+  const added = {
+    DATABASE_URL: 'postgres://u:p&ss"w\\rd@db.example/kammacron?a=1&b=<2>',
+    KAMMACRON_PASS_ENV: 'NODE_OPTIONS,GH_TOKEN',
+  }
+  test('launchd: what a person added to the plist is read back and written again', () => {
+    const edited = launchdPlist(spec).replace(
+      '<key>HOME</key>',
+      `<key>DATABASE_URL</key>\n    <string>postgres://u:p&amp;ss&quot;w\\rd@db.example/kammacron?a=1&amp;b=&lt;2&gt;</string>
+    <key>KAMMACRON_PASS_ENV</key><string>NODE_OPTIONS,GH_TOKEN</string>
+    <key>HOME</key>`,
+    )
+    // kammacron's own (PATH, HOME) are set again from the shell, never carried
+    expect(plistEnv(edited)).toEqual(added)
+    const next = launchdPlist({ ...spec, path: '/new/bin', env: plistEnv(edited) })
+    expect(plistEnv(next)).toEqual(added)
+    expect(next).toContain('<key>PATH</key><string>/new/bin</string>')
+    expect(next.match(/<key>PATH<\/key>/g)).toHaveLength(1)
+  })
+  test('systemd: Environment= assignments and EnvironmentFile= lines are read back and written again', () => {
+    const edited = systemdUnit(spec).replace(
+      'Restart=always',
+      `Environment="DATABASE_URL=postgres://u:p&ss\\"w\\\\rd@db.example/kammacron?a=1&b=<2>"
+Environment=KAMMACRON_PASS_ENV=NODE_OPTIONS,GH_TOKEN 'TELEGRAM_CHAT_ID=42'
+EnvironmentFile=-/home/u/.config/kammacron.env
+Restart=always`,
+    )
+    const kept = unitEnv(edited)
+    expect(kept).toEqual({
+      env: { ...added, TELEGRAM_CHAT_ID: '42' },
+      envFiles: ['-/home/u/.config/kammacron.env'],
+    })
+    const next = systemdUnit({ ...spec, path: '/new/bin', ...kept })
+    expect(unitEnv(next)).toEqual(kept)
+    expect(next).toContain('Environment="PATH=/new/bin"')
+    expect(next.match(/Environment="PATH=/g)).toHaveLength(1)
+  })
+  test('a variable the person set is not doubled by the one kammacron carries from the shell', () => {
+    const plist = launchdPlist({
+      ...spec,
+      noUpdateCheck: true,
+      env: { KAMMACRON_NO_UPDATE_CHECK: '1', PATH: '/theirs' },
+    })
+    expect(plist.match(/KAMMACRON_NO_UPDATE_CHECK/g)).toHaveLength(1)
+    expect(plist).not.toContain('/theirs')
   })
 })
 

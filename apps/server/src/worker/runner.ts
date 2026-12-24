@@ -540,12 +540,28 @@ const claudeArgs = async (ctx: Context, step: ClaudeStep, index: number) => {
   ]
 }
 
+const isCounts = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/**
+ * Two steps' token counts as one: numbers added (the nested ones too), anything else (a service
+ * tier's name) the later step's.
+ */
+export const addUsage = (before: unknown, after: unknown): unknown => {
+  if (typeof before === 'number' && typeof after === 'number') return before + after
+  if (!isCounts(before) || !isCounts(after)) return after ?? before
+  const sum: Record<string, unknown> = { ...before }
+  for (const [key, value] of Object.entries(after))
+    sum[key] = key in before ? addUsage(before[key], value) : value
+  return sum
+}
+
 /** Adds what this Claude step spent to the run (a playbook may have more than one). */
 const recordClaude = (ctx: Context, result: ClaudeResult) =>
   updateRun(ctx.env.db, ctx.run.id, {
     num_turns: (ctx.run.num_turns ?? 0) + (result.numTurns ?? 0),
     cost_usd: (ctx.run.cost_usd ?? 0) + (result.costUsd ?? 0),
-    usage: result.usage,
+    usage: addUsage(ctx.run.usage, result.usage),
     session_id: result.sessionId,
     summary: result.summary,
     permission_denials: result.permissionDenials,

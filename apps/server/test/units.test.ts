@@ -20,7 +20,7 @@ import { staticRoutes } from '../src/static'
 import type { Project } from '../src/services/projects'
 import { classify, eventsOf, redact, spawnJsonLines } from '../src/worker/claude'
 import { checkDir, exec, gitIn, localGit } from '../src/worker/git'
-import { toolLists } from '../src/worker/runner'
+import { addUsage, toolLists } from '../src/worker/runner'
 
 const project = (patch: Partial<Project> = {}) =>
   ({
@@ -28,6 +28,33 @@ const project = (patch: Partial<Project> = {}) =>
     web_tools: false,
     ...patch,
   }) as Project
+
+describe('a run of more than one Claude step', () => {
+  test('keeps what all of them spent, not the last one’s alone', () => {
+    const first = {
+      input_tokens: 10,
+      output_tokens: 200,
+      cache_creation: { ephemeral_5m_input_tokens: 5 },
+      service_tier: 'standard',
+    }
+    const second = {
+      input_tokens: 1,
+      output_tokens: 20,
+      cache_creation: { ephemeral_5m_input_tokens: 2, ephemeral_1h_input_tokens: 7 },
+      service_tier: 'priority',
+      server_tool_use: { web_search_requests: 1 },
+    }
+    expect(addUsage(addUsage(null, first), second)).toEqual({
+      input_tokens: 11,
+      output_tokens: 220,
+      cache_creation: { ephemeral_5m_input_tokens: 7, ephemeral_1h_input_tokens: 7 },
+      service_tier: 'priority',
+      server_tool_use: { web_search_requests: 1 },
+    })
+    // a step that reported nothing (it was cut short) takes nothing away
+    expect(addUsage(first, null)).toEqual(first)
+  })
+})
 
 describe('toolLists', () => {
   test('git as the project decides (push included), what loses work denied, MCP and allowed_bash', () => {

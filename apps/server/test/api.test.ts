@@ -481,6 +481,16 @@ describe('settings', () => {
   type Quota = { claude?: { enabled: boolean; weekly_target: number }; codex?: unknown }
   const quota = async () => (await t.json<{ quota: Quota }>('GET', '/api/settings')).quota
 
+  test('a change answers with the settings as they are shown, never the stored row', async () => {
+    const shown = await t.json<Record<string, unknown>>('GET', '/api/settings')
+    const changed = await t.json<Record<string, unknown>>('PATCH', '/api/settings', {
+      stale_minutes: 45,
+    })
+    expect(changed).toEqual({ ...shown, stale_minutes: 45 })
+    // the row also holds the hash of the API token
+    expect(Object.keys(changed).join()).not.toContain('token')
+  })
+
   test('the weekly pace is off until set; one agent changed leaves the other as it was', async () => {
     expect(await quota()).toEqual({})
     const codex = { enabled: true, weekly_target: 0.5 }

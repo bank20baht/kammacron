@@ -173,6 +173,16 @@ describe('cron expressions', () => {
     expect(nextCron('0 0 1 * 1', at('2026-11-26T12:00'))).toEqual(at('2026-11-30T00:00:00'))
   })
 
+  test('a day field that starts with * narrows the other one: both must match', () => {
+    // weekdays that are also every other day of the month: not Sunday the 27th, not Monday the 28th
+    expect(nextCron('0 9 */2 * MON-FRI', at('2026-12-25T10:00'))).toEqual(at('2026-12-29T09:00:00'))
+    // every other day, whatever the weekday
+    expect(nextCron('0 9 */2 * *', at('2026-12-25T10:00'))).toEqual(at('2026-12-27T09:00:00'))
+    // the 13th and no other day: a weekday field that starts with `*` adds no days of its own
+    expect(nextCron('0 0 13 * */1', at('2026-12-25T10:00'))).toEqual(at('2027-01-13T00:00:00'))
+    expect(nextCron('0 0 13 * 5', at('2026-12-25T10:00'))).toEqual(at('2027-01-01T00:00:00'))
+  })
+
   test('months and days of the week by name', () => {
     expect(nextCron('0 9 * * MON-FRI', at('2026-11-27T10:00'))).toEqual(at('2026-11-30T09:00:00'))
     expect(nextCron('0 0 1 jan *', at('2026-11-26T12:00'))).toEqual(at('2027-01-01T00:00:00'))
@@ -192,6 +202,52 @@ describe('cron expressions', () => {
     expect(nextCron('30 1 * * *', utc('2026-11-01T05:45:00'), 'America/New_York')).toEqual(
       utc('2026-11-02T06:30:00'),
     )
+  })
+
+  test('a job that goes by the clock runs through both readings of a repeated hour', () => {
+    const utc = (s: string) => new Date(`2026-11-01T${s}:00Z`)
+    /** Each time from `from`, until `until`. */
+    const times = (cron: string, from: Date, until: Date) => {
+      const out: string[] = []
+      for (let next = nextCron(cron, from, 'America/New_York'); next && next <= until;) {
+        out.push(next.toISOString().slice(11, 16))
+        next = nextCron(cron, next, 'America/New_York')
+      }
+      return out
+    }
+    // New York, 1 November 2026: 01:00 to 02:00 comes twice (05:00 to 06:00 UTC, then to 07:00)
+    expect(times('*/30 * * * *', utc('04:40'), utc('07:30'))).toEqual([
+      '05:00',
+      '05:30',
+      '06:00',
+      '06:30',
+      '07:00',
+      '07:30',
+    ])
+    expect(times('0 * * * *', utc('04:10'), utc('08:00'))).toEqual([
+      '05:00',
+      '06:00',
+      '07:00',
+      '08:00',
+    ])
+    // asked from inside the second reading, between two of its times
+    expect(nextCron('*/30 * * * *', utc('06:10'), 'America/New_York')).toEqual(utc('06:30'))
+    // a fixed time of day is one run: 01:15 the first time it comes, then the next day
+    expect(times('15 1 * * *', utc('04:10'), utc('09:00'))).toEqual(['05:15'])
+    expect(nextCron('15 1 * * *', utc('05:15'), 'America/New_York')).toEqual(
+      new Date('2026-11-02T06:15:00Z'),
+    )
+    // the same east of Greenwich: London, 25 October 2026, 01:00 to 02:00 is 00:00 to 02:00 UTC
+    const london = (cron: string, from: string) =>
+      nextCron(cron, new Date(`2026-10-${from}:00Z`), 'Europe/London')
+        ?.toISOString()
+        .slice(8, 16)
+    expect(london('30 1 * * *', '24T12:00')).toBe('25T00:30') // the first 01:30, not the second
+    expect(london('30 1 * * *', '25T00:30')).toBe('26T01:30')
+    expect(london('*/30 * * * *', '24T23:30')).toBe('25T00:00')
+    expect(london('*/30 * * * *', '25T00:30')).toBe('25T01:00')
+    expect(london('*/30 * * * *', '25T01:00')).toBe('25T01:30')
+    expect(london('*/30 * * * *', '25T01:30')).toBe('25T02:00')
   })
 
   test('an interval counts from when it was due, so a late start does not drift', () => {

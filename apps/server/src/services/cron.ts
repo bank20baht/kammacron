@@ -3,8 +3,13 @@ import { invalid } from './errors'
 /**
  * Five-field cron (`minute hour day-of-month month day-of-week`), in the server's local time.
  * Each field takes `*`, numbers, `a-b` ranges, `,` lists and `/n` steps; day-of-week is 0-7
- * (0 and 7 are Sunday), and months and days of the week also go by name (`JAN`, `MON-FRI`). As in Vixie cron, when both day fields are restricted a day matching
- * either one runs. `@hourly`, `@daily`, `@weekly`, `@monthly` and `@yearly` are short for theirs.
+ * (0 and 7 are Sunday), and months and days of the week also go by name (`JAN`, `MON-FRI`).
+ * `@hourly`, `@daily`, `@weekly`, `@monthly` and `@yearly` are short for theirs.
+ *
+ * The two day fields are read as Vixie cron reads them: when both are restricted, a day matching
+ * either one runs (`0 0 1 * 1`: the 1st, or a Monday). A field that starts with `*` is not a
+ * restriction of that kind, so with one (a stepped day of month with `MON-FRI`) both must match:
+ * the weekdays that are also every other day of the month, never a Sunday.
  */
 type Cron = {
   minute: Set<number>
@@ -12,8 +17,14 @@ type Cron = {
   dom: Set<number>
   month: Set<number>
   dow: Set<number>
+  /** The field is `*` alone: every day. */
   domAny: boolean
   dowAny: boolean
+  /** The field starts with `*` (alone or stepped): the other day field then narrows it, not widens. */
+  domStar: boolean
+  dowStar: boolean
+  /** `*` in its minute or hour: it goes by the clock, so it runs in an hour the clock repeats too. */
+  wild: boolean
 }
 
 const MACROS: Record<string, string> = {
@@ -98,6 +109,9 @@ export const parseCron = (expression: string): Cron => {
     dow,
     domAny: parts[2] === '*',
     dowAny: parts[4] === '*',
+    domStar: parts[2]?.startsWith('*') ?? false,
+    dowStar: parts[4]?.startsWith('*') ?? false,
+    wild: (parts[0]?.startsWith('*') ?? false) || (parts[1]?.startsWith('*') ?? false),
   }
 }
 
@@ -150,12 +164,20 @@ const zoneOffset = (instant: number, zone: string) => {
   return wall - Math.floor(instant / 1000) * 1000
 }
 
-const toWall = (at: Date, zone: string | null) =>
-  new Date(
-    at.getTime() + (zone ? zoneOffset(at.getTime(), zone) : -at.getTimezoneOffset() * 60_000),
-  )
+/** The same of the clock a job goes by: the zone it names, or the server's own. */
+const offsetAt = (instant: number, zone: string | null) =>
+  zone ? zoneOffset(instant, zone) : -new Date(instant).getTimezoneOffset() * 60_000
 
-/** The instant a wall clock reads this; a time a clock change skips is the one after the change. */
+const toWall = (at: Date, zone: string | null) =>
+  new Date(at.getTime() + offsetAt(at.getTime(), zone))
+
+const DAY = 86_400_000
+
+/**
+ * The instant a wall clock reads this. A time a clock change skips is the one after the change;
+ * a time it repeats is the first of the two, in every zone (and so is the server's own, by the
+ * rule `new Date(y, m, d, h, min)` follows).
+ */
 const fromWall = (wall: Date, zone: string | null) => {
   if (!zone)
     return new Date(
@@ -165,37 +187,34 @@ const fromWall = (wall: Date, zone: string | null) => {
       wall.getUTCHours(),
       wall.getUTCMinutes(),
     )
-  const before = zoneOffset(wall.getTime(), zone)
-  const first = wall.getTime() - before
-  const after = zoneOffset(first, zone)
-  if (after === before) return new Date(first)
-  const second = wall.getTime() - after
-  return new Date(zoneOffset(second, zone) === after ? second : Math.max(first, second))
+  // the clock is on one of these two near this reading: a day before it, and a day after
+  const instants = [-DAY, DAY].map(
+    (aside) => wall.getTime() - zoneOffset(wall.getTime() + aside, zone),
+  )
+  const reads = instants.filter((at) => at + zoneOffset(at, zone) === wall.getTime())
+  return new Date(reads.length > 0 ? Math.min(...reads) : Math.max(...instants))
 }
 
 const dayMatches = (c: Cron, d: Date) => {
   const byDom = c.dom.has(d.getUTCDate())
   const byDow = c.dow.has(d.getUTCDay())
-  if (c.domAny && c.dowAny) return true
-  if (c.domAny) return byDow
-  if (c.dowAny) return byDom
-  return byDom || byDow
+  return c.domStar || c.dowStar ? byDom && byDow : byDom || byDow
+}
+
+/** The wall-clock minute after this one, on the minute. */
+const minuteAfter = (wall: Date) => {
+  const next = new Date(wall)
+  next.setUTCSeconds(0, 0)
+  next.setUTCMinutes(next.getUTCMinutes() + 1)
+  return next
 }
 
 /**
- * The first minute after `from` (strictly) that the expression names, read in `zone` (the
- * server's own when null); null if none in 5 years.
+ * The first wall-clock minute from `start` to `limit` that the expression names and `take` turns
+ * into an instant (null from it: look further on); null if there is none.
  */
-export const nextCron = (
-  expression: string,
-  from: Date = new Date(),
-  zone: string | null = null,
-): Date | null => {
-  const c = parseCron(expression)
-  const at = toWall(from, zone)
-  at.setUTCSeconds(0, 0)
-  at.setUTCMinutes(at.getUTCMinutes() + 1)
-  const limit = at.getTime() + 5 * 366 * 86_400_000
+const walk = (c: Cron, start: Date, limit: number, take: (wall: Date) => Date | null) => {
+  const at = new Date(start)
   while (at.getTime() <= limit) {
     if (!c.month.has(at.getUTCMonth() + 1)) {
       at.setUTCMonth(at.getUTCMonth() + 1, 1)
@@ -208,13 +227,58 @@ export const nextCron = (
     } else if (!c.minute.has(at.getUTCMinutes())) {
       at.setUTCMinutes(at.getUTCMinutes() + 1, 0, 0)
     } else {
-      const found = fromWall(at, zone)
-      // the hour a clock change repeats: its second reading is not after `from` again
-      if (found.getTime() > from.getTime()) return found
+      const found = take(at)
+      if (found) return found
       at.setUTCMinutes(at.getUTCMinutes() + 1, 0, 0)
     }
   }
   return null
+}
+
+/**
+ * The first minute after `from` (strictly) that the expression names, read in `zone` (the
+ * server's own when null); null if none in 5 years.
+ *
+ * In the hour a clock change repeats, a job at a fixed time (`30 1 * * *`) runs once, at the first
+ * 01:30. A job with `*` in its minute or hour (every 30 minutes) goes by the clock and runs through
+ * both readings of the hour, so it is never 90 minutes between two runs.
+ */
+export const nextCron = (
+  expression: string,
+  from: Date = new Date(),
+  zone: string | null = null,
+): Date | null => {
+  const c = parseCron(expression)
+  const start = minuteAfter(toWall(from, zone))
+  const ahead = offsetAt(from.getTime(), zone)
+  const usual = walk(c, start, start.getTime() + 5 * 366 * 86_400_000, (wall) => {
+    const found = fromWall(wall, zone)
+    if (found.getTime() > from.getTime()) return found
+    // The repeated hour, and `from` is in its second reading: this minute's first reading is
+    // behind it. Its second is ahead, for a job that goes by the clock.
+    if (!c.wild) return null
+    const second = new Date(wall.getTime() - ahead)
+    return second.getTime() > from.getTime() && offsetAt(second.getTime(), zone) === ahead
+      ? second
+      : null
+  })
+  if (!c.wild || !usual) return usual
+  // The clock goes back between `from` and that time: the minutes it repeats read earlier than
+  // where the walk began, so it passed them by. Walk them on the clock as it reads after the change.
+  const after = offsetAt(usual.getTime(), zone)
+  if (after >= ahead) return usual
+  const repeated = walk(
+    c,
+    minuteAfter(new Date(from.getTime() + after)),
+    usual.getTime() + after,
+    (wall) => {
+      const found = new Date(wall.getTime() - after)
+      return found.getTime() > from.getTime() && offsetAt(found.getTime(), zone) === after
+        ? found
+        : null
+    },
+  )
+  return repeated && repeated < usual ? repeated : usual
 }
 
 /**

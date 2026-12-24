@@ -24,7 +24,7 @@ Open **Settings → Projects**, choose the project and select **Permissions**. I
 
 ## Always refused
 
-Commands that can lose work, whatever the project allows: force pushes (`--force`, `-f`, `--force-with-lease`, a `+` refspec), `git push --delete` and `--mirror`, `--no-verify` on push or commit, `git commit -n`, `git reset --hard`, `git clean`, `git filter-branch`, `git branch -D`, `git config`, `git remote` and `git -c`.
+Commands that can lose work, whatever the project allows: force pushes (`--force`, `-f`, `--force-with-lease`, a `+` refspec), deleting a remote branch (`git push --delete`, `-d`, a `:branch` refspec), `git push --mirror`, a program named on the command line (`--exec`, `--receive-pack`, `--upload-pack` on push, fetch or pull), `--no-verify` on any Git command, `git commit -n`, `git reset --hard`, `git clean`, `git filter-branch`, `git branch -D`, `git config`, `git remote` and `git -c`.
 
 Git rules match command text. kammacron does not verify push destinations, gate diffs or revert changes. Review changes before shipping.
 

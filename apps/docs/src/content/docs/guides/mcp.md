@@ -55,8 +55,8 @@ Moving a card from **To do** to **Doing** takes it. `move_card` refuses a card t
 - **Your own MCP client** takes any card in To do. To work on a finished card again, move it to To do first.
 - **You** can still move a card anywhere in the web app or with the CLI. If you put one in Doing and the project has a [`rule set doing`](/reference/cli/#webhooks-and-rules) job, that job's agent can take it.
 
-While the [project worker](/guides/worker/) is on, a card your client took goes back to To do if nobody edits it for 60 minutes (**Settings → Worker**). Set it to **Human** to keep it in Doing.
+A card your client took stays in Doing until someone moves it. While the [project worker](/guides/worker/) is on, a card with no run that nobody edits for 60 minutes (**Settings → Worker**) raises one alert that names it. Move it back to To do if nobody is on it. A **Human** card raises none.
 
 ## The worker's own tokens
 
-Each run gets its own `/mcp` token, which expires when the run ends. A worker round may write to the one card it works on. An agent cron job has no card and may write to the cards of its own project only. Only a person can end a review.
+Each run gets its own `/mcp` token, which expires when the run ends. A worker round may write to the one card it works on. An agent cron job has no card and may write to the cards of its own project only. Either kind creates cards in its own project only. Only a person can end a review.

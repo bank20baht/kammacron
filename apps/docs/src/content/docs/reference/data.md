@@ -25,6 +25,8 @@ Housekeeping runs once a day and removes what is past its length, set under **Se
 | Remove archived cards | 180 days | The card with its comments and attachments; its runs stay             |
 | Read alerts           | 30 days  | Alerts you have read                                                  |
 
-Days count from when a card reached done (moving it back stops the clock) or was archived. Unreferenced images go too.
+Days count from when a card reached done (moving it back stops the clock) or was archived. Unreferenced images go too. An archived card that was never finished stays while a card on the board still waits on it.
+
+Each kind is cleaned on its own. If one fails, the others still run, an alert says which one failed, and the calendar shows it as housekeeping's last result.
 
 Projects, cron jobs, playbooks and settings are never removed on their own. You remove them in the web app: a cron job's **Remove** (turning it off keeps it), and a project's **Settings → Advanced → Remove project**, which asks for its name and takes its cards, runs, cron jobs and log files with it. No MCP tool removes anything; an agent can archive a card.

@@ -44,7 +44,11 @@ Times follow the server clock unless you set **Time zone**, for example `Asia/Ba
 
 Enter minute, hour, day of month, month and day of week. Use `*`, numbers, ranges (`1-5`), lists (`2,4`), steps (`*/10`) or names (`JAN`, `MON-FRI`). Sunday is 0 or 7.
 
-Paste a whole expression or `@hourly`, `@daily`, `@weekly` or `@monthly`. Impossible dates are rejected. Skipped times run just after a clock change. Repeated hours run once.
+Paste a whole expression or `@hourly`, `@daily`, `@weekly` or `@monthly`. Impossible dates are rejected.
+
+- **Both day fields set** — The job runs on a day that matches either one: `0 9 13 * 5` is the 13th and every Friday. A field that starts with `*` (as `*/2`) does not count as set, so `0 9 */2 * 1` is Mondays on odd days of the month.
+- **Clocks going forward** — A skipped time runs just after the change.
+- **Clocks going back** — A job at a fixed time (`30 1 * * *`) runs once, the first time the clock reads it. A job with `*` in its minute or hour (`*/15 * * * *`) keeps running through the repeated hour.
 
 </details>
 
@@ -59,7 +63,9 @@ The calendar shows the next chosen minute, then later windows at their start. Sa
 
 ## Commands and URL checks
 
-Commands pass on exit code 0. A URL check sends a GET request and accepts status 200–399 unless you set **Status expected**.
+Commands pass on exit code 0. A URL check sends a GET request and accepts status 200–399 unless you set **Status expected**. A URL check needs no project folder.
+
+A command ends when its shell exits. Anything it left running in the background (`server &`) keeps running, and a line under the output says so. The timeout stops the shell, not what it started in the background.
 
 By default, the first failure opens a card with the output and sends a [notification](/guides/notifications/). Later failures update that card. When the job passes again, unclaimed cards move to **Done**. Set **Tags of that card** to `auto-pilot` to let agents take it.
 
@@ -113,7 +119,7 @@ Under **When**, choose **Before unused usage is lost** (`leftover`). Select the 
 
 ## Calendar
 
-Choose day, week or month and filter by project. Dashed marks show upcoming jobs, worker rounds and daily [cleanup](/reference/data/). Solid blocks open past runs. Check the table below for the next run, last result or reason a job is paused.
+Choose day, week or month and filter by project. Dashed marks show upcoming jobs, worker rounds and daily [cleanup](/reference/data/). Solid blocks open past runs. Check the table below for the next run, last result or reason a job is paused. A range with more than 1,000 runs shows the newest 1,000 and says so.
 
 ![Calendar filters, views, runs and schedule list](../../../assets/howto/3-calendar.png)
 

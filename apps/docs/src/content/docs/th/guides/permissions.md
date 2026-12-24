@@ -24,7 +24,7 @@ sticker: shield
 
 ## ปฏิเสธเสมอ
 
-คำสั่งที่ทำให้งานหายได้ ไม่ว่าโปรเจกต์จะอนุญาตอะไร: force push (`--force`, `-f`, `--force-with-lease`, refspec ที่ขึ้นต้นด้วย `+`), `git push --delete` และ `--mirror`, `--no-verify` ตอน push หรือ commit, `git commit -n`, `git reset --hard`, `git clean`, `git filter-branch`, `git branch -D`, `git config`, `git remote` และ `git -c`
+คำสั่งที่ทำให้งานหายได้ ไม่ว่าโปรเจกต์จะอนุญาตอะไร: force push (`--force`, `-f`, `--force-with-lease`, refspec ที่ขึ้นต้นด้วย `+`), การลบ branch บน remote (`git push --delete`, `-d`, refspec แบบ `:branch`), `git push --mirror`, การระบุโปรแกรมในคำสั่ง (`--exec`, `--receive-pack`, `--upload-pack` ตอน push, fetch หรือ pull), `--no-verify` กับคำสั่ง Git ใดก็ตาม, `git commit -n`, `git reset --hard`, `git clean`, `git filter-branch`, `git branch -D`, `git config`, `git remote` และ `git -c`
 
 กฎ Git ตรวจจากข้อความคำสั่งเท่านั้น ระบบไม่ตรวจปลายทางของ push หรือย้อนการแก้ไขให้ ควรตรวจผลก่อนเผยแพร่
 

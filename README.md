@@ -45,7 +45,7 @@ The weekly schedule skips creation while its previous card is open. Use `kammacr
 
 ## Documentation
 
-Everything else is at [kammacron.pages.dev](https://kammacron.pages.dev): the worker and playbooks, the CLI, remote access, where data is kept and for how long, and MCP. The design and its reasons: [`docs/spec.md`](docs/spec.md) (Thai). What the `@20baht/*` libraries lacked while building it: [`LIB_GAP.md`](LIB_GAP.md).
+Everything else is at [kammacron.pages.dev](https://kammacron.pages.dev): the worker and playbooks, the CLI, remote access, where data is kept and for how long, and MCP. How the design got here: [`docs/spec.md`](docs/spec.md) (Thai; its notes at the top say which parts are history by now). What the `@20baht/*` libraries lacked while building it: [`LIB_GAP.md`](LIB_GAP.md).
 
 ## Development
 

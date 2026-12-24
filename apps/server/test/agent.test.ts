@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -89,6 +89,39 @@ describe('Claude Code agents and the models on offer', () => {
       'user:mine',
       'plugin:tidy:sweep',
     ])
+  })
+
+  test('a file in an agents folder that cannot be read is skipped, the others are listed', async () => {
+    const agents = join(project, '.claude', 'agents')
+    await Bun.write(join(agents, 'rev.md'), agentFile('rev'))
+    // a folder named like an agent file, and a link whose target is gone
+    await mkdir(join(agents, 'notes.md'))
+    await symlink(join(project, 'moved-away.md'), join(agents, 'gone.md'))
+    expect((await claudeAgents(project)).map((a) => a.name)).toEqual(['rev'])
+  })
+
+  test("Codex's usage windows on the first of January: December's are still read", async () => {
+    const line = (at: string, used: number) =>
+      JSON.stringify({
+        timestamp: at,
+        type: 'event_msg',
+        payload: {
+          type: 'token_count',
+          rate_limits: {
+            primary: { used_percent: used, window_minutes: 300, resets_at: 1798765200 },
+          },
+        },
+      })
+    const sessions = join(home, 'codex', 'sessions')
+    await Bun.write(
+      join(sessions, '2026', '12', '31', 'rollout-eve.jsonl'),
+      `${line('2026-12-31T23:50:00.000Z', 40)}\n`,
+    )
+    // the year's first session has begun and said nothing of the limits yet
+    await Bun.write(join(sessions, '2027', '01', '01', 'rollout-first.jsonl'), '{"type":"other"}\n')
+    const limits = await codexLimits()
+    expect(limits.as_of).toBe('2026-12-31T23:50:00.000Z')
+    expect(limits.windows.map((w) => [w.key, w.used])).toEqual([['primary', 0.4]])
   })
 
   test("Codex's usage windows from its newest session file; none without one", async () => {

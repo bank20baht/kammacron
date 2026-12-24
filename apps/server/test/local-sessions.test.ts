@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -169,21 +169,83 @@ describe('the Claude Code sessions on this machine', () => {
       await claudeSession(sleeper(), { id, status })
     expect((await mine()).map((s) => s.id)).toEqual(['b', 'c', 'a'])
   })
+
+  test('a file that does not read (half written) or names no real pid is left out, the others stay', async () => {
+    const pid = sleeper()
+    await claudeSession(pid, { id: 'good', status: 'busy' })
+    const sessions = join(claude, 'sessions')
+    // caught while Claude Code was writing it
+    await writeFile(join(sessions, '11.json'), '{"pid": 11, "sessionId": "half", "sta')
+    await writeFile(join(sessions, '12.json'), '')
+    // `ps` takes whole numbers above 0: any of these in its list and it says nothing of the rest
+    for (const [name, bad] of [
+      ['13', 1.5],
+      ['14', -4],
+      ['15', 0],
+      ['16', '17'],
+    ] as const)
+      await writeFile(
+        join(sessions, `${name}.json`),
+        JSON.stringify({ pid: bad, sessionId: `bad-${name}`, status: 'busy' }),
+      )
+    // a number too large to be a pid here: `ps` refuses the whole list for it (macOS)
+    await writeFile(
+      join(sessions, '999999.json'),
+      JSON.stringify({ pid: 999_999, sessionId: 'far', status: 'busy', procStart: 'never' }),
+    )
+    expect((await mine()).map((s) => s.id)).toEqual(['good'])
+  })
+
+  test('reads `ps` the same in any locale: a start time is compared as words', async () => {
+    const pid = sleeper()
+    await claudeSession(pid, { id: 'fr', status: 'busy' })
+    const saved = process.env['LC_ALL']
+    // where this locale is installed, `ps` left to it writes "Jeu 24 déc" for "Thu Dec 24"
+    process.env['LC_ALL'] = 'fr_FR.UTF-8'
+    try {
+      expect((await mine()).map((s) => s.id)).toEqual(['fr'])
+    } finally {
+      if (saved === undefined) delete process.env['LC_ALL']
+      else process.env['LC_ALL'] = saved
+    }
+  })
+
+  test('a session whose file names no start time is listed, and Stop cannot end it', async () => {
+    const pid = sleeper()
+    await writeFile(
+      join(claude, 'sessions', `${String(pid)}.json`),
+      JSON.stringify({ pid, sessionId: 'old', cwd: '/work/demo', status: 'busy' }),
+    )
+    const [s] = await mine()
+    expect(s?.id).toBe('old')
+    expect(s?.pid).toBe(pid)
+    // the pid alone may be another program's by now: it is never signalled
+    expect(s?.stoppable).toBe(false)
+  })
 })
 
 describe('the Codex sessions on this machine', () => {
-  const rollout = async (id: string, lines: object[]) => {
-    const day = join(codex, 'sessions', '2026', '11', '28')
+  const rollout = async (id: string, lines: object[], date = '2026-11-28') => {
+    const day = join(codex, 'sessions', ...date.split('-'))
     await mkdir(day, { recursive: true })
     const head = {
       type: 'session_meta',
       payload: { id, cwd: '/work/codex', timestamp: new Date(minutesAgo(30)).toISOString() },
     }
-    await writeFile(
-      join(day, `rollout-${id}.jsonl`),
-      `${[head, ...lines].map((l) => JSON.stringify(l)).join('\n')}\n`,
-    )
+    const path = join(day, `rollout-${id}.jsonl`)
+    await writeFile(path, `${[head, ...lines].map((l) => JSON.stringify(l)).join('\n')}\n`)
+    return path
   }
+  const add = (path: string, lines: object[]) =>
+    appendFile(path, `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`)
+  /** What a tool printed: the bulk of a session file, a kilobyte a line. */
+  const output = (at: number, bytes = 1000) => ({
+    type: 'response_item',
+    timestamp: new Date(at).toISOString(),
+    payload: { type: 'custom_tool_call_output', output: 'x'.repeat(bytes) },
+  })
+  const outputs = (count: number, at: number) => Array.from({ length: count }, () => output(at))
+  const codexOnes = async () => (await mine()).filter((s) => s.agent === 'codex')
   const event = (at: number, payload: object) => ({
     type: 'event_msg',
     timestamp: new Date(at).toISOString(),
@@ -229,6 +291,107 @@ describe('the Codex sessions on this machine', () => {
     expect(s?.tokens_5m).toEqual({ input: 200, output: 150, cache_read: 800, cache_write: 0 })
     // the desktop app's threads have no process of their own to end
     expect(s?.stoppable).toBe(false)
+  })
+
+  test('a turn that has written more than the tail read at once is still going', async () => {
+    const began = minutesAgo(10)
+    // 1.4 MB since `task_started`, one line of it longer than a tail: the turn began three tails back
+    const path = await rollout('long', [
+      event(began, { type: 'task_started' }),
+      output(minutesAgo(9), 700_000),
+      ...outputs(700, minutesAgo(1)),
+    ])
+    const [s] = await codexOnes()
+    expect(s?.id).toBe('long')
+    expect(s?.status).toBe('working')
+    expect(s?.status_since).toBe(new Date(began).toISOString())
+
+    // read on from where it was left: what is added is counted, and the turn is open still
+    await add(path, [tokens(Date.now(), 100), ...outputs(50, Date.now())])
+    const [later] = await codexOnes()
+    expect(later?.status).toBe('working')
+    expect(later?.tokens_5m.output).toBe(150)
+
+    // and more than a tail added between two looks: the turn's beginning is found again
+    await add(path, outputs(700, Date.now()))
+    expect((await codexOnes())[0]?.status).toBe('working')
+
+    await add(path, [event(Date.now(), { type: 'task_complete' })])
+    expect(await codexOnes()).toEqual([])
+  })
+
+  test('a turn that ended before the tail is not going, however much was written after', async () => {
+    await rollout('ended', [
+      event(minutesAgo(10), { type: 'task_started' }),
+      event(minutesAgo(9), { type: 'task_complete' }),
+      ...outputs(700, minutesAgo(1)),
+    ])
+    expect(await codexOnes()).toEqual([])
+  })
+
+  test('on the first of January, a conversation begun in December is still on the list', async () => {
+    await rollout('december', [event(minutesAgo(3), { type: 'task_started' })], '2026-12-31')
+    await rollout(
+      'january',
+      [
+        event(minutesAgo(2), { type: 'task_started' }),
+        event(minutesAgo(1), { type: 'task_complete' }),
+      ],
+      '2027-01-01',
+    )
+    expect((await codexOnes()).map((s) => s.id)).toEqual(['december'])
+  })
+
+  test('a sign-in file that does not read leaves the list as it is, how it pays unknown', async () => {
+    await mkdir(codex, { recursive: true })
+    await writeFile(join(codex, 'auth.json'), '{"auth_mode": "chat')
+    await rollout('going', [event(minutesAgo(3), { type: 'task_started' })])
+    const [s] = await codexOnes()
+    expect(s?.id).toBe('going')
+    expect(s?.billing).toBe('unknown')
+  })
+
+  test('a file put where another was is read as the conversation it is now', async () => {
+    const path = await rollout('first', [event(minutesAgo(3), { type: 'task_started' })])
+    expect((await codexOnes()).map((s) => s.id)).toEqual(['first'])
+    await rm(path)
+    expect(await codexOnes()).toEqual([])
+    const again = {
+      type: 'session_meta',
+      payload: { id: 'second', cwd: '/work/codex', timestamp: new Date().toISOString() },
+    }
+    await writeFile(path, `${JSON.stringify(again)}\n`)
+    await add(path, [event(minutesAgo(1), { type: 'task_started' })])
+    expect((await codexOnes()).map((s) => s.id)).toEqual(['second'])
+  })
+
+  test('a codex process is listed, and can be ended, on a machine with no `lsof`', async () => {
+    // a process named codex: the list finds them by that name
+    const bin = join(root, 'bin')
+    await mkdir(bin, { recursive: true })
+    await symlink(process.execPath, join(bin, 'codex')).catch(() => undefined)
+    const proc = Bun.spawn([join(bin, 'codex'), '-e', 'setTimeout(() => {}, 60_000)'], {
+      cwd: root,
+      env: { PATH: process.env['PATH'] ?? '' },
+    })
+    children.push(proc)
+    await rollout('going', [event(minutesAgo(3), { type: 'task_started' })])
+    // a PATH with `ps` and nothing else: where a process works cannot be asked (off Linux)
+    const only = join(root, 'only-ps')
+    await mkdir(only, { recursive: true })
+    await symlink(Bun.which('ps') ?? '/bin/ps', join(only, 'ps')).catch(() => undefined)
+    const saved = process.env['PATH']
+    process.env['PATH'] = only
+    try {
+      const sessions = (await localSessions()).filter((s) => s.agent === 'codex')
+      // the conversation with a turn going is there, whether or not its process could be matched
+      expect(sessions.some((s) => s.id === 'going' && s.status === 'working')).toBe(true)
+      const own = sessions.find((s) => s.pid === proc.pid)
+      expect(own?.stoppable).toBe(true)
+      if (process.platform !== 'linux') expect(own).toMatchObject({ name: 'codex', cwd: '' })
+    } finally {
+      process.env['PATH'] = saved
+    }
   })
 })
 
@@ -285,6 +448,27 @@ describe('the routes', () => {
     )
     expect(all.stopped).toEqual(['working'])
     expect(await ids()).toEqual(['idle'])
+  })
+
+  test('refuses to stop a session whose file names no start time, and leaves its process', async () => {
+    const pid = sleeper()
+    await writeFile(
+      join(claude, 'sessions', `${String(pid)}.json`),
+      JSON.stringify({ pid, sessionId: 'old', cwd: '/work/demo', status: 'busy' }),
+    )
+    const response = await t.call('POST', '/api/local-sessions/stop', {
+      agent: 'claude',
+      id: 'old',
+    })
+    expect(response.status).toBe(409)
+    expect(((await response.json()) as { code: string }).code).toBe('NOT_STOPPABLE')
+    const all = await t.json<{ stopped: string[]; left: string[] }>(
+      'POST',
+      '/api/local-sessions/stop-working',
+    )
+    expect(all.left).toContain('old')
+    const left = await exec(['ps', '-o', 'pid=', '-p', String(pid)], { cwd: '/' })
+    expect(left.stdout.trim()).toBe(String(pid))
   })
 
   test('refuses a session that is not on the list: no pid of any other process is signalled', async () => {

@@ -1,4 +1,3 @@
-import { open, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -6,6 +5,7 @@ import { eq } from 'drizzle-orm'
 
 import type { Executor } from '../db'
 import { settings, type AgentQuota, type Leftover } from '../db/schema'
+import { recentSessions, record, tail } from './agent-files'
 
 /**
  * How much of each agent's usage limits is spent: Claude's from the `rate_limit_event` its
@@ -35,9 +35,6 @@ export type AgentLimits = {
 
 /** Claude's windows, by the names its `unifiedWindows` uses. */
 const CLAUDE_WINDOWS: Record<string, number> = { five_hour: 5 * 60, seven_day: 7 * 24 * 60 }
-
-const record = (v: unknown): Record<string, unknown> =>
-  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 
@@ -101,38 +98,6 @@ const findLimits = (v: unknown, depth = 0): unknown => {
   return null
 }
 
-/** The last bytes of a file: a session's newest lines are at its end. */
-export const tail = async (path: string, bytes = 512 * 1024) => {
-  const file = await open(path, 'r')
-  try {
-    const { size } = await file.stat()
-    const start = Math.max(0, size - bytes)
-    const buffer = Buffer.alloc(size - start)
-    await file.read(buffer, 0, buffer.length, start)
-    return buffer.toString('utf8')
-  } finally {
-    await file.close()
-  }
-}
-
-/** Folders' entries, newest name first (`sessions/YYYY/MM/DD`), or none when it is missing. */
-const newestFirst = async (dir: string) =>
-  (await readdir(dir).catch(() => [] as string[])).sort().reverse()
-
-/** The session files of the newest days, newest written first. */
-export const recentSessions = async (root: string) => {
-  const files: { path: string; mtime: number }[] = []
-  for (const year of (await newestFirst(root)).slice(0, 1))
-    for (const month of (await newestFirst(join(root, year))).slice(0, 2))
-      for (const day of (await newestFirst(join(root, year, month))).slice(0, 3))
-        for (const name of await newestFirst(join(root, year, month, day)))
-          if (name.endsWith('.jsonl')) {
-            const path = join(root, year, month, day, name)
-            files.push({ path, mtime: (await stat(path)).mtimeMs })
-          }
-  return files.sort((a, b) => b.mtime - a.mtime)
-}
-
 /** A session line's limits, when it holds `rate_limits` that read as windows. */
 const limitsOfLine = (line: string, fileTime: number): AgentLimits | null => {
   if (!line.includes('"rate_limits"')) return null
@@ -159,7 +124,9 @@ const limitsOfLine = (line: string, fileTime: number): AgentLimits | null => {
 export const codexLimits = async (): Promise<AgentLimits> => {
   const home = process.env['CODEX_HOME'] ?? join(homedir(), '.codex')
   for (const file of (await recentSessions(join(home, 'sessions'))).slice(0, 5)) {
-    for (const line of (await tail(file.path)).split('\n').reverse()) {
+    // one that went since it was listed says nothing: the next newest is asked
+    const text = await tail(file.path).catch(() => '')
+    for (const line of text.split('\n').reverse()) {
       const found = limitsOfLine(line, file.mtime)
       if (found) return found
     }

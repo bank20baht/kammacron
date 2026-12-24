@@ -2,6 +2,8 @@ import { readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import { readJson, record } from './agent-files'
+
 /**
  * What a project's cron job may run: which agent CLIs this machine has, the Claude Code agents
  * the project can call on (its own, the person's, and those of the plugins they turned on), and
@@ -35,17 +37,6 @@ export const CLAUDE_MODELS: AgentModel[] = [
 
 const claudeHome = () => process.env['CLAUDE_CONFIG_DIR'] ?? join(homedir(), '.claude')
 const codexHome = () => process.env['CODEX_HOME'] ?? join(homedir(), '.codex')
-
-const readJson = async (path: string): Promise<unknown> => {
-  try {
-    return (await Bun.file(path).json()) as unknown
-  } catch {
-    return null
-  }
-}
-
-const record = (v: unknown): Record<string, unknown> =>
-  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
 
 /** `tools:` as Claude Code writes it: a list, or names split by commas. */
 const toolList = (v: unknown): string[] | null => {
@@ -92,7 +83,12 @@ const agentsIn = async (dir: string, source: ClaudeAgent['source'], prefix = '')
   }
   const found: ClaudeAgent[] = []
   for (const file of files.filter((f) => f.endsWith('.md')).sort()) {
-    const agent = parseAgent(await Bun.file(join(dir, file)).text(), source, prefix)
+    // a folder named like one, a link to nothing, a file that may not be read: not an agent, and
+    // no reason to lose the others
+    const text = await Bun.file(join(dir, file))
+      .text()
+      .catch(() => '')
+    const agent = parseAgent(text, source, prefix)
     if (agent) found.push(agent)
   }
   return found

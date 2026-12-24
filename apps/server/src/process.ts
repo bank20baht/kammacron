@@ -13,10 +13,22 @@ const isAlive = (pid: number) => {
 }
 
 /**
+ * `ps`, read the same way wherever it is asked: in the C locale (`lstart` is written in the
+ * locale's own words, "Jeu 24 déc" in French, and a start time is compared as words), in UTC so
+ * that a change of time zone does not move it, and never waited on for long.
+ */
+export const ps = (args: readonly string[]) =>
+  exec(['ps', ...args], {
+    cwd: '/',
+    env: { PATH: process.env['PATH'], LC_ALL: 'C', TZ: 'UTC' },
+    timeoutMs: 5000,
+  })
+
+/**
  * When the process with this id began, in words only ever compared with themselves: a pid is handed
  * out again after a crash or a restart of the machine, and then belongs to another program. Linux:
  * the boot and the ticks since it, which setting the clock does not move. Elsewhere: what `ps`
- * says, in UTC so that a change of time zone does not either. Null where neither can tell.
+ * says. Null where neither can tell.
  */
 export const processStart = async (pid: number): Promise<string | null> => {
   if (process.platform === 'linux') {
@@ -28,11 +40,7 @@ export const processStart = async (pid: number): Promise<string | null> => {
     const ticks = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
     return boot && ticks ? `${boot.trim()} ${ticks}` : null
   }
-  const r = await exec(['ps', '-o', 'lstart=', '-p', String(pid)], {
-    cwd: '/',
-    env: { PATH: process.env['PATH'], LC_ALL: 'C', TZ: 'UTC' },
-    timeoutMs: 5000,
-  }).catch(() => null)
+  const r = await ps(['-o', 'lstart=', '-p', String(pid)]).catch(() => null)
   return r?.code === 0 ? r.stdout.trim() || null : null
 }
 

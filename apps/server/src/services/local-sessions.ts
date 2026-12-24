@@ -1,12 +1,21 @@
-import { readFile, readdir, stat } from 'node:fs/promises'
+import type { Stats } from 'node:fs'
+import { open, readdir, readlink, stat, type FileHandle } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { Effect } from 'effect'
 
+import { ps } from '../process'
 import { exec } from '../worker/git'
+import {
+  TAIL_BYTES,
+  firstLine,
+  linesBetween,
+  readJson,
+  recentSessions,
+  record,
+} from './agent-files'
 import { conflict, notFound } from './errors'
-import { recentSessions, tail } from './limits'
 
 /**
  * The Claude Code and Codex sessions open on this machine, whoever started them: a terminal, an
@@ -64,16 +73,42 @@ const CODEX_STALE_MS = 2 * HOUR
 const claudeHome = () => process.env['CLAUDE_CONFIG_DIR'] ?? join(homedir(), '.claude')
 const codexHome = () => process.env['CODEX_HOME'] ?? join(homedir(), '.codex')
 
-const record = (v: unknown): Record<string, unknown> =>
-  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
 const str = (v: unknown) => (typeof v === 'string' ? v : null)
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 const none = (): Tokens => ({ input: 0, output: 0, cache_read: 0, cache_write: 0 })
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString())
 
+/** A line of a session file as an object; null for one that does not read (cut short, not JSON). */
+const lineOf = (text: string | null): Record<string, unknown> | null => {
+  if (!text) return null
+  try {
+    return record(JSON.parse(text))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * One reading of the machine: its instant, the kammacron run a process belongs to (when it is one
+ * of kammacron's), and the files it looked at, so what is kept of the others can be let go.
+ */
+type Scan = { now: number; runOf: (pid: number) => number | null; read: Set<string> }
+
 // ---------------------------------------------------------------- processes
 
-type Proc = { pid: number; ppid: number; started: string; command: string; env: string }
+type Proc = { pid: number; ppid: number; started: string; env: string }
+
+const PROC_FIELDS = ['eww', '-o', 'pid=,ppid=,lstart=,command=', '-p']
+
+/**
+ * What `ps` says of these pids. One it will not take (a number too large for this system) makes
+ * it say nothing of the others either: then each is asked alone, and only that one is lost.
+ */
+const psRows = async (pids: readonly number[]): Promise<string> => {
+  const r = await ps([...PROC_FIELDS, pids.join(',')])
+  if (r.stderr.trim() === '' || pids.length < 2) return r.stdout
+  return (await Promise.all(pids.map((pid) => psRows([pid])))).join('\n')
+}
 
 /**
  * The processes asked for, in one `ps`: when each started (to tell a pid the OS gave to another
@@ -84,22 +119,17 @@ type Proc = { pid: number; ppid: number; started: string; command: string; env: 
 const processes = async (pids: readonly number[]): Promise<Map<number, Proc>> => {
   const out = new Map<number, Proc>()
   if (pids.length === 0) return out
-  const r = await exec(
-    ['ps', 'eww', '-o', 'pid=,ppid=,lstart=,command=', '-p', [...new Set(pids)].join(',')],
-    // in UTC, as Claude Code writes `procStart`
-    { cwd: '/', env: { ...process.env, TZ: 'UTC' } },
-  )
-  for (const line of r.stdout.split('\n')) {
+  for (const line of (await psRows([...new Set(pids)])).split('\n')) {
     // pid, ppid, then `lstart` (five words: Thu Nov 19 01:59:25 2026), then the command and its env
     const m = /^\s*(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*)$/.exec(line)
     if (!m) continue
-    const rest = m[4] ?? ''
-    const names = [...rest.matchAll(/(?:^|\s)([A-Z_][A-Z0-9_]*)=/g)].map((x) => x[1]).join(' ')
+    const names = [...(m[4] ?? '').matchAll(/(?:^|\s)([A-Z_][A-Z0-9_]*)=/g)]
+      .map((x) => x[1])
+      .join(' ')
     out.set(Number(m[1]), {
       pid: Number(m[1]),
       ppid: Number(m[2]),
       started: (m[3] ?? '').replace(/\s+/g, ' '),
-      command: rest,
       env: ` ${names} `,
     })
   }
@@ -118,42 +148,37 @@ const billingOf = (
   return 'subscription' as const
 }
 
-/** Whether the process the tool named is still that one: same pid, same start time. */
+/**
+ * Whether the process the tool named is still that one: same pid, same start time. A file that
+ * names no start time (an older Claude Code's) is taken at its word here, and its session is
+ * listed as one Stop cannot end: the pid may be another program's by now.
+ */
 const sameProcess = (proc: Proc | undefined, started: string | null) =>
   proc !== undefined && (started === null || proc.started === started.replace(/\s+/g, ' '))
 
 // ---------------------------------------------------------------- conversation tails
 
-type Turn = { at: number; tokens: Tokens }
+/** One answer's tokens; `id` is Claude's message id (a message written in parts repeats it). */
+type Turn = { at: number; id: string | null; tokens: Tokens }
 type Tail = { last: number | null; model: string | null; turns: Turn[]; open: number | null }
 
-/** Each file's reading, kept while its size and time stay: a page asks every few seconds. */
-const tails = new Map<string, { key: string; tail: Tail }>()
+/**
+ * How one tool's lines are read: `line` takes one into what the file said so far, and says
+ * whether it opened or closed a turn; `turns`: the tool marks its turns (Codex does).
+ */
+type Reader = { line: (out: Tail, line: Record<string, unknown>) => boolean; turns: boolean }
 
-const readTail = async (path: string, parse: (text: string) => Tail): Promise<Tail | null> => {
-  const info = await stat(path).catch(() => null)
-  if (!info) return null
-  const key = `${String(info.size)}:${String(info.mtimeMs)}`
-  const hit = tails.get(path)
-  if (hit?.key === key) return hit.tail
-  const parsed = parse(await tail(path).catch(() => ''))
-  parsed.last ??= info.mtimeMs
-  tails.set(path, { key, tail: parsed })
-  return parsed
-}
+/** A conversation file as far as it was read: `next` is where the read after this one goes on. */
+type Reading = { key: string; ino: number; next: number; aligned: boolean; tail: Tail }
 
-const lines = function* (text: string) {
-  // the first line of a tail may be cut: skip it unless the tail is the whole file
-  const all = text.split('\n')
-  for (const line of all.slice(text.startsWith('{') ? 0 : 1)) {
-    if (!line.trim()) continue
-    try {
-      yield record(JSON.parse(line))
-    } catch {
-      // a line still being written
-    }
-  }
-}
+/**
+ * Each file's reading, kept while the file is on the list: a page asks every few seconds, and
+ * only what was added since is read. That is also what keeps a long turn open: its `task_started`
+ * is megabytes before the file's end by the time it is done.
+ */
+const tails = new Map<string, Reading>()
+
+const emptyTail = (): Tail => ({ last: null, model: null, turns: [], open: null })
 
 const atOf = (line: Record<string, unknown>) => {
   const t = str(line['timestamp'])
@@ -162,30 +187,26 @@ const atOf = (line: Record<string, unknown>) => {
 }
 
 /** Claude's answers: one usage per message (a message written in parts repeats it). */
-const claudeTail = (text: string): Tail => {
-  const out: Tail = { last: null, model: null, turns: [], open: null }
-  const seen = new Set<string>()
-  for (const line of lines(text)) {
-    const at = atOf(line)
-    if (at !== null) out.last = Math.max(out.last ?? 0, at)
-    const message = record(line['message'])
-    const usage = record(message['usage'])
-    if (line['type'] !== 'assistant' || at === null || Object.keys(usage).length === 0) continue
-    out.model = str(message['model']) ?? out.model
-    const id = str(message['id']) ?? String(at)
-    if (seen.has(id)) continue
-    seen.add(id)
-    out.turns.push({
-      at,
-      tokens: {
-        input: num(usage['input_tokens']),
-        output: num(usage['output_tokens']),
-        cache_read: num(usage['cache_read_input_tokens']),
-        cache_write: num(usage['cache_creation_input_tokens']),
-      },
-    })
-  }
-  return out
+const claudeLine = (out: Tail, line: Record<string, unknown>) => {
+  const at = atOf(line)
+  if (at !== null) out.last = Math.max(out.last ?? 0, at)
+  const message = record(line['message'])
+  const usage = record(message['usage'])
+  if (line['type'] !== 'assistant' || at === null || Object.keys(usage).length === 0) return false
+  out.model = str(message['model']) ?? out.model
+  const id = str(message['id']) ?? String(at)
+  if (out.turns.some((turn) => turn.id === id)) return false
+  out.turns.push({
+    at,
+    id,
+    tokens: {
+      input: num(usage['input_tokens']),
+      output: num(usage['output_tokens']),
+      cache_read: num(usage['cache_read_input_tokens']),
+      cache_write: num(usage['cache_creation_input_tokens']),
+    },
+  })
+  return false
 }
 
 /** A `token_count` event's tokens of the last answer; null when it carries none. */
@@ -201,22 +222,112 @@ const codexTokens = (payload: Record<string, unknown>): Tokens | null => {
   }
 }
 
-/** Codex's turns: `task_started` opens one, `task_complete` or an abort closes it. */
-const codexTail = (text: string): Tail => {
-  const out: Tail = { last: null, model: null, turns: [], open: null }
-  for (const line of lines(text)) {
-    const at = atOf(line)
-    if (at !== null) out.last = Math.max(out.last ?? 0, at)
-    const payload = record(line['payload'])
-    const kind = str(payload['type'])
-    if (line['type'] === 'turn_context') out.model = str(payload['model']) ?? out.model
-    if (line['type'] !== 'event_msg' || at === null) continue
-    if (kind === 'task_started') out.open = at
-    if (kind === 'task_complete' || kind === 'turn_aborted') out.open = null
-    const tokens = kind === 'token_count' ? codexTokens(payload) : null
-    if (tokens) out.turns.push({ at, tokens })
+/**
+ * The turn a Codex line opens (its time, in ms) or closes (null): `task_started` opens one,
+ * `task_complete` or an abort closes it. Undefined for any other line.
+ */
+const turnOf = (line: Record<string, unknown>): number | null | undefined => {
+  const at = atOf(line)
+  if (line['type'] !== 'event_msg' || at === null) return undefined
+  const kind = str(record(line['payload'])['type'])
+  if (kind === 'task_started') return at
+  return kind === 'task_complete' || kind === 'turn_aborted' ? null : undefined
+}
+
+/** Codex's lines: its model, its turns, and the tokens of each answer. */
+const codexLine = (out: Tail, line: Record<string, unknown>) => {
+  const at = atOf(line)
+  if (at !== null) out.last = Math.max(out.last ?? 0, at)
+  const payload = record(line['payload'])
+  if (line['type'] === 'turn_context') out.model = str(payload['model']) ?? out.model
+  const turn = turnOf(line)
+  if (turn !== undefined) out.open = turn
+  const counted = line['type'] === 'event_msg' && payload['type'] === 'token_count'
+  const tokens = counted ? codexTokens(payload) : null
+  if (tokens && at !== null) out.turns.push({ at, id: null, tokens })
+  return turn !== undefined
+}
+
+const CLAUDE: Reader = { line: claudeLine, turns: false }
+const CODEX: Reader = { line: codexLine, turns: true }
+
+/** How far back a turn's beginning is looked for; one that began before that reads as not open. */
+const BACK_BYTES = 64 * 1024 * 1024
+
+const TURN_WORDS = /"(?:task_started|task_complete|turn_aborted)"/
+
+/**
+ * Whether a Codex turn was open at `end`, by the last line before it that opens or closes one:
+ * when it began (ms), or null when the last turn had ended. Read a tail's length at a time going
+ * back, since a turn that has written megabytes began that far before the file's end.
+ */
+const turnBefore = async (file: FileHandle, end: number): Promise<number | null> => {
+  let stop = end
+  while (stop > 0 && end - stop < BACK_BYTES) {
+    const start = Math.max(0, stop - TAIL_BYTES)
+    const part = await linesBetween(file, start, stop, start === 0)
+    for (const text of part.lines.reverse()) {
+      // most lines are a tool's output, megabytes of it: only one that names a turn is parsed
+      const turn = TURN_WORDS.test(text) ? turnOf(lineOf(text) ?? {}) : undefined
+      if (turn !== undefined) return turn
+    }
+    // on from where this part's first whole line began; a part with none is the middle of a line
+    stop = part.head !== null && part.head < stop ? part.head : start
   }
-  return out
+  return null
+}
+
+/**
+ * A file read on from where `kept` left it, or its tail read anew: when it is new here, is
+ * another file by now, was cut short, or grew by more than a tail since.
+ */
+const readOn = async (
+  path: string,
+  info: Stats,
+  key: string,
+  kept: Reading | undefined,
+  reader: Reader,
+): Promise<Reading> => {
+  const follows =
+    kept?.ino === info.ino && info.size >= kept.next && info.size - kept.next <= TAIL_BYTES
+  const on = follows ? kept : null
+  const start = on ? on.next : Math.max(0, info.size - TAIL_BYTES)
+  // a copy: a read that fails halfway leaves what was kept as it was, to be read on again
+  const tail = on ? { ...on.tail, turns: [...on.tail.turns] } : emptyTail()
+  const file = await open(path, 'r')
+  try {
+    const part = await linesBetween(file, start, info.size, on ? on.aligned : start === 0)
+    let turn = false
+    for (const text of part.lines) {
+      const line = lineOf(text)
+      if (line && reader.line(tail, line)) turn = true
+    }
+    // a turn longer than the tail began before it: where is looked for once, then carried
+    if (!on && reader.turns && !turn && start > 0)
+      tail.open = await turnBefore(file, part.head ?? start)
+    return { key, ino: info.ino, next: part.next, aligned: part.aligned, tail }
+  } finally {
+    await file.close()
+  }
+}
+
+const readTail = async (path: string, reader: Reader, scan: Scan): Promise<Tail | null> => {
+  scan.read.add(path)
+  const info = await stat(path).catch(() => null)
+  if (!info) return null
+  const key = `${String(info.size)}:${String(info.mtimeMs)}`
+  const kept = tails.get(path)
+  // one that went between the two reads is read again the next time
+  const reading =
+    kept?.key === key ? kept : await readOn(path, info, key, kept, reader).catch(() => null)
+  if (reading && reading !== kept) {
+    // the tokens of the last hour are all that is asked of them
+    reading.tail.turns = reading.tail.turns.filter((turn) => turn.at >= scan.now - HOUR)
+    tails.set(path, reading)
+  }
+  const tail = (reading ?? kept)?.tail ?? emptyTail()
+  // no line of it says when: the file's own time does
+  return tail.last === null ? { ...tail, last: info.mtimeMs } : tail
 }
 
 const sumSince = (turns: readonly Turn[], since: number): Tokens =>
@@ -250,10 +361,13 @@ const claudeEntries = async (home: string): Promise<ClaudeEntry[]> => {
   const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith('.json'))
   const out: ClaudeEntry[] = []
   for (const name of names) {
-    const d = record(JSON.parse(await readFile(join(dir, name), 'utf8').catch(() => 'null')))
-    const pid = num(d['pid'])
+    // Claude Code writes its file again at each change of status: one caught half written does
+    // not read, and is left out this once while the others stay
+    const d = record(await readJson(join(dir, name)))
+    const pid = d['pid']
     const sessionId = str(d['sessionId'])
-    if (!pid || !sessionId) continue
+    // the pids go to `ps` in one list, which takes whole numbers above 0 and nothing else
+    if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0 || !sessionId) continue
     out.push({
       pid,
       sessionId,
@@ -281,7 +395,7 @@ const transcripts = async (home: string): Promise<Map<string, string>> => {
 
 const CLAUDE_STATUS: Record<string, SessionStatus> = { busy: 'working', shell: 'shell' }
 
-const claudeSessions = async (now: number, runOf: (pid: number) => number | null) => {
+const claudeSessions = async (scan: Scan) => {
   const home = claudeHome()
   const entries = await claudeEntries(home)
   const procs = await processes(entries.map((e) => e.pid))
@@ -292,7 +406,7 @@ const claudeSessions = async (now: number, runOf: (pid: number) => number | null
     // a file left behind by a process that is gone (or whose pid now belongs to another program)
     if (!sameProcess(proc, e.procStart)) continue
     const path = files.get(e.sessionId)
-    const t = path ? await readTail(path, claudeTail) : null
+    const t = path ? await readTail(path, CLAUDE, scan) : null
     const status = CLAUDE_STATUS[e.status] ?? 'idle'
     const last = t?.last ?? null
     const busySince = Math.max(last ?? 0, e.statusUpdatedAt ?? 0)
@@ -312,11 +426,12 @@ const claudeSessions = async (now: number, runOf: (pid: number) => number | null
         ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
         ['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'],
       ),
-      tokens_5m: sumSince(t?.turns ?? [], now - FIVE_MIN),
-      tokens_1h: sumSince(t?.turns ?? [], now - HOUR),
-      quiet: status !== 'idle' && busySince > 0 && now - busySince > QUIET_MS,
-      run_id: runOf(e.pid),
-      stoppable: true,
+      tokens_5m: sumSince(t?.turns ?? [], scan.now - FIVE_MIN),
+      tokens_1h: sumSince(t?.turns ?? [], scan.now - HOUR),
+      quiet: status !== 'idle' && busySince > 0 && scan.now - busySince > QUIET_MS,
+      run_id: scan.runOf(e.pid),
+      // only a process known by its start time is signalled: the pid alone may be another's
+      stoppable: e.procStart !== null,
     })
   }
   return out
@@ -324,31 +439,44 @@ const claudeSessions = async (now: number, runOf: (pid: number) => number | null
 
 // ---------------------------------------------------------------- Codex
 
-/** Codex processes of their own (the terminal's `codex`, `codex exec`), not the app's server. */
+const LSOF_TIMEOUT_MS = 5000
+
+/**
+ * The directory a process works in: `/proc` says on Linux, `lsof` elsewhere. Null when neither
+ * does (a machine without `lsof`, or one that does not answer in time): the process is listed
+ * still, only not matched to its conversation.
+ */
+const cwdOf = async (pid: number): Promise<string | null> => {
+  if (process.platform === 'linux') return readlink(`/proc/${String(pid)}/cwd`).catch(() => null)
+  const r = await exec(['lsof', '-a', '-p', String(pid), '-d', 'cwd', '-Fn'], {
+    cwd: '/',
+    timeoutMs: LSOF_TIMEOUT_MS,
+  }).catch(() => null)
+  return (r && /^n(.+)$/m.exec(r.stdout)?.[1]) ?? null
+}
+
+/**
+ * Codex processes of their own (the terminal's `codex`, `codex exec`), not the app's server, each
+ * with the directory it works in.
+ */
 const codexProcesses = async () => {
-  const r = await exec(['ps', '-Ao', 'pid=,command='], { cwd: '/' })
+  // no answer from `ps`: no process is known, and a conversation with a turn going is listed still
+  const r = await ps(['-Ao', 'pid=,command=']).catch(() => null)
   const pids: number[] = []
-  for (const line of r.stdout.split('\n')) {
+  for (const line of (r?.stdout ?? '').split('\n')) {
     const m = /^\s*(\d+)\s+(\S+)(.*)$/.exec(line)
     if (!m) continue
     const bin = m[2] ?? ''
     if (!/(^|\/)codex$/.test(bin) || /\bapp-server\b/.test(m[3] ?? '')) continue
     pids.push(Number(m[1]))
   }
-  const cwds = new Map<number, string>()
-  for (const pid of pids) {
-    const lsof = await exec(['lsof', '-a', '-p', String(pid), '-d', 'cwd', '-Fn'], { cwd: '/' })
-    const cwd = /^n(.+)$/m.exec(lsof.stdout)?.[1]
-    if (cwd) cwds.set(pid, cwd)
-  }
-  return cwds
+  // asked together: one that does not answer costs its own wait, not one for each
+  return new Map(await Promise.all(pids.map(async (pid) => [pid, await cwdOf(pid)] as const)))
 }
 
 /** How Codex is signed in: `auth.json`'s mode (a ChatGPT plan, or an API key). */
 const codexSignIn = async (home: string): Promise<Billing> => {
-  const auth = record(
-    JSON.parse(await readFile(join(home, 'auth.json'), 'utf8').catch(() => 'null')),
-  )
+  const auth = record(await readJson(join(home, 'auth.json')))
   const mode = str(auth['auth_mode'])
   if (mode === 'chatgpt') return 'subscription'
   if (mode === 'apikey' || str(auth['OPENAI_API_KEY'])) return 'api'
@@ -361,35 +489,44 @@ type CodexContext = {
   claimed: Set<number>
   procs: Map<number, Proc>
   signIn: Billing
-  runOf: (pid: number) => number | null
 }
 
+type CodexMeta = { id: string; cwd: string; startedAt: string | null }
+
+/** Each Codex file's first line, kept: it is written when the conversation begins, and not again. */
+const metas = new Map<string, CodexMeta>()
+
 /** The first line of a Codex session file: which conversation, where, and from what. */
-const codexMeta = async (path: string) => {
-  const first = (await readFile(path, 'utf8').catch(() => '')).split('\n', 1)[0]
-  const head = record(JSON.parse(first ?? 'null'))
+const codexMeta = async (path: string, scan: Scan): Promise<CodexMeta | null> => {
+  scan.read.add(path)
+  const kept = metas.get(path)
+  if (kept) return kept
+  // the first line only: the file after it is megabytes, and this is asked every few seconds
+  const head = lineOf(await firstLine(path).catch(() => null)) ?? {}
   const meta = record(head['payload'])
   const id = str(meta['id'])
   const cwd = str(meta['cwd'])
   if (head['type'] !== 'session_meta' || !id || !cwd) return null
-  return { id, cwd, startedAt: str(meta['timestamp']) }
+  const found = { id, cwd, startedAt: str(meta['timestamp']) }
+  metas.set(path, found)
+  return found
 }
 
 /** One Codex conversation, when it has a process of its own or a turn going; null otherwise. */
 const codexSession = async (
   path: string,
-  now: number,
+  scan: Scan,
   c: CodexContext,
 ): Promise<LocalSession | null> => {
-  const meta = await codexMeta(path).catch(() => null)
-  const t = meta ? await readTail(path, codexTail) : null
+  const meta = await codexMeta(path, scan)
+  const t = meta ? await readTail(path, CODEX, scan) : null
   if (!meta || !t) return null
   // the newest conversation in a folder belongs to the one codex process working there, if one is
   const pids = (c.byCwd.get(meta.cwd) ?? []).filter((p) => !c.claimed.has(p))
   const pid = pids.length === 1 ? (pids[0] ?? null) : null
   if (pid !== null) c.claimed.add(pid)
   const last = t.last
-  const open = t.open !== null && now - (last ?? 0) < CODEX_STALE_MS
+  const open = t.open !== null && scan.now - (last ?? 0) < CODEX_STALE_MS
   if (pid === null && !open) return null
   const proc = pid === null ? undefined : c.procs.get(pid)
   const keyed = billingOf(proc, ['OPENAI_API_KEY', 'CODEX_API_KEY'], []) === 'api'
@@ -405,47 +542,55 @@ const codexSession = async (
     last_activity_at: iso(last),
     model: t.model,
     billing: keyed ? 'api' : c.signIn,
-    tokens_5m: sumSince(t.turns, now - FIVE_MIN),
-    tokens_1h: sumSince(t.turns, now - HOUR),
-    quiet: open && last !== null && now - last > QUIET_MS,
-    run_id: pid === null ? null : c.runOf(pid),
+    tokens_5m: sumSince(t.turns, scan.now - FIVE_MIN),
+    tokens_1h: sumSince(t.turns, scan.now - HOUR),
+    quiet: open && last !== null && scan.now - last > QUIET_MS,
+    run_id: pid === null ? null : scan.runOf(pid),
     stoppable: pid !== null,
   }
 }
 
-const codexSessions = async (now: number, runOf: (pid: number) => number | null) => {
+const codexSessions = async (scan: Scan) => {
   const home = codexHome()
   const files = (await recentSessions(join(home, 'sessions'))).filter(
-    (f) => now - f.mtime < 24 * HOUR,
+    (f) => scan.now - f.mtime < 24 * HOUR,
   )
+  const running = await codexProcesses()
   const byCwd = new Map<string, number[]>()
-  for (const [pid, cwd] of await codexProcesses()) byCwd.set(cwd, [...(byCwd.get(cwd) ?? []), pid])
-  const procs = await processes([...byCwd.values()].flat())
+  for (const [pid, cwd] of running)
+    if (cwd !== null) byCwd.set(cwd, [...(byCwd.get(cwd) ?? []), pid])
+  const procs = await processes([...running.keys()])
   const signIn = await codexSignIn(home)
   const out: LocalSession[] = []
   const claimed = new Set<number>()
   for (const file of files) {
-    const found = await codexSession(file.path, now, { byCwd, claimed, procs, signIn, runOf })
+    const found = await codexSession(file.path, scan, { byCwd, claimed, procs, signIn })
     if (found) out.push(found)
   }
-  // a codex open with no conversation of the last day: idle, and still its own process to end
-  for (const [cwd, pids] of byCwd)
-    for (const pid of pids.filter((p) => !claimed.has(p)))
-      out.push(codexProcessOnly(pid, cwd, signIn, runOf(pid)))
+  // a codex open with no conversation of the last day, or whose directory could not be told:
+  // idle, and still its own process to end
+  for (const [pid, cwd] of running)
+    if (!claimed.has(pid)) out.push(codexProcessOnly(pid, cwd, signIn, scan.runOf(pid)))
   return out
+}
+
+/** The folder a process works in, by its last name; `codex` when that could not be told. */
+const folderName = (cwd: string | null) => {
+  const last = cwd?.split('/').pop()
+  return last === undefined || last === '' ? 'codex' : last
 }
 
 const codexProcessOnly = (
   pid: number,
-  cwd: string,
+  cwd: string | null,
   billing: Billing,
   runId: number | null,
 ): LocalSession => ({
   agent: 'codex',
   id: `process-${String(pid)}`,
   pid,
-  name: cwd.split('/').pop() ?? cwd,
-  cwd,
+  name: folderName(cwd),
+  cwd: cwd ?? '',
   status: 'idle',
   status_since: null,
   started_at: null,
@@ -463,23 +608,41 @@ const codexProcessOnly = (
 
 const ORDER: Record<SessionStatus, number> = { working: 0, shell: 1, idle: 2 }
 
-/**
- * Every Claude Code and Codex session open on this machine, working ones first. `runOf` names the
- * kammacron run a process belongs to, when it is one of kammacron's.
- */
-export const localSessions = async (
-  runOf: (pid: number) => number | null = () => null,
-): Promise<LocalSession[]> => {
-  const now = Date.now()
+/** What is kept of files the reading did not look at (gone, or no longer listed) is let go. */
+const forget = (kept: Map<string, unknown>, read: ReadonlySet<string>) => {
+  for (const path of kept.keys()) if (!read.has(path)) kept.delete(path)
+}
+
+const readMachine = async (runOf: (pid: number) => number | null): Promise<LocalSession[]> => {
+  const scan: Scan = { now: Date.now(), runOf, read: new Set() }
   const [claude, codex] = await Promise.all([
-    claudeSessions(now, runOf).catch(() => []),
-    codexSessions(now, runOf).catch(() => []),
+    claudeSessions(scan).catch(() => []),
+    codexSessions(scan).catch(() => []),
   ])
+  forget(tails, scan.read)
+  forget(metas, scan.read)
   return [...claude, ...codex].sort(
     (a, b) =>
       ORDER[a.status] - ORDER[b.status] ||
       (b.last_activity_at ?? '').localeCompare(a.last_activity_at ?? ''),
   )
+}
+
+let reading: Promise<LocalSession[]> | null = null
+
+/**
+ * Every Claude Code and Codex session open on this machine, working ones first. `runOf` names the
+ * kammacron run a process belongs to, when it is one of kammacron's. One reading at a time: a
+ * page asks every few seconds whether the last has answered or not, and what is kept of each file
+ * is read on by one of them only; whoever asks meanwhile gets the reading that is going.
+ */
+export const localSessions = (
+  runOf: (pid: number) => number | null = () => null,
+): Promise<LocalSession[]> => {
+  reading ??= readMachine(runOf).finally(() => {
+    reading = null
+  })
+  return reading
 }
 
 /**
@@ -492,9 +655,11 @@ const alive = async (pid: number) => {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EPERM') return false
   }
-  const ps = await exec(['ps', '-o', 'stat=', '-p', String(pid)], { cwd: '/' })
-  const stat = ps.stdout.trim()
-  return stat !== '' && !stat.startsWith('Z')
+  const r = await ps(['-o', 'stat=', '-p', String(pid)]).catch(() => null)
+  // `ps` answers 1 for a pid that is gone; when it did not answer at all, nothing says it is
+  if (!r || (r.code !== 0 && r.code !== 1)) return true
+  const state = r.stdout.trim()
+  return state !== '' && !state.startsWith('Z')
 }
 
 /**
@@ -529,7 +694,10 @@ export const localSessionService = {
       const session = sessions.find((s) => s.agent === target.agent && s.id === target.id)
       if (!session) return yield* notFound('session', target.id)
       if (!session.stoppable && session.run_id === null)
-        return yield* conflict('NOT_STOPPABLE', 'this session has no process of its own to end')
+        return yield* conflict(
+          'NOT_STOPPABLE',
+          'this session has no process that is surely its own to end',
+        )
       return { stopped: yield* Effect.promise(() => stopSession(session, stopRun)) }
     }),
   stopWorking: (runOf: (pid: number) => number | null, stopRun: (id: number) => boolean) =>

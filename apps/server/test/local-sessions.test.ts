@@ -1,3 +1,4 @@
+import { runService } from '../src/effect/run'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -6,7 +7,6 @@ import { join } from 'node:path'
 import { localSessions, stopProcess } from '../src/services/local-sessions'
 import { exec } from '../src/worker/git'
 import { must, testApp, type TestApp } from './helpers'
-import { dual } from '../src/effect/bridge'
 
 // Claude Code's and Codex's files, written as they write them, in folders of the test's own: the
 // machine's real sessions are never read here, and never stopped.
@@ -50,7 +50,7 @@ const sleeper = (env: Record<string, string> = {}) => {
 /** When the process started, in UTC, as Claude Code writes `procStart`. */
 const procStart = async (pid: number) =>
   (
-    await dual(
+    await runService(
       exec(['ps', '-o', 'lstart=', '-p', String(pid)], {
         cwd: '/',
         env: { ...process.env, TZ: 'UTC' },
@@ -100,9 +100,18 @@ const answer = (id: string, at: number, output: number) =>
 const transcript = (id: string, lines: string[]) =>
   writeFile(join(claude, 'projects', '-work-demo', `${id}.jsonl`), `${lines.join('\n')}\n`)
 
-const mine = async () => (await dual(localSessions())).filter((s) => !s.id.startsWith('process-'))
+const mine = async () =>
+  (await runService(localSessions())).filter((s) => !s.id.startsWith('process-'))
 
 describe('the Claude Code sessions on this machine', () => {
+  test('an out-of-range timestamp leaves the other sessions visible', async () => {
+    await claudeSession(sleeper(), { id: 'bad-date', status: 'busy', since: 1e30 })
+    await claudeSession(sleeper(), { id: 'normal', status: 'idle' })
+    const sessions = await mine()
+    expect(sessions.find((s) => s.id === 'bad-date')?.status_since).toBeNull()
+    expect(sessions.find((s) => s.id === 'normal')?.status_since).toBeString()
+  })
+
   test('a working session: its status, model, and the tokens of the last 5 minutes and hour', async () => {
     const pid = sleeper()
     await claudeSession(pid, { id: 'aaa', status: 'busy' })
@@ -386,7 +395,7 @@ describe('the Codex sessions on this machine', () => {
     const saved = process.env['PATH']
     process.env['PATH'] = only
     try {
-      const sessions = (await dual(localSessions())).filter((s) => s.agent === 'codex')
+      const sessions = (await runService(localSessions())).filter((s) => s.agent === 'codex')
       // the conversation with a turn going is there, whether or not its process could be matched
       expect(sessions.some((s) => s.id === 'going' && s.status === 'working')).toBe(true)
       const own = sessions.find((s) => s.pid === proc.pid)
@@ -406,13 +415,13 @@ describe('stopping a session', () => {
     const first = await parent.stdout.getReader().read()
     const child = Number(new TextDecoder().decode(first.value).trim())
     expect(child).toBeGreaterThan(0)
-    expect(await dual(stopProcess(child))).toBe(true)
+    expect(await runService(stopProcess(child))).toBe(true)
   })
 
   test('ends the process, and says so', async () => {
     const pid = sleeper()
-    expect(await dual(stopProcess(pid))).toBe(true)
-    const left = await dual(exec(['ps', '-o', 'pid=', '-p', String(pid)], { cwd: '/' }))
+    expect(await runService(stopProcess(pid))).toBe(true)
+    const left = await runService(exec(['ps', '-o', 'pid=', '-p', String(pid)], { cwd: '/' }))
     expect(left.stdout.trim()).toBe('')
   })
 })
@@ -470,7 +479,7 @@ describe('the routes', () => {
       '/api/local-sessions/stop-working',
     )
     expect(all.left).toContain('old')
-    const left = await dual(exec(['ps', '-o', 'pid=', '-p', String(pid)], { cwd: '/' }))
+    const left = await runService(exec(['ps', '-o', 'pid=', '-p', String(pid)], { cwd: '/' }))
     expect(left.stdout.trim()).toBe(String(pid))
   })
 

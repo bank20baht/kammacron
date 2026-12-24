@@ -5,9 +5,18 @@ import type { AppContext } from '../context'
 import { scheduleFields } from './schedule-schema'
 import { syncConfig } from '../services/config'
 import { runService } from '../effect/run'
-import { scheduleService } from '../services/schedules'
+import {
+  createSchedule,
+  deleteSchedule,
+  getSchedule,
+  listAgentOptions,
+  listScheduleRuns,
+  listSchedules,
+  runScheduleNow,
+  stopSchedule,
+  updateSchedule,
+} from '../services/schedules'
 import { idParams, whole } from './params'
-import { dual } from '../effect/bridge'
 
 const Id = idParams()
 
@@ -17,7 +26,8 @@ export const scheduleRoutes = (ctx: AppContext) =>
     .use(liveMacro(ctx.live))
     .post(
       '/projects/:id/config',
-      ({ params, body }) => dual(syncConfig(ctx.db, Number(params.id), body.config, body.apply)),
+      ({ params, body }) =>
+        runService(syncConfig(ctx.db, Number(params.id), body.config, body.apply)),
       {
         params: Id,
         body: t.Object({ config: t.Unknown(), apply: t.Boolean() }),
@@ -25,7 +35,7 @@ export const scheduleRoutes = (ctx: AppContext) =>
     )
     .get(
       '/projects/:id/agents',
-      ({ params }) => runService(scheduleService.agents(ctx, Number(params.id))),
+      ({ params }) => runService(listAgentOptions(ctx, Number(params.id))),
       {
         params: Id,
         detail: {
@@ -37,7 +47,7 @@ export const scheduleRoutes = (ctx: AppContext) =>
     )
     .get(
       '/projects/:id/schedules',
-      ({ params }) => runService(scheduleService.list(ctx.db, Number(params.id))),
+      ({ params }) => runService(listSchedules(ctx.db, Number(params.id))),
       {
         params: Id,
         live: liveRoute(ctx.live, { topics: () => ['schedules'], key: 'id' }),
@@ -49,7 +59,7 @@ export const scheduleRoutes = (ctx: AppContext) =>
     )
     .post(
       '/projects/:id/schedules',
-      ({ params, body }) => runService(scheduleService.create(ctx.db, Number(params.id), body)),
+      ({ params, body }) => runService(createSchedule(ctx.db, Number(params.id), body)),
       {
         params: Id,
         body: t.Composite([
@@ -62,14 +72,12 @@ export const scheduleRoutes = (ctx: AppContext) =>
         },
       },
     )
-    .get(
-      '/schedules/:id',
-      ({ params }) => runService(scheduleService.get(ctx.db, Number(params.id))),
-      { params: Id },
-    )
+    .get('/schedules/:id', ({ params }) => runService(getSchedule(ctx.db, Number(params.id))), {
+      params: Id,
+    })
     .patch(
       '/schedules/:id',
-      ({ params, body }) => runService(scheduleService.update(ctx.db, Number(params.id), body)),
+      ({ params, body }) => runService(updateSchedule(ctx.db, Number(params.id), body)),
       {
         params: Id,
         body: t.Partial(t.Object(scheduleFields)),
@@ -79,7 +87,7 @@ export const scheduleRoutes = (ctx: AppContext) =>
     .get(
       '/schedules/:id/runs',
       ({ params, query }) =>
-        runService(scheduleService.runs(ctx.db, Number(params.id), query.limit ?? 50)),
+        runService(listScheduleRuns(ctx.db, Number(params.id), query.limit ?? 50)),
       {
         params: Id,
         query: t.Object({ limit: t.Optional(whole({ minimum: 1, maximum: 500 })) }),
@@ -98,27 +106,23 @@ export const scheduleRoutes = (ctx: AppContext) =>
     // a person's to do: neither is an MCP tool
     .post(
       '/schedules/:id/run-now',
-      ({ params }) => runService(scheduleService.runNow(ctx, Number(params.id))),
+      ({ params }) => runService(runScheduleNow(ctx, Number(params.id))),
       {
         params: Id,
         detail: { operationId: 'run_schedule_now', summary: 'Run this cron job now' },
       },
     )
-    .post(
-      '/schedules/:id/stop',
-      ({ params }) => runService(scheduleService.stop(ctx, Number(params.id))),
-      {
-        params: Id,
-        detail: {
-          operationId: 'stop_schedule',
-          summary: 'Stop a command or URL check that is going now',
-        },
+    .post('/schedules/:id/stop', ({ params }) => runService(stopSchedule(ctx, Number(params.id))), {
+      params: Id,
+      detail: {
+        operationId: 'stop_schedule',
+        summary: 'Stop a command or URL check that is going now',
       },
-    )
+    })
     // a person's to do, never an agent's: not an MCP tool
     .delete(
       '/schedules/:id',
-      ({ params }) => runService(scheduleService.remove(ctx.db, Number(params.id))),
+      ({ params }) => runService(deleteSchedule(ctx.db, Number(params.id))),
       {
         params: Id,
         detail: {

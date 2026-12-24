@@ -1,10 +1,10 @@
+import { Effect } from 'effect'
 import { AGENTS, OVERLAPS, BACKOFF, MISSED, DUPLICATES } from '../db/schema'
 import { knownTimezone, nextCron, parseCron } from '../services/cron'
 import { choice, numberOf, projectOf, type Context } from './context'
 import { usage, CliError } from './errors'
 import { clean, print, table } from './output'
 import type { Args } from './args'
-import { dual } from '../effect/bridge'
 
 const minutes = (s: string) => {
   const match = /^(\d+)(m|h|d)?$/.exec(s)
@@ -120,7 +120,7 @@ const fields = (v: Args['values']) => {
 }
 const schedule = 'schedules/:id'
 const projectSchedules = 'projects/:id/schedules'
-const save = async (ctx: Context) => {
+const save = Effect.fn('cron.save')(function* (ctx: Context) {
   const {
     key,
     request,
@@ -136,24 +136,22 @@ const save = async (ctx: Context) => {
   )
     return usage('Specify a job type')
   if (!Object.keys(patch).length) return usage('Specify a change')
-  const id = adding ? (await dual(projectOf(ctx))).id : numberOf(first)
+  const id = adding ? (yield* projectOf(ctx)).id : numberOf(first)
   if (v['dry-run']) {
     print(v, { id, ...patch, ...(adding ? { name: first } : {}) })
     return
   }
   const job = adding
-    ? await dual(request('post', projectSchedules, { id, body: { ...patch, name: first } }))
-    : await dual(request('patch', schedule, { id, body: patch }))
+    ? yield* request('post', projectSchedules, { id, body: { ...patch, name: first } })
+    : yield* request('patch', schedule, { id, body: patch })
   print(v, job, clean('#' + String(job.id) + ' ' + job.name), job.id)
-}
+})
 
-export const cron = async (ctx: Context) => {
+export const cron = Effect.fn('cron.cron')(function* (ctx: Context) {
   const { key, request, values: v } = ctx
-  if (key === 'cron add' || key === 'cron edit') return save(ctx)
+  if (key === 'cron add' || key === 'cron edit') return yield* save(ctx)
   if (key === 'cron list') {
-    const rows = await dual(
-      request('get', projectSchedules, { id: (await dual(projectOf(ctx))).id }),
-    )
+    const rows = yield* request('get', projectSchedules, { id: (yield* projectOf(ctx)).id })
     print(
       v,
       rows,
@@ -173,11 +171,11 @@ export const cron = async (ctx: Context) => {
   }
   const id = numberOf(ctx.args[0])
   if (key === 'cron show') {
-    print(v, await dual(request('get', schedule, { id })), undefined, id)
+    print(v, yield* request('get', schedule, { id }), undefined, id)
     return
   }
-  if (key === 'cron run') await dual(request('post', 'schedules/:id/run-now', { id }))
-  else if (key === 'cron stop') await dual(request('post', 'schedules/:id/stop', { id }))
-  else await dual(request('patch', schedule, { id, body: { enabled: key === 'cron enable' } }))
+  if (key === 'cron run') yield* request('post', 'schedules/:id/run-now', { id })
+  else if (key === 'cron stop') yield* request('post', 'schedules/:id/stop', { id })
+  else yield* request('patch', schedule, { id, body: { enabled: key === 'cron enable' } })
   print(v, { id, action: key }, key + ' #' + String(id), id)
-}
+})

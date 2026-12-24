@@ -1,3 +1,4 @@
+import { runService } from '../src/effect/run'
 import { test, expect } from 'bun:test'
 import { join } from 'node:path'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
@@ -76,7 +77,9 @@ const runCli = async (dataDir: string, ...args: string[]) => {
 
 test('terminal workflow uses the authenticated HTTP server', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'cli-'))
-  const handle = await dual(startServer({ dataDir: dir, port: 0, worker: false, databaseUrl: '' }))
+  const handle = await runService(
+    startServer({ dataDir: dir, port: 0, worker: false, databaseUrl: '' }),
+  )
   const cli = (...args: string[]) => runCli(dir, ...args)
   try {
     expect(JSON.parse(await cli('status', '--json'))).toMatchObject({ worker_enabled: false })
@@ -102,7 +105,7 @@ test('terminal workflow uses the authenticated HTTP server', async () => {
     expect(await cli('validate', '--file', file)).toContain('Valid')
     expect(await cli('plan', '--file', file)).toContain('unchanged')
   } finally {
-    await dual(handle.stop())
+    await handle.stop()
     await rm(dir, { recursive: true, force: true })
   }
 }, 30000)
@@ -121,7 +124,6 @@ import { identityProof } from '../src/auth'
 import { connect, proves } from '../src/cli/client'
 import { CliError } from '../src/cli/errors'
 import { writeSecrets, secretsPath } from '../src/secrets'
-import { dual } from '../src/effect/bridge'
 
 /** A data dir that says a server of ours is at `port`: this process stands in for its pid. */
 const installAt = async (port: number, token = 'the-token') => {
@@ -130,7 +132,7 @@ const installAt = async (port: number, token = 'the-token') => {
     join(dir, 'server.json'),
     JSON.stringify({ pid: process.pid, host: '127.0.0.1', port, started_at: '2026-12-25' }),
   )
-  await dual(
+  await runService(
     writeSecrets(secretsPath(dir), { api_token: token, session_secret: 's', hook_key: 'h' }),
   )
   return dir
@@ -143,8 +145,8 @@ const freePort = async () => {
   return port
 }
 const refused = (dir: string) =>
-  dual(connect(dir))
-    .then((client) => dual(client.request('get', 'status')))
+  runService(connect(dir))
+    .then((client) => runService(client.request('get', 'status')))
     .catch((error: unknown) => error)
 
 test('a server that does not answer is unavailable (3); one that is not ours is not trusted (5)', async () => {
@@ -188,7 +190,7 @@ test('a server that does not answer is unavailable (3); one that is not ours is 
       const untrusted = await refused(dir)
       expect(untrusted).toBeInstanceOf(CliError)
       expect(untrusted).toMatchObject({ code: 5 })
-      expect(await dual(proves(`http://127.0.0.1:${String(other.port)}`, 'the-token'))).toBe(false)
+      expect(await proves(`http://127.0.0.1:${String(other.port)}`, 'the-token')).toBe(false)
     }
     // the token went to none of them: each was asked who it is and nothing after, a redirect not followed
     expect([...new Set(asked)]).toEqual(['/api/identity'])
@@ -218,11 +220,13 @@ test('a server that proves it holds the token is asked, with the token', async (
   })
   const dir = await installAt(ours.port ?? 0)
   try {
-    const client = await dual(connect(dir))
-    expect(await dual(client.request('get', 'status'))).toMatchObject({ worker_enabled: false })
+    const client = await runService(connect(dir))
+    expect(await runService(client.request('get', 'status'))).toMatchObject({
+      worker_enabled: false,
+    })
     expect(seen).toEqual(['Bearer the-token'])
-    expect(await dual(proves(client.url, 'the-token'))).toBe(true)
-    expect(await dual(proves(client.url, 'another-token'))).toBe(false)
+    expect(await proves(client.url, 'the-token')).toBe(true)
+    expect(await proves(client.url, 'another-token')).toBe(false)
   } finally {
     await ours.stop(true)
     await rm(dir, { recursive: true, force: true })

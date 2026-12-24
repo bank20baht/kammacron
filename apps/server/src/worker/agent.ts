@@ -1,3 +1,5 @@
+import { tryFile, fromTask, runService, orLog, logged } from '../effect/run'
+import { Effect } from 'effect'
 import { appendFile, mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -26,12 +28,8 @@ import {
   trackRun,
   writeMcpConfig,
 } from './runner'
-import { dual } from '../effect/bridge'
 
 type Schedule = typeof schedules.$inferSelect
-
-/** How an agent schedule's time ended: the run it made, or why it made none. */
-export type AgentOutcome = { run: Run | null; result: string }
 
 /** What a spawn needs beyond the agent's own arguments. */
 type Common = Omit<AgentSpawn, 'bin' | 'args'>
@@ -41,12 +39,12 @@ type Common = Omit<AgentSpawn, 'bin' | 'args'>
  * settings (`--setting-sources user`) and would not find a project's agent. Null when the schedule
  * names none; it throws when the agent is gone, and the run fails saying so.
  */
-const scheduleAgent = async (schedule: Schedule, dir: string) => {
+const scheduleAgent = Effect.fn('agent.scheduleAgent')(function* (schedule: Schedule, dir: string) {
   if (!schedule.claude_agent) return null
-  const agent = (await dual(claudeAgents(dir))).find((a) => a.name === schedule.claude_agent)
+  const agent = (yield* claudeAgents(dir)).find((a) => a.name === schedule.claude_agent)
   if (!agent) throw new Error(`no Claude Code agent "${schedule.claude_agent}" any more`)
   return agent
-}
+})
 
 /**
  * An agent as `--agents` takes it. One that names its tools gets the board's MCP (and the
@@ -73,7 +71,7 @@ const agentsJson = (agent: ClaudeAgent, servers: readonly string[], model: strin
  * schedule's Claude Code agent when it names one. The model is the schedule's, else the agent's,
  * else the project's.
  */
-const claudeSpawn = async (
+const claudeSpawn = Effect.fn('agent.claudeSpawn')(function* (
   env: WorkerEnv,
   project: Project,
   schedule: Schedule,
@@ -81,15 +79,15 @@ const claudeSpawn = async (
   token: string,
   rules: string,
   common: Common,
-) => {
-  const mcp = await dual(writeMcpConfig(env, project, dir, token))
+) {
+  const mcp = yield* writeMcpConfig(env, project, dir, token)
   const tools = toolLists(
     project,
     { kind: 'claude', name: schedule.name },
     mcp.servers,
     env.dataDir,
   )
-  const agent = await scheduleAgent(schedule, dir)
+  const agent = yield* scheduleAgent(schedule, dir)
   const model = schedule.model ?? agent?.model ?? project.model
   return spawnClaude({
     ...common,
@@ -105,7 +103,7 @@ const claudeSpawn = async (
       ...(model ? ['--model', model] : []),
     ],
   })
-}
+})
 
 /** A TOML string for `codex -c key=value` (JSON's string syntax is TOML's basic string). */
 const toml = (value: string) => JSON.stringify(value)
@@ -153,30 +151,27 @@ const NAMES = { claude: 'Claude', codex: 'Codex' } as const
  * The agent's sign-in or usage limit: its schedules wait as Claude's cards do, an hour or until the
  * spent window resets (Claude's from its stream, Codex's from its own session files).
  */
-const holdIfOut = async (
+const holdIfOut = Effect.fn('agent.holdIfOut')(function* (
   env: WorkerEnv,
   project: Project,
   schedule: Schedule,
   agent: Agent,
   r: ClaudeResult,
-) => {
+) {
   if (r.errorKind !== 'auth' && r.errorKind !== 'rate_limit') return
   if (r.errorKind === 'auth') holdAgent(env, agent, `${NAMES[agent]} is not signed in`)
   else {
-    const windows =
-      agent === 'claude' ? claudeWindows(r.rateLimit) : (await dual(codexLimits())).windows
+    const windows = agent === 'claude' ? claudeWindows(r.rateLimit) : (yield* codexLimits()).windows
     // the windows' reset, else the one its message names, else an hour
     const until = resumeAt(windows) ?? resetFromText(r.error ?? '')
     holdAgent(env, agent, `${NAMES[agent]} usage limit reached`, until)
   }
-  await dual(
-    addAlert(env.db, {
-      level: 'warning',
-      project_id: project.id,
-      message: `${project.name}: schedule "${schedule.name}": ${r.error ?? r.errorKind}`,
-    }),
-  )
-}
+  yield* addAlert(env.db, {
+    level: 'warning',
+    project_id: project.id,
+    message: `${project.name}: schedule "${schedule.name}": ${r.error ?? r.errorKind}`,
+  })
+})
 
 const statusOf = (r: ClaudeResult, halted: RunHandle['halted']): Run['status'] => {
   if (r.errorKind === 'stopped') return halted ? 'stopped' : 'stale'
@@ -184,8 +179,9 @@ const statusOf = (r: ClaudeResult, halted: RunHandle['halted']): Run['status'] =
 }
 
 /** Why the agent's runs wait now: its sign-in or limit as the worker saw it, a spent window, the pace. */
-const heldFor = async (env: WorkerEnv, agent: Agent) =>
-  agentHeld(env, agent) ?? (await dual(quotaHeld(env.db, agent)))
+const heldFor = Effect.fn('agent.heldFor')(function* (env: WorkerEnv, agent: Agent) {
+  return agentHeld(env, agent) ?? (yield* quotaHeld(env.db, agent))
+})
 
 /** A run that ended for want of the agent itself, which the other agent may take over. */
 const outOfAgent = (kind: ClaudeResult['errorKind']) => kind === 'rate_limit' || kind === 'auth'
@@ -200,171 +196,168 @@ const outOfAgent = (kind: ClaudeResult['errorKind']) => kind === 'rate_limit' ||
  * (its usage limit, its sign-in) or its run ends at one; the cards that run held are handed over
  * with a note of where it stopped.
  */
-export const runAgentSchedule = async (
+export const runAgentSchedule = Effect.fn('agent.runAgentSchedule')(function* (
   env: WorkerEnv,
   project: Project,
   schedule: Schedule,
-): Promise<AgentOutcome> => {
+) {
   const first = schedule.agent ?? 'claude'
   const other =
     schedule.fallback_agent && schedule.fallback_agent !== first ? schedule.fallback_agent : null
   const dir = project.repo_path
   if (!dir) return { run: null, result: 'skipped: no directory' }
-  if (!(await dual(isDir(dir)))) return { run: null, result: `skipped: ${dir} does not exist` }
+  if (!(yield* isDir(dir))) return { run: null, result: `skipped: ${dir} does not exist` }
   if (schedule.leftover) {
     // only usage that would go unused: its window's reading says whether this is the time
-    const waits = await dual(leftoverHeld(env.db, first, schedule.leftover))
+    const waits = yield* leftoverHeld(env.db, first, schedule.leftover)
     if (waits) return { run: null, result: `waits: ${waits}` }
   }
-  const held = await heldFor(env, first)
-  const ran = held ? null : await runAs(env, project, schedule, first, dir, null)
+  const held = yield* heldFor(env, first)
+  const ran = held ? null : yield* runAs(env, project, schedule, first, dir, null)
   if (ran && !outOfAgent(ran.errorKind)) return ran
   if (!other) return ran ?? { run: null, result: `waits: ${String(held)}` }
-  if (env.stopping || (await dual(getSettings(env.db))).paused)
+  if (env.stopping || (yield* getSettings(env.db)).paused)
     return ran ?? { run: null, result: 'paused' }
-  const otherHeld = await heldFor(env, other)
+  const otherHeld = yield* heldFor(env, other)
   if (otherHeld) return ran ?? { run: null, result: `waits: ${String(held)}; ${otherHeld}` }
   const why = agentHeld(env, first) ?? held ?? `${NAMES[first]} could not run`
-  const taken = await runAs(env, project, schedule, other, dir, why)
+  const taken = yield* runAs(env, project, schedule, other, dir, why)
   return { ...taken, result: `${other} for ${first}: ${taken.result}` }
-}
+})
 
 /**
  * One run of the schedule by one agent. The fallback agent runs with its own default model and
  * as itself: the schedule's model and Claude Code agent are the first agent's.
  */
-const runAs = async (
+const runAs = Effect.fn('agent.runAs')(function* (
   env: WorkerEnv,
   project: Project,
   schedule: Schedule,
   agent: Agent,
   dir: string,
-  /** Why the schedule's own agent is not running it, when this is the fallback. */
   takingOver: string | null,
-): Promise<AgentOutcome & { errorKind: ClaudeResult['errorKind'] }> => {
+) {
   const as = takingOver === null ? schedule : { ...schedule, model: null, claude_agent: null }
   const logDir = join(env.dataDir, 'logs', 'runs')
-  await mkdir(logDir, { recursive: true, mode: 0o700 })
-  const created = await dual(
-    createRun(env.db, {
-      project_id: project.id,
-      card_id: null,
-      schedule_id: schedule.id,
-      agent,
-      log_path: null,
-    }),
-  )
+  yield* tryFile('mkdir', logDir, () => mkdir(logDir, { recursive: true, mode: 0o700 }))
+  const created = yield* createRun(env.db, {
+    project_id: project.id,
+    card_id: null,
+    schedule_id: schedule.id,
+    agent,
+    log_path: null,
+  })
   const logFile = join(logDir, `${String(created.id)}.jsonl`)
-  let run = await dual(updateRun(env.db, created.id, { log_path: logFile }))
-  const step = await dual(
-    startStep(env.db, {
-      run_id: run.id,
-      position: 0,
-      kind: agent,
-      name: schedule.name,
-      command: null,
-    }),
-  )
+  let run = yield* updateRun(env.db, created.id, { log_path: logFile })
+  const step = yield* startStep(env.db, {
+    run_id: run.id,
+    position: 0,
+    kind: agent,
+    name: schedule.name,
+    command: null,
+  })
   const token = newToken()
   env.runTokens.set(token, { runId: run.id, projectId: project.id })
   const entry = openRun(env, run.id)
-  try {
+  return yield* Effect.gen(function* () {
     const rules = agentRules({
       project,
       scheduleName: schedule.name,
-      projectRules: await dual(projectRules(dir)),
+      projectRules: yield* projectRules(dir),
       useBoard: schedule.use_board,
     })
     let seq = 0
-    const environment = await dual(childEnv(env))
+    const environment = yield* childEnv(env)
     const common: Common = {
       cwd: dir,
       env: environment,
       prompt: agentPrompt({
         prompt: schedule.prompt ?? '',
-        cards: schedule.use_board ? await dual(autopilotCards(env.db, project.id)) : null,
+        cards: schedule.use_board ? yield* autopilotCards(env.db, project.id) : null,
         takingOver:
           takingOver === null ? null : { agent: schedule.agent ?? 'claude', why: takingOver },
       }),
       secrets: secretsOf(env, run.id),
-      timeoutMs: (await dual(getSettings(env.db))).stale_minutes * 60_000,
+      timeoutMs: (yield* getSettings(env.db)).stale_minutes * 60_000,
       onLine: (line) => appendFile(logFile, `${line}\n`),
       onEvent: async (event) => {
         seq += 1
-        await dual(addRunEvent(env.db, run.id, seq, event))
+        await runService(addRunEvent(env.db, run.id, seq, event))
       },
     }
-    const head = await dual(headOf(dir, environment))
+    const head = yield* headOf(dir, environment)
     const handle =
       agent === 'codex'
         ? codexSpawn(env, as, dir, token, rules, common)
-        : await claudeSpawn(env, project, as, dir, token, rules, common)
-    const result = await dual(trackRun(env, run.id, entry, handle))
-    await holdIfOut(env, project, schedule, agent, result)
+        : yield* claudeSpawn(env, project, as, dir, token, rules, common)
+    const result = yield* fromTask('agent.track', () => trackRun(env, run.id, entry, handle))
+    yield* holdIfOut(env, project, schedule, agent, result)
     if (result.errorKind === 'rate_limit') {
       // the cards it took: where it stopped, on each, and each back to todo for the next run
-      await dual(
-        handBack(env, run.id, async () =>
-          dual(
-            handoverNote(env, {
-              runId: run.id,
-              agent,
-              why: agentHeld(env, agent) ?? 'its usage limit',
-              dir,
-              began: head,
-              childEnv: environment,
-            }),
-          ),
-        ),
+      yield* handBack(
+        env,
+        run.id,
+        handoverNote(env, {
+          runId: run.id,
+          agent,
+          why: agentHeld(env, agent) ?? 'its usage limit',
+          dir,
+          began: head,
+          childEnv: environment,
+        }),
       )
     }
     const status = statusOf(result, entry.halted)
-    run = await dual(
-      updateRun(env.db, run.id, {
-        status,
-        ended_at: new Date(),
-        num_turns: result.numTurns,
-        cost_usd: result.costUsd,
-        usage: result.usage,
-        session_id: result.sessionId,
-        summary: result.summary,
-        permission_denials: result.permissionDenials,
-        exit_code: result.exitCode,
-        error: result.error,
-        error_kind: result.errorKind,
-      }),
-    )
-    await dual(
-      endStep(env.db, step.id, {
-        status: status === 'succeeded' ? 'succeeded' : status === 'failed' ? 'failed' : 'stopped',
-        exit_code: result.exitCode,
-      }),
-    )
+    run = yield* updateRun(env.db, run.id, {
+      status,
+      ended_at: new Date(),
+      num_turns: result.numTurns,
+      cost_usd: result.costUsd,
+      usage: result.usage,
+      session_id: result.sessionId,
+      summary: result.summary,
+      permission_denials: result.permissionDenials,
+      exit_code: result.exitCode,
+      error: result.error,
+      error_kind: result.errorKind,
+    })
+    yield* endStep(env.db, step.id, {
+      status: status === 'succeeded' ? 'succeeded' : status === 'failed' ? 'failed' : 'stopped',
+      exit_code: result.exitCode,
+    })
     if (status === 'failed')
-      await dual(
+      yield* fromTask('sending notification', () =>
         env.notify(
           `${schedule.name} failed`,
           `${project.name}: run ${String(run.id)}, ${result.errorKind ?? 'error'}`,
         ),
       )
     return { run, result: `run ${String(run.id)} ${status}`, errorKind: result.errorKind }
-  } catch (error) {
-    // the executable is not there, or the directory went away under it
-    const message = error instanceof Error ? error.message : String(error)
-    run = await dual(
-      updateRun(env.db, run.id, {
-        status: 'failed',
-        ended_at: new Date(),
-        error: `could not start ${agent}: ${message}`.slice(0, 2000),
-        error_kind: 'crash',
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.gen(function* () {
+        // the executable is not there, or the directory went away under it
+        const message = logged('running ' + agent, cause)
+        run = yield* updateRun(env.db, run.id, {
+          status: 'failed',
+          ended_at: new Date(),
+          error: `could not start ${agent}: ${message}`.slice(0, 2000),
+          error_kind: 'crash',
+        })
+        yield* endStep(env.db, step.id, { status: 'failed' })
+        return { run, result: `run ${String(run.id)} failed`, errorKind: 'crash' as const }
       }),
-    )
-    await dual(endStep(env.db, step.id, { status: 'failed' }))
-    return { run, result: `run ${String(run.id)} failed`, errorKind: 'crash' }
-  } finally {
-    env.handles.delete(run.id)
-    env.runTokens.delete(token)
-    await dual(releaseRunClaims(env.db, run.id))
-    if (agent === 'claude') await rm(mcpConfigPath(env, project), { force: true })
-  }
-}
+    ),
+    Effect.ensuring(
+      Effect.gen(function* () {
+        env.handles.delete(run.id)
+        env.runTokens.delete(token)
+        yield* releaseRunClaims(env.db, run.id)
+        if (agent === 'claude')
+          yield* tryFile('remove', mcpConfigPath(env, project), () =>
+            rm(mcpConfigPath(env, project), { force: true }),
+          )
+      }).pipe(orLog('cleaning up agent.runAs')),
+    ),
+  )
+})

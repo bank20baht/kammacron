@@ -1,8 +1,8 @@
+import { runService } from '../src/effect/run'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
 import { purgeOrphans } from '../src/services/attachments'
 import { must, testApp, type TestApp } from './helpers'
-import { dual } from '../src/effect/bridge'
 
 // the smallest valid PNG: 1x1, transparent
 const PNG = Buffer.from(
@@ -87,7 +87,7 @@ describe('attachments', () => {
       cards: [{ project_id: project.id, title: 'x', body: linked.markdown }],
     })
 
-    expect(await dual(purgeOrphans(t.ctx.db, t.ctx.filesDir, 0))).toBe(1)
+    expect(await runService(purgeOrphans(t.ctx.db, t.ctx.filesDir, 0))).toBe(1)
     expect((await t.call('GET', orphan.url)).status).toBe(404)
     // the same bytes are still held by the linked row, so they stay on disk
     expect((await t.call('GET', linked.url)).status).toBe(200)

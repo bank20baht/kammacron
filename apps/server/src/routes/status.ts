@@ -5,14 +5,14 @@ import { Elysia, t } from 'elysia'
 import type { AppContext } from '../context'
 import { runService } from '../effect/run'
 import { listAlerts, markAlertsRead } from '../services/alerts'
-import { calendarService } from '../services/calendar'
-import { statusService } from '../services/status'
+import { readCalendar } from '../services/calendar'
+import { statusOverview, usageLimits } from '../services/status'
 
 /** How the install is doing: the status band, usage limits, alerts and the calendar. */
 export const statusRoutes = (ctx: AppContext) =>
   new Elysia()
     .use(liveMacro(ctx.live))
-    .get('/status', () => runService(statusService.overview(ctx.db, ctx.scheduler !== null)), {
+    .get('/status', () => runService(statusOverview(ctx.db, ctx.scheduler !== null)), {
       live: liveRoute(ctx.live, {
         topics: () => ['settings', 'schedule_runs', 'runs', 'cards', 'projects', 'alerts'],
       }),
@@ -21,7 +21,7 @@ export const statusRoutes = (ctx: AppContext) =>
         summary: 'Paused or working, the run going, cards in review',
       },
     })
-    .get('/limits', () => runService(statusService.limits(ctx)), {
+    .get('/limits', () => runService(usageLimits(ctx)), {
       detail: {
         operationId: 'get_usage_limits',
         summary:
@@ -44,15 +44,13 @@ export const statusRoutes = (ctx: AppContext) =>
     .get(
       '/calendar',
       ({ query, status }) =>
-        Effect.runPromise(
-          calendarService
-            .read(ctx.db, async () => ctx.scheduler?.status() ?? null, query)
-            .pipe(
-              Effect.match({
-                onSuccess: (calendar) => calendar,
-                onFailure: ({ code, message }) => status(400, { code, message }),
-              }),
+        runService(
+          readCalendar(ctx.db, () => ctx.scheduler?.status() ?? Effect.succeed(null), query).pipe(
+            // a range it refuses is the caller's; the database failing is not
+            Effect.catchTag('CalendarRangeError', ({ code, message }) =>
+              Effect.succeed(status(400, { code, message })),
             ),
+          ),
         ),
       {
         query: t.Object({

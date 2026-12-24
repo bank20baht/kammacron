@@ -1,3 +1,5 @@
+import { tryParse, tryFile } from '../effect/run'
+import { Effect } from 'effect'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -9,47 +11,67 @@ import { dirname, join } from 'node:path'
  */
 export type McpServer = Record<string, unknown>
 
-const projectMcpServers = async (dir: string): Promise<Record<string, McpServer>> =>
-  readFile(join(dir, '.mcp.json'), 'utf8')
-    .then(
-      (text) => (JSON.parse(text) as { mcpServers?: Record<string, McpServer> }).mcpServers ?? {},
-    )
-    .catch(() => ({}))
-
+const projectMcpServers = Effect.fn('mcp-approvals.projectMcpServers')((dir: string) => {
+  const path = join(dir, '.mcp.json')
+  return tryFile('read', path, () => readFile(path, 'utf8')).pipe(
+    Effect.flatMap((text) =>
+      tryParse(
+        path,
+        () => (JSON.parse(text) as { mcpServers?: Record<string, McpServer> }).mcpServers ?? {},
+      ),
+    ),
+    Effect.orElseSucceed((): Record<string, McpServer> => ({})),
+  )
+})
 const fingerprint = (server: McpServer) =>
   createHash('sha256').update(JSON.stringify(server)).digest('hex')
 
 const approvalsPath = (dataDir: string, slug: string) =>
   join(dataDir, 'mcp-approved', `${slug}.json`)
 
-const readApprovals = async (path: string): Promise<Record<string, string>> =>
-  readFile(path, 'utf8')
-    .then((text) => JSON.parse(text) as Record<string, string>)
-    .catch(() => ({}))
-
-const writeApprovals = async (path: string, approvals: Record<string, string>) => {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-  await writeFile(path, JSON.stringify(approvals, null, 2), { mode: 0o600 })
-}
+const readApprovals = Effect.fn('mcp-approvals.readApprovals')((path: string) =>
+  tryFile('read', path, () => readFile(path, 'utf8')).pipe(
+    Effect.flatMap((text) => tryParse(path, () => JSON.parse(text) as Record<string, string>)),
+    Effect.orElseSucceed((): Record<string, string> => ({})),
+  ),
+)
+const writeApprovals = Effect.fn('mcp-approvals.writeApprovals')(function* (
+  path: string,
+  approvals: Record<string, string>,
+) {
+  yield* tryFile('mkdir', dirname(path), () =>
+    mkdir(dirname(path), { recursive: true, mode: 0o700 }),
+  )
+  yield* tryFile('writeFile', path, () =>
+    writeFile(path, JSON.stringify(approvals, null, 2), { mode: 0o600 }),
+  )
+})
 
 type Choice = { slug: string; repo_path: string | null; enabled_mcp_servers: readonly string[] }
 
 /** The owner saved the choice: what the names mean now is what they approved. */
-export const approveMcpServers = async (dataDir: string, project: Choice) => {
-  const own = project.repo_path ? await projectMcpServers(project.repo_path) : {}
+export const approveMcpServers = Effect.fn('mcp-approvals.approveMcpServers')(function* (
+  dataDir: string,
+  project: Choice,
+) {
+  const own = project.repo_path ? yield* projectMcpServers(project.repo_path) : {}
   const approvals: Record<string, string> = {}
   for (const name of project.enabled_mcp_servers) {
     const server = own[name]
     if (server) approvals[name] = fingerprint(server)
   }
-  await writeApprovals(approvalsPath(dataDir, project.slug), approvals)
-}
+  yield* writeApprovals(approvalsPath(dataDir, project.slug), approvals)
+})
 
 /** The enabled servers that still are what was approved, and the names that changed since. */
-export const approvedServers = async (dataDir: string, project: Choice, dir: string) => {
-  const own = await projectMcpServers(dir)
+export const approvedServers = Effect.fn('mcp-approvals.approvedServers')(function* (
+  dataDir: string,
+  project: Choice,
+  dir: string,
+) {
+  const own = yield* projectMcpServers(dir)
   const path = approvalsPath(dataDir, project.slug)
-  const approvals = await readApprovals(path)
+  const approvals = yield* readApprovals(path)
   const servers: Record<string, McpServer> = {}
   const changed: string[] = []
   let first = false
@@ -64,6 +86,6 @@ export const approvedServers = async (dataDir: string, project: Choice, dir: str
     if (approvals[name] === fingerprint(server)) servers[name] = server
     else changed.push(name)
   }
-  if (first) await writeApprovals(path, approvals)
+  if (first) yield* writeApprovals(path, approvals)
   return { servers, changed }
-}
+})

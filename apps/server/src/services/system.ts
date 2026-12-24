@@ -4,14 +4,13 @@ import type { AppContext } from '../context'
 import type { QuotaSettings } from '../db/schema'
 import { disconnectOAuth } from './oauth-storage'
 import { RETENTION_KEYS } from './retention'
-import { getSettings, rotateToken, updateSettings } from './settings'
-import { dual } from '../effect/bridge'
+import { getSettings, rotateToken, updateSettings, type Settings } from './settings'
 
 /**
  * The settings as the API gives them: what a person sets, never the row itself (it also holds the
  * hash of the API token, which is nobody's to read).
  */
-const shown = (row: Awaited<ReturnType<typeof getSettings>>, oauth: boolean) => {
+const shown = (row: Settings, oauth: boolean) => {
   const quota: QuotaSettings = row.quota ?? {}
   return {
     paused: row.paused,
@@ -28,31 +27,28 @@ const shown = (row: Awaited<ReturnType<typeof getSettings>>, oauth: boolean) => 
   }
 }
 
-export const systemService = {
-  settings: (ctx: Pick<AppContext, 'db' | 'oauth'>) =>
-    Effect.gen(function* () {
-      return shown(yield* Effect.promise(() => dual(getSettings(ctx.db))), ctx.oauth !== null)
-    }),
+export const shownSettings = Effect.fn('system.shownSettings')(function* (
+  ctx: Pick<AppContext, 'db' | 'oauth'>,
+) {
+  return shown(yield* getSettings(ctx.db), ctx.oauth !== null)
+})
 
-  updateSettings: (
-    ctx: Pick<AppContext, 'db' | 'auth' | 'oauth'>,
-    body: Parameters<typeof updateSettings>[1],
-  ) =>
-    Effect.gen(function* () {
-      const row = yield* Effect.promise(() => dual(updateSettings(ctx.db, body)))
-      if (body.allowed_hosts) ctx.auth.allowedHosts = row.allowed_hosts
-      return shown(row, ctx.oauth !== null)
-    }),
+export const changeSettings = Effect.fn('system.changeSettings')(function* (
+  ctx: Pick<AppContext, 'db' | 'auth' | 'oauth'>,
+  body: Parameters<typeof updateSettings>[1],
+) {
+  const row = yield* updateSettings(ctx.db, body)
+  if (body.allowed_hosts) ctx.auth.allowedHosts = row.allowed_hosts
+  return shown(row, ctx.oauth !== null)
+})
 
-  rotateToken: (ctx: Pick<AppContext, 'db' | 'auth' | 'oauth' | 'secretsPath' | 'secrets'>) =>
-    Effect.gen(function* () {
-      const next = yield* Effect.promise(() =>
-        dual(rotateToken(ctx.db, ctx.secretsPath, ctx.secrets)),
-      )
-      Object.assign(ctx.secrets, next)
-      ctx.auth.apiToken = next.api_token
-      ctx.auth.sessionSecret = next.session_secret
-      // a new token means "cut everyone off": connected OAuth clients too
-      yield* Effect.promise(() => dual(disconnectOAuth(ctx.db, ctx.oauth)))
-    }),
-}
+export const rotateApiToken = Effect.fn('system.rotateApiToken')(function* (
+  ctx: Pick<AppContext, 'db' | 'auth' | 'oauth' | 'secretsPath' | 'secrets'>,
+) {
+  const next = yield* rotateToken(ctx.db, ctx.secretsPath, ctx.secrets)
+  Object.assign(ctx.secrets, next)
+  ctx.auth.apiToken = next.api_token
+  ctx.auth.sessionSecret = next.session_secret
+  // a new token means "cut everyone off": connected OAuth clients too
+  yield* disconnectOAuth(ctx.db, ctx.oauth)
+})

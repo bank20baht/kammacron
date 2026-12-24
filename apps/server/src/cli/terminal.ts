@@ -1,10 +1,10 @@
+import { Effect } from 'effect'
 import { CARD_STATUSES } from '../db/schema'
 import { commands } from './args'
 import { loadBoard, renderBoard, type Board } from './cards'
 import { choice, type Context } from './context'
 import { clean } from './output'
 import { usage } from './errors'
-import { dual } from '../effect/bridge'
 
 export const completion = (shell: string | undefined) => {
   const groups = new Map<string, string[]>()
@@ -108,14 +108,14 @@ export const frame = (board: Board, s: State, width: number, height: number) => 
   lines.push('', '← → column    ↑ ↓ card    Enter details    q quit')
   return lines.map((line) => fit(line, width - 1).trimEnd()).join('\n')
 }
-const paint = async (ctx: Context, s: State, b: Board) => {
+const paint = Effect.fn('terminal.paint')(function* (ctx: Context, s: State, b: Board) {
   const col = columns(b)[s.column] ?? []
   s.row = clamp(s.row, col.length)
   const item = col[s.row]
   const width = Math.max(10, process.stdout.columns)
   const height = process.stdout.rows
   if (!s.details || !item) return frame(b, s, width, height)
-  const c = await dual(ctx.request('get', 'cards/:id', { id: item.id }))
+  const c = yield* ctx.request('get', 'cards/:id', { id: item.id })
   return [
     b.project + ' / #' + String(c.id) + ' ' + c.title,
     c.status + '  ' + c.tags.join(' '),
@@ -129,20 +129,20 @@ const paint = async (ctx: Context, s: State, b: Board) => {
     .slice(0, height - 1)
     .map((line) => fit(line, width - 1).trimEnd())
     .join('\n')
-}
-const watch = async (ctx: Context) => {
+})
+const watch = Effect.fn('terminal.watch')(function* (ctx: Context) {
   let last = ''
   for (;;) {
-    const board = await dual(loadBoard(ctx))
+    const board = yield* loadBoard(ctx)
     const next = ctx.values.json ? JSON.stringify(board) : renderBoard(board)
     if (next !== last)
       console.log((process.stdout.isTTY && !ctx.values.json ? '\x1b[2J\x1b[H' : '') + next)
     last = next
-    await Bun.sleep(1500)
+    yield* Effect.sleep(1500)
   }
-}
-export const terminal = async (ctx: Context) => {
-  if (ctx.values.watch) return watch(ctx)
+})
+export const terminal = Effect.fn('terminal.run')(function* (ctx: Context) {
+  if (ctx.values.watch) return yield* watch(ctx)
   if (!process.stdin.isTTY || !process.stdout.isTTY)
     return usage('tui needs a terminal. Use board --watch in a pipe.')
   const state = { column: 0, row: 0, details: false, quit: false }
@@ -157,31 +157,35 @@ export const terminal = async (ctx: Context) => {
   process.stdin.setRawMode(true)
   process.stdin.on('data', input)
   process.stdout.write('\x1b[?1049h\x1b[?25l')
-  try {
+  return yield* Effect.gen(function* () {
     let refresh = Date.now() + 2000
-    let board = await dual(loadBoard(ctx))
+    let board = yield* loadBoard(ctx)
     let previous = ''
     while (!state.quit) {
       if (Date.now() >= refresh) {
-        board = await dual(loadBoard(ctx))
+        board = yield* loadBoard(ctx)
         refresh = Date.now() + 2000
       }
       const key = JSON.stringify([state, refresh, process.stdout.columns, process.stdout.rows])
       if (previous !== key)
-        process.stdout.write('\x1b[2J\x1b[H' + (await paint(ctx, { ...state }, board)))
+        process.stdout.write('\x1b[2J\x1b[H' + (yield* paint(ctx, { ...state }, board)))
       state.row = clamp(state.row, columns(board)[state.column]?.length ?? 0)
       previous = key
-      await Bun.sleep(70)
+      yield* Effect.sleep(70)
     }
-  } finally {
-    process.stdin.off('data', input)
-    process.stdin.setRawMode(false)
-    process.stdin.pause()
-    process.off('SIGINT', quit)
-    process.off('SIGTERM', quit)
-    process.stdout.write('\x1b[?25h\x1b[?1049l')
-  }
-}
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        process.stdin.off('data', input)
+        process.stdin.setRawMode(false)
+        process.stdin.pause()
+        process.off('SIGINT', quit)
+        process.off('SIGTERM', quit)
+        process.stdout.write('\x1b[?25h\x1b[?1049l')
+      }),
+    ),
+  )
+})
 
 const cell = (
   col: Board['cards'],

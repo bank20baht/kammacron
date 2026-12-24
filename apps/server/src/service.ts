@@ -1,9 +1,10 @@
+import { runService, tryFile, fromTask } from './effect/run'
+import { Effect } from 'effect'
 import { access, chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { exec } from './worker/git'
-import { dual } from './effect/bridge'
 
 const LABEL = 'dev.kammacron.server'
 /** `bun <entry>` skips the shebang, so its flags are given here too. */
@@ -142,25 +143,25 @@ export const unitEnv = (unit: string): { env: Record<string, string>; envFiles: 
 }
 
 /** The spec with what the person added to the installed file, read before it is written over. */
-const withKept = async (
+const withKept = Effect.fn('service.withKept')(function* (
   spec: ServiceSpec,
   path: string,
   read: (text: string) => Pick<ServiceSpec, 'env' | 'envFiles'>,
-): Promise<ServiceSpec> => {
-  const kept = read(await readFile(path, 'utf8').catch(() => ''))
+) {
+  const kept = read(yield* tryFile('readFile', path, () => readFile(path, 'utf8').catch(() => '')))
   return {
     ...spec,
     env: { ...kept.env, ...spec.env },
     envFiles: [...new Set([...(kept.envFiles ?? []), ...(spec.envFiles ?? [])])],
   }
-}
+})
 
 /** Readable by this account only: a variable the person added may be a database password. */
-const writePrivate = async (path: string, text: string) => {
-  await writeFile(path, text, { mode: 0o600 })
+const writePrivate = Effect.fn('service.writePrivate')(function* (path: string, text: string) {
+  yield* tryFile('writeFile', path, () => writeFile(path, text, { mode: 0o600 }))
   // the mode above is for a new file; one from an earlier install keeps its own
-  await chmod(path, 0o600)
-}
+  yield* tryFile('chmod', path, () => chmod(path, 0o600))
+})
 
 /** Names only: a value may be a database password. */
 const keptLine = (spec: ServiceSpec) => {
@@ -180,28 +181,40 @@ const UNLOAD_MS = 30_000
  * Takes the running job out of launchd and waits until it is gone: `bootout` returns while the old
  * process is still stopping, and a `bootstrap` then fails with "5: Input/output error".
  */
-export const unload = async (domain: string, run: Run = exec, waitMs = UNLOAD_MS) => {
+export const unload = Effect.fn('service.unload')(function* (
+  domain: string,
+  run: Run = (args, options) => runService(exec(args, options)),
+  waitMs: number = UNLOAD_MS,
+) {
   const target = `${domain}/${LABEL}`
-  await run(['launchctl', 'bootout', target], { cwd: '/' })
+  yield* fromTask('service.unload', () => run(['launchctl', 'bootout', target], { cwd: '/' }))
   const until = Date.now() + waitMs
   // `print` answers 0 for as long as the job is there
   while (Date.now() < until) {
-    if ((await run(['launchctl', 'print', target], { cwd: '/' })).code !== 0) return
-    await Bun.sleep(100)
+    if (
+      (yield* fromTask('service.unload', () => run(['launchctl', 'print', target], { cwd: '/' })))
+        .code !== 0
+    )
+      return
+    yield* Effect.sleep(100)
   }
-}
+})
 
 /** Writes the service file and starts it. Returns lines to show the person. */
-export const installService = async (spec: ServiceSpec): Promise<string[]> => {
-  await mkdir(join(spec.dataDir, 'logs'), { recursive: true, mode: 0o700 })
+export const installService = Effect.fn('service.installService')(function* (spec: ServiceSpec) {
+  yield* tryFile('mkdir', join(spec.dataDir, 'logs'), () =>
+    mkdir(join(spec.dataDir, 'logs'), { recursive: true, mode: 0o700 }),
+  )
   if (process.platform === 'darwin') {
     const path = plistPath()
-    await mkdir(join(homedir(), 'Library', 'LaunchAgents'), { recursive: true })
+    yield* tryFile('mkdir', join(homedir(), 'Library', 'LaunchAgents'), () =>
+      mkdir(join(homedir(), 'Library', 'LaunchAgents'), { recursive: true }),
+    )
     const domain = `gui/${String(process.getuid?.() ?? 0)}`
-    const full = await withKept(spec, path, (text) => ({ env: plistEnv(text) }))
-    await unload(domain)
-    await writePrivate(path, launchdPlist(full))
-    const r = await dual(exec(['launchctl', 'bootstrap', domain, path], { cwd: '/' }))
+    const full = yield* withKept(spec, path, (text) => ({ env: plistEnv(text) }))
+    yield* unload(domain)
+    yield* writePrivate(path, launchdPlist(full))
+    const r = yield* exec(['launchctl', 'bootstrap', domain, path], { cwd: '/' })
     if (r.code !== 0) throw new Error(`launchctl bootstrap: ${r.stderr.trim()}`)
     return [
       `Installed ${path}`,
@@ -212,11 +225,13 @@ export const installService = async (spec: ServiceSpec): Promise<string[]> => {
   }
   if (process.platform === 'linux') {
     const path = unitPath()
-    await mkdir(join(homedir(), '.config', 'systemd', 'user'), { recursive: true })
-    const full = await withKept(spec, path, unitEnv)
-    await writePrivate(path, systemdUnit(full))
+    yield* tryFile('mkdir', join(homedir(), '.config', 'systemd', 'user'), () =>
+      mkdir(join(homedir(), '.config', 'systemd', 'user'), { recursive: true }),
+    )
+    const full = yield* withKept(spec, path, unitEnv)
+    yield* writePrivate(path, systemdUnit(full))
     for (const args of [['daemon-reload'], ['enable', '--now', UNIT], ['restart', UNIT]]) {
-      const r = await dual(exec(['systemctl', '--user', ...args], { cwd: '/' }))
+      const r = yield* exec(['systemctl', '--user', ...args], { cwd: '/' })
       if (r.code !== 0) throw new Error(`systemctl --user ${args.join(' ')}: ${r.stderr.trim()}`)
     }
     return [
@@ -229,48 +244,48 @@ export const installService = async (spec: ServiceSpec): Promise<string[]> => {
   throw new Error(
     'install-service supports macOS (launchd) and Linux (systemd --user). On Windows run `kammacron start`.',
   )
-}
+})
 
 /** Is the service's file there? */
-export const serviceInstalled = async (): Promise<boolean> => {
+export const serviceInstalled = Effect.fn('service.serviceInstalled')(function* () {
   const file =
     process.platform === 'darwin' ? plistPath() : process.platform === 'linux' ? unitPath() : null
   return (
     file !== null &&
-    (await access(file).then(
-      () => true,
-      () => false,
+    (yield* tryFile('access', file, () =>
+      access(file).then(
+        () => true,
+        () => false,
+      ),
     ))
   )
-}
+})
 
 /** Restarts the installed service, as it was installed. False when there is none. */
-export const restartService = async (): Promise<boolean> => {
-  if (!(await serviceInstalled())) return false
+export const restartService = Effect.fn('service.restartService')(function* () {
+  if (!(yield* serviceInstalled())) return false
   const args =
     process.platform === 'darwin'
       ? ['launchctl', 'kickstart', '-k', `gui/${String(process.getuid?.() ?? 0)}/${LABEL}`]
       : ['systemctl', '--user', 'restart', UNIT]
-  const r = await dual(exec(args, { cwd: '/' }))
+  const r = yield* exec(args, { cwd: '/' })
   if (r.code !== 0) throw new Error(`${args.join(' ')}: ${r.stderr.trim()}`)
   return true
-}
+})
 
-export const uninstallService = async (): Promise<string[]> => {
+export const uninstallService = Effect.fn('service.uninstallService')(function* () {
   if (process.platform === 'darwin') {
-    await dual(
-      exec(['launchctl', 'bootout', `gui/${String(process.getuid?.() ?? 0)}/${LABEL}`], {
-        cwd: '/',
-      }),
-    )
-    await rm(plistPath(), { force: true })
+    yield* exec(['launchctl', 'bootout', `gui/${String(process.getuid?.() ?? 0)}/${LABEL}`], {
+      cwd: '/',
+    })
+    yield* tryFile('rm', plistPath(), () => rm(plistPath(), { force: true }))
     return [`Removed ${plistPath()}`]
   }
   if (process.platform === 'linux') {
-    await dual(exec(['systemctl', '--user', 'disable', '--now', UNIT], { cwd: '/' }))
-    await rm(unitPath(), { force: true })
-    await dual(exec(['systemctl', '--user', 'daemon-reload'], { cwd: '/' }))
+    yield* exec(['systemctl', '--user', 'disable', '--now', UNIT], { cwd: '/' })
+    yield* tryFile('rm', unitPath(), () => rm(unitPath(), { force: true }))
+    yield* exec(['systemctl', '--user', 'daemon-reload'], { cwd: '/' })
     return [`Removed ${unitPath()}`]
   }
   throw new Error('no service on this platform')
-}
+})

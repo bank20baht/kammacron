@@ -1,10 +1,11 @@
+import { tryFile } from '../effect/run'
+import { Effect } from 'effect'
 import { join, resolve, basename } from 'node:path'
 import { stat, writeFile } from 'node:fs/promises'
 import type { Args } from './args'
 import type { Client } from './client'
 import { CliError, usage } from './errors'
 import { clean, print, table } from './output'
-import { dual } from '../effect/bridge'
 
 export type Context = Args & Client & { dataDir: string }
 
@@ -18,29 +19,30 @@ export const choice = <T extends string>(input: string | undefined, choices: rea
   choices.find((item) => item === input) ?? usage('Choose ' + choices.join(', '))
 
 const selected = (ctx: Context) => join(ctx.dataDir, 'current-project')
-export const projectOf = async (ctx: Context, slug?: string) => {
-  const all = await dual(ctx.request('get', 'projects'))
+const readSelection = (ctx: Context) =>
+  tryFile('read', selected(ctx), () => Bun.file(selected(ctx)).text()).pipe(
+    Effect.orElseSucceed(() => null),
+  )
+export const projectOf = Effect.fn('context.projectOf')(function* (ctx: Context, slug?: string) {
+  const all = yield* ctx.request('get', 'projects')
   const wanted =
-    slug ??
-    ctx.values.project ??
-    process.env['KAMMACRON_PROJECT'] ??
-    (await Bun.file(selected(ctx))
-      .text()
-      .catch(() => undefined))
+    slug ?? ctx.values.project ?? process.env['KAMMACRON_PROJECT'] ?? (yield* readSelection(ctx))
   const found = wanted
     ? (all.find((p) => p.slug === wanted) ?? all.find((p) => String(p.id) === wanted))
     : (all.find((p) => p.repo_path === process.cwd()) ?? (all.length === 1 ? all[0] : undefined))
   if (!found)
-    throw new CliError(
-      4,
-      wanted ? 'No active project ' + wanted : 'Select --project SLUG or run kammacron init',
+    return yield* Effect.fail(
+      new CliError(
+        4,
+        wanted ? 'No active project ' + wanted : 'Select --project SLUG or run kammacron init',
+      ),
     )
   return found
-}
+})
 
-const createProject = async (ctx: Context) => {
+const createProject = Effect.fn('context.createProject')(function* (ctx: Context) {
   const path = resolve(ctx.values.path ?? '.')
-  if (!(await stat(path).catch(() => null))?.isDirectory())
+  if (!(yield* tryFile('stat', path, () => stat(path).catch(() => null)))?.isDirectory())
     return usage('Directory does not exist: ' + path)
   const slug =
     ctx.args[0] ??
@@ -61,19 +63,22 @@ const createProject = async (ctx: Context) => {
   }
   const existing =
     ctx.key === 'init'
-      ? (await dual(ctx.request('get', 'projects'))).find((p) => p.slug === slug)
+      ? (yield* ctx.request('get', 'projects')).find((p) => p.slug === slug)
       : undefined
   if (existing && existing.repo_path !== path)
-    throw new CliError(6, 'That slug points to another directory')
-  const p = existing ?? (await dual(ctx.request('post', 'projects', { body })))
-  if (ctx.key === 'init') await writeFile(selected(ctx), p.slug, { mode: 0o600 })
+    return yield* Effect.fail(new CliError(6, 'That slug points to another directory'))
+  const p = existing ?? (yield* ctx.request('post', 'projects', { body }))
+  if (ctx.key === 'init')
+    yield* tryFile('writeFile', selected(ctx), () =>
+      writeFile(selected(ctx), p.slug, { mode: 0o600 }),
+    )
   print(ctx.values, p, clean(p.slug + '  ' + path), p.id)
-}
-export const projects = async (ctx: Context) => {
+})
+export const projects = Effect.fn('context.projects')(function* (ctx: Context) {
   const { request, key, args, values: v } = ctx
-  if (key === 'project add' || key === 'init') return createProject(ctx)
+  if (key === 'project add' || key === 'init') return yield* createProject(ctx)
   if (key === 'project list') {
-    const rows = await dual(request('get', 'projects', { query: { archived: !!v.archived } }))
+    const rows = yield* request('get', 'projects', { query: { archived: !!v.archived } })
     print(
       v,
       rows,
@@ -85,23 +90,22 @@ export const projects = async (ctx: Context) => {
     )
     return
   }
-  const p = await projectOf(ctx, args[0])
-  if (key === 'project use') await writeFile(selected(ctx), p.slug, { mode: 0o600 })
+  const p = yield* projectOf(ctx, args[0])
+  if (key === 'project use')
+    yield* tryFile('writeFile', selected(ctx), () =>
+      writeFile(selected(ctx), p.slug, { mode: 0o600 }),
+    )
   if (key === 'project archive') {
     if (v['dry-run']) {
       print(v, { archive: p.slug })
       return
     }
     if (!v.yes) return usage('Pass --yes to archive ' + p.slug)
-    await dual(request('patch', 'projects/:id', { id: p.id, body: { archived: true } }))
-    if (
-      (await Bun.file(selected(ctx))
-        .text()
-        .catch(() => null)) === p.slug
-    )
-      await writeFile(selected(ctx), '')
+    yield* request('patch', 'projects/:id', { id: p.id, body: { archived: true } })
+    if ((yield* readSelection(ctx)) === p.slug)
+      yield* tryFile('writeFile', selected(ctx), () => writeFile(selected(ctx), ''))
     print(v, { archived: p.slug }, 'Archived ' + p.slug, p.id)
     return
   }
   print(v, p, key === 'project use' ? 'Using ' + p.slug : undefined, p.id)
-}
+})

@@ -6,15 +6,14 @@ import type { AppContext } from '../context'
 import { RUN_STATUSES } from '../db/schema'
 import { runService } from '../effect/run'
 import { executions, jobById } from '../services/executions'
-import { runsService } from '../services/runs'
+import { getRunWithEvents, listRuns, searchRuns } from '../services/runs'
 import { idParams, oneOf, whole } from './params'
-import { dual } from '../effect/bridge'
 
 /** Runs as a person and an agent read them: the list, the searched table, one run with its events. */
 export const runRoutes = (ctx: AppContext) =>
   new Elysia()
     .use(liveMacro(ctx.live))
-    .get('/executions', ({ query }) => dual(executions(ctx.db, query)), {
+    .get('/executions', ({ query }) => runService(executions(ctx.db, query)), {
       query: t.Object({
         project_id: t.Optional(whole()),
         schedule_id: t.Optional(whole()),
@@ -24,10 +23,15 @@ export const runRoutes = (ctx: AppContext) =>
     })
     .get(
       '/jobs/:id',
-      async ({ params }) => ({
-        ...(await dual(jobById(ctx.db, Number(params.id)))),
-        live: ctx.scheduler?.jobTail(Number(params.id)) ?? null,
-      }),
+      ({ params }) =>
+        runService(
+          Effect.gen(function* () {
+            return {
+              ...(yield* jobById(ctx.db, Number(params.id))),
+              live: ctx.scheduler?.jobTail(Number(params.id)) ?? null,
+            }
+          }),
+        ),
       { params: idParams() },
     )
     .post(
@@ -39,7 +43,7 @@ export const runRoutes = (ctx: AppContext) =>
       { params: idParams() },
     )
     .post('/executions/stop', () => ctx.scheduler?.stopAll() ?? { stopped: 0 })
-    .get('/runs', ({ query }) => runService(runsService.list(ctx.db, query)), {
+    .get('/runs', ({ query }) => runService(listRuns(ctx.db, query)), {
       query: t.Object({
         project_id: t.Optional(whole()),
         card_id: t.Optional(whole()),
@@ -54,11 +58,11 @@ export const runRoutes = (ctx: AppContext) =>
       '/runs/search',
       ({ body, status }) =>
         runService(
-          runsService.search(ctx.db, body).pipe(
-            Effect.match({
-              onSuccess: (result) => result,
-              onFailure: ({ code, message }) => status(400, { code, message }),
-            }),
+          searchRuns(ctx.db, body).pipe(
+            // a query the table cannot read is the caller's; the database failing is not
+            Effect.catchTag('ServiceError', ({ code, message }) =>
+              Effect.succeed(status(400, { code, message })),
+            ),
           ),
         ),
       {
@@ -74,7 +78,7 @@ export const runRoutes = (ctx: AppContext) =>
       '/runs/:id',
       ({ params, query }) =>
         runService(
-          runsService.get(ctx.db, Number(params.id), { after: query.after, before: query.before }),
+          getRunWithEvents(ctx.db, Number(params.id), { after: query.after, before: query.before }),
         ),
       {
         params: idParams('Run id'),

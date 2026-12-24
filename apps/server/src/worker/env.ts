@@ -1,8 +1,8 @@
+import { Effect } from 'effect'
 import type { RunScope } from '../auth'
 import type { Db } from '../db'
 import type { Agent } from '../db/schema'
 import { getSettings } from '../services/settings'
-import { dual } from '../effect/bridge'
 
 /** Who ended a run early: a person's Stop, or kammacron itself stopping. */
 export type HaltedBy = 'user' | 'shutdown'
@@ -110,8 +110,8 @@ export const passedSecrets = () =>
  * The process environment of everything the worker starts: a short allowlist and the saved PATH.
  * kammacron knows no tool's credentials; what a command logs in with is that command's own.
  */
-export const childEnv = async (env: WorkerEnv) => {
-  const settings = await dual(getSettings(env.db))
+export const childEnv = Effect.fn('env.childEnv')(function* (env: WorkerEnv) {
+  const settings = yield* getSettings(env.db)
   const base: Record<string, string> = {}
   for (const name of [
     'HOME',
@@ -131,4 +131,4 @@ export const childEnv = async (env: WorkerEnv) => {
   base['PATH'] = settings.worker_path ?? process.env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin'
   base['GIT_TERMINAL_PROMPT'] = '0'
   return base
-}
+})

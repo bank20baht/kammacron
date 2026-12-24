@@ -1,3 +1,5 @@
+import type { DbError } from '../effect/errors'
+import { tryDb, trySync } from '../effect/run'
 import { and, asc, desc, eq, gte, lt, lte, ne, sql } from 'drizzle-orm'
 import { Effect } from 'effect'
 
@@ -6,7 +8,6 @@ import { cards, projects, runs, scheduleRuns, schedules } from '../db/schema'
 import { CalendarRangeError } from './calendar-errors'
 import { cronTimes } from './cron'
 import { getSettings } from './settings'
-import { dual } from '../effect/bridge'
 
 /** How often the housekeeping runs, from the process start. */
 export const HOUSEKEEPING_MINUTES = 24 * 60
@@ -17,7 +18,7 @@ type LoopStatus = { housekeeping_at: string | null; housekeeping_error?: string 
 /** What runs on its own: a project's worker round, a project's schedule, the daily housekeeping. */
 type CronKind = 'worker' | 'schedule' | 'housekeeping'
 
-export type CronJob = {
+type CronJob = {
   /** `worker:<project>`, `schedule:<id>`, `housekeeping`. */
   key: string
   kind: CronKind
@@ -174,29 +175,33 @@ const schedulesOff = (
  * Every job that runs on a timer, with its interval (or cron expression) and its next and last
  * time; with a range, the times each cron schedule runs in it.
  */
-const listCronJobs = async (
+const listCronJobs = Effect.fn('calendar.listCronJobs')(function* (
   db: Db,
   status: LoopStatus,
-  range: Range | null = null,
-): Promise<CronJob[]> => {
-  const settings = await dual(getSettings(db))
-  const live = (await db.select().from(projects).orderBy(asc(projects.id))).filter(
-    (p) => !p.archived,
-  )
+  range?: Range,
+) {
+  const settings = yield* getSettings(db)
+  const live = (yield* tryDb('calendar.projects', () =>
+    db.select().from(projects).orderBy(asc(projects.id)),
+  )).filter((p) => !p.archived)
   const byId = new Map(live.map((p) => [p.id, p]))
   const offOf = (p: ProjectRow) => projectOff(p, settings.paused, status !== null)
-  const scheduleJobs = (await db.select().from(schedules).orderBy(asc(schedules.id))).flatMap(
-    (s) => {
+  const rows = yield* tryDb('calendar.schedules', () =>
+    db.select().from(schedules).orderBy(asc(schedules.id)),
+  )
+  // a job's times in the range are read from its cron expression, which refuses one it cannot read
+  const scheduleJobs = yield* trySync(() =>
+    rows.flatMap((s) => {
       const p = byId.get(s.project_id)
       if (!p) return []
       const off = s.enabled
         ? schedulesOff(p, settings.paused, status !== null, !s.create_card && !s.url)
         : 'schedule off'
-      return [scheduleJob(s, p, off, range)]
-    },
+      return [scheduleJob(s, p, off, range ?? null)]
+    }),
   )
   return [...live.map((p) => workerJob(p, offOf(p))), ...scheduleJobs, housekeepingJob(status)]
-}
+})
 
 /** The most runs of a range the calendar is sent. */
 const MAX_RUNS = 1000
@@ -206,26 +211,28 @@ const MAX_RUNS = 1000
  * `MAX_RUNS` the newest are the ones kept, and `truncated` says so: the days nearest today are the
  * ones looked at, and a range cut at its old end must not read as "nothing ran lately".
  */
-const runsBetween = async (db: Db, from: Date, to: Date) => {
-  const newest = await db
-    .select({
-      id: runs.id,
-      card_id: runs.card_id,
-      card_title: cards.title,
-      schedule_name: schedules.name,
-      project_id: runs.project_id,
-      status: runs.status,
-      started_at: runs.started_at,
-      ended_at: runs.ended_at,
-    })
-    .from(runs)
-    .leftJoin(cards, eq(cards.id, runs.card_id))
-    .leftJoin(schedules, eq(schedules.id, runs.schedule_id))
-    .where(and(gte(runs.started_at, from), lt(runs.started_at, to)))
-    .orderBy(desc(runs.started_at), desc(runs.id))
-    .limit(MAX_RUNS + 1)
+const runsBetween = Effect.fn('calendar.runsBetween')(function* (db: Db, from: Date, to: Date) {
+  const newest = yield* tryDb('calendar.runs', () =>
+    db
+      .select({
+        id: runs.id,
+        card_id: runs.card_id,
+        card_title: cards.title,
+        schedule_name: schedules.name,
+        project_id: runs.project_id,
+        status: runs.status,
+        started_at: runs.started_at,
+        ended_at: runs.ended_at,
+      })
+      .from(runs)
+      .leftJoin(cards, eq(cards.id, runs.card_id))
+      .leftJoin(schedules, eq(schedules.id, runs.schedule_id))
+      .where(and(gte(runs.started_at, from), lt(runs.started_at, to)))
+      .orderBy(desc(runs.started_at), desc(runs.id))
+      .limit(MAX_RUNS + 1),
+  )
   return { runs: newest.slice(0, MAX_RUNS).reverse(), truncated: newest.length > MAX_RUNS }
-}
+})
 
 /** A schedule's day with more runs than this is one line in the calendar, not a mark each. */
 const FEW_RUNS = 6
@@ -247,28 +254,38 @@ const ranBetween = (from: Date, to: Date) =>
  * times a month, which the page neither needs nor should be sent. `day_start` is `from` plus whole
  * days.
  */
-const commandDaysBetween = async (db: Db, from: Date, to: Date) => {
+const commandDaysBetween = Effect.fn('calendar.commandDaysBetween')(function* (
+  db: Db,
+  from: Date,
+  to: Date,
+) {
   const day = dayOf(from)
-  const rows = await db
-    .select({
-      schedule_id: scheduleRuns.schedule_id,
-      project_id: scheduleRuns.project_id,
-      day,
-      count: sql<number>`count(*)::int`,
-      failed: sql<number>`count(*) filter (where ${scheduleRuns.status} in ('failed', 'timed_out'))::int`,
-    })
-    .from(scheduleRuns)
-    .where(ranBetween(from, to))
-    .groupBy(scheduleRuns.schedule_id, scheduleRuns.project_id, sql`3`)
-    .orderBy(sql`3`, scheduleRuns.schedule_id)
+  const rows = yield* tryDb('calendar.commandDays', () =>
+    db
+      .select({
+        schedule_id: scheduleRuns.schedule_id,
+        project_id: scheduleRuns.project_id,
+        day,
+        count: sql<number>`count(*)::int`,
+        failed: sql<number>`count(*) filter (where ${scheduleRuns.status} in ('failed', 'timed_out'))::int`,
+      })
+      .from(scheduleRuns)
+      .where(ranBetween(from, to))
+      .groupBy(scheduleRuns.schedule_id, scheduleRuns.project_id, sql`3`)
+      .orderBy(sql`3`, scheduleRuns.schedule_id),
+  )
   return rows.map(({ day: index, ...row }) => ({
     ...row,
     day_start: new Date(from.getTime() + index * 86_400_000).toISOString(),
   }))
-}
+})
 
 /** Each time of the quiet days (a schedule's day of at most `FEW_RUNS` times), oldest first. */
-const commandRunsBetween = (db: Db, from: Date, to: Date) => {
+const commandRunsBetween = Effect.fn('calendar.commandRunsBetween')((
+  db: Db,
+  from: Date,
+  to: Date,
+) => {
   const numbered = db
     .select({
       id: scheduleRuns.id,
@@ -286,47 +303,51 @@ const commandRunsBetween = (db: Db, from: Date, to: Date) => {
     .from(scheduleRuns)
     .where(ranBetween(from, to))
     .as('numbered')
-  return db
-    .select({
-      id: numbered.id,
-      schedule_id: numbered.schedule_id,
-      project_id: numbered.project_id,
-      status: numbered.status,
-      started_at: numbered.started_at,
-      ended_at: numbered.ended_at,
-      exit_code: numbered.exit_code,
-    })
-    .from(numbered)
-    .where(lte(numbered.in_day, FEW_RUNS))
-    .orderBy(asc(numbered.started_at))
-}
+  return tryDb('calendar.commandRuns', () =>
+    db
+      .select({
+        id: numbered.id,
+        schedule_id: numbered.schedule_id,
+        project_id: numbered.project_id,
+        status: numbered.status,
+        started_at: numbered.started_at,
+        ended_at: numbered.ended_at,
+        exit_code: numbered.exit_code,
+      })
+      .from(numbered)
+      .where(lte(numbered.in_day, FEW_RUNS))
+      .orderBy(asc(numbered.started_at)),
+  )
+})
 
 const MAX_RANGE_MS = 62 * 86_400_000
 
-export const calendarService = {
-  read: (db: Db, loopStatus: () => Promise<LoopStatus>, query: { from: string; to: string }) =>
-    Effect.gen(function* () {
-      const from = new Date(query.from)
-      const to = new Date(query.to)
-      if (!(from < to) || to.getTime() - from.getTime() > MAX_RANGE_MS) {
-        return yield* new CalendarRangeError({
-          code: 'BAD_RANGE',
-          message: 'from must come before to, at most 62 days apart',
-        })
-      }
+/** The calendar of a range: every job on a timer with its times in it, and what ran in it. */
+export const readCalendar = Effect.fn('calendar.readCalendar')(function* (
+  db: Db,
+  loopStatus: () => Effect.Effect<LoopStatus, DbError>,
+  query: { from: string; to: string },
+) {
+  const from = new Date(query.from)
+  const to = new Date(query.to)
+  if (!(from < to) || to.getTime() - from.getTime() > MAX_RANGE_MS) {
+    return yield* new CalendarRangeError({
+      code: 'BAD_RANGE',
+      message: 'from must come before to, at most 62 days apart',
+    })
+  }
 
-      const loop = yield* Effect.promise(loopStatus)
-      const jobs = yield* Effect.promise(() => listCronJobs(db, loop, { from, to }))
-      const history = yield* Effect.promise(() => runsBetween(db, from, to))
-      const days = yield* Effect.promise(() => commandDaysBetween(db, from, to))
-      const commands = yield* Effect.promise(async () => commandRunsBetween(db, from, to))
-      return {
-        jobs,
-        runs: history.runs,
-        // more ran in the range than are listed: the oldest are the ones left out
-        runs_truncated: history.truncated,
-        command_days: days,
-        command_runs: commands,
-      }
-    }),
-}
+  const loop = yield* loopStatus()
+  const jobs = yield* listCronJobs(db, loop, { from, to })
+  const history = yield* runsBetween(db, from, to)
+  const days = yield* commandDaysBetween(db, from, to)
+  const commands = yield* commandRunsBetween(db, from, to)
+  return {
+    jobs,
+    runs: history.runs,
+    // more ran in the range than are listed: the oldest are the ones left out
+    runs_truncated: history.truncated,
+    command_days: days,
+    command_runs: commands,
+  }
+})

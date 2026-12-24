@@ -3,8 +3,9 @@ import { open, readdir, readlink, stat, type FileHandle } from 'node:fs/promises
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { Effect } from 'effect'
+import { Deferred, Effect } from 'effect'
 
+import { tryFile } from '../effect/run'
 import { ps } from '../process'
 import { exec } from '../worker/git'
 import {
@@ -16,7 +17,6 @@ import {
   record,
 } from './agent-files'
 import { conflict, notFound } from './errors'
-import { dual } from '../effect/bridge'
 
 /**
  * The Claude Code and Codex sessions open on this machine, whoever started them: a terminal, an
@@ -77,7 +77,7 @@ const codexHome = () => process.env['CODEX_HOME'] ?? join(homedir(), '.codex')
 const str = (v: unknown) => (typeof v === 'string' ? v : null)
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 const none = (): Tokens => ({ input: 0, output: 0, cache_read: 0, cache_write: 0 })
-const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString())
+const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toJSON())
 
 /** A line of a session file as an object; null for one that does not read (cut short, not JSON). */
 const lineOf = (text: string | null): Record<string, unknown> | null => {
@@ -105,11 +105,16 @@ const PROC_FIELDS = ['eww', '-o', 'pid=,ppid=,lstart=,command=', '-p']
  * What `ps` says of these pids. One it will not take (a number too large for this system) makes
  * it say nothing of the others either: then each is asked alone, and only that one is lost.
  */
-const psRows = async (pids: readonly number[]): Promise<string> => {
-  const r = await dual(ps([...PROC_FIELDS, pids.join(',')]))
+const psRows = Effect.fn('local-sessions.psRows')(function* (pids: readonly number[]) {
+  const r = yield* ps([...PROC_FIELDS, pids.join(',')])
   if (r.stderr.trim() === '' || pids.length < 2) return r.stdout
-  return (await Promise.all(pids.map((pid) => psRows([pid])))).join('\n')
-}
+  // a pid asked alone is answered as it is, refused or not
+  const alone = yield* Effect.all(
+    pids.map((pid) => ps([...PROC_FIELDS, String(pid)])),
+    { concurrency: 'unbounded' },
+  )
+  return alone.map((one) => one.stdout).join('\n')
+})
 
 /**
  * The processes asked for, in one `ps`: when each started (to tell a pid the OS gave to another
@@ -117,10 +122,10 @@ const psRows = async (pids: readonly number[]): Promise<string> => {
  * environment only to its own user, which kammacron is. Values are never kept, only which names
  * are there.
  */
-const processes = async (pids: readonly number[]): Promise<Map<number, Proc>> => {
+const processes = Effect.fn('local-sessions.processes')(function* (pids: readonly number[]) {
   const out = new Map<number, Proc>()
   if (pids.length === 0) return out
-  for (const line of (await psRows([...new Set(pids)])).split('\n')) {
+  for (const line of (yield* psRows([...new Set(pids)])).split('\n')) {
     // pid, ppid, then `lstart` (five words: Thu Nov 19 01:59:25 2026), then the command and its env
     const m = /^\s*(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*)$/.exec(line)
     if (!m) continue
@@ -135,7 +140,7 @@ const processes = async (pids: readonly number[]): Promise<Map<number, Proc>> =>
     })
   }
   return out
-}
+})
 
 /** How a process pays, from its environment: an API key or a cloud provider, else the plan. */
 const billingOf = (
@@ -262,11 +267,11 @@ const TURN_WORDS = /"(?:task_started|task_complete|turn_aborted)"/
  * when it began (ms), or null when the last turn had ended. Read a tail's length at a time going
  * back, since a turn that has written megabytes began that far before the file's end.
  */
-const turnBefore = async (file: FileHandle, end: number): Promise<number | null> => {
+const turnBefore = Effect.fnUntraced(function* (file: FileHandle, end: number) {
   let stop = end
   while (stop > 0 && end - stop < BACK_BYTES) {
     const start = Math.max(0, stop - TAIL_BYTES)
-    const part = await dual(linesBetween(file, start, stop, start === 0))
+    const part = yield* linesBetween(file, start, stop, start === 0)
     for (const text of part.lines.reverse()) {
       // most lines are a tool's output, megabytes of it: only one that names a turn is parsed
       const turn = TURN_WORDS.test(text) ? turnOf(lineOf(text) ?? {}) : undefined
@@ -276,51 +281,66 @@ const turnBefore = async (file: FileHandle, end: number): Promise<number | null>
     stop = part.head !== null && part.head < stop ? part.head : start
   }
   return null
-}
+})
 
 /**
  * A file read on from where `kept` left it, or its tail read anew: when it is new here, is
  * another file by now, was cut short, or grew by more than a tail since.
  */
-const readOn = async (
+const readOn = Effect.fnUntraced(function* (
   path: string,
   info: Stats,
   key: string,
   kept: Reading | undefined,
   reader: Reader,
-): Promise<Reading> => {
+) {
   const follows =
     kept?.ino === info.ino && info.size >= kept.next && info.size - kept.next <= TAIL_BYTES
   const on = follows ? kept : null
   const start = on ? on.next : Math.max(0, info.size - TAIL_BYTES)
   // a copy: a read that fails halfway leaves what was kept as it was, to be read on again
   const tail = on ? { ...on.tail, turns: [...on.tail.turns] } : emptyTail()
-  const file = await open(path, 'r')
-  try {
-    const part = await dual(linesBetween(file, start, info.size, on ? on.aligned : start === 0))
-    let turn = false
-    for (const text of part.lines) {
-      const line = lineOf(text)
-      if (line && reader.line(tail, line)) turn = true
-    }
-    // a turn longer than the tail began before it: where is looked for once, then carried
-    if (!on && reader.turns && !turn && start > 0)
-      tail.open = await turnBefore(file, part.head ?? start)
-    return { key, ino: info.ino, next: part.next, aligned: part.aligned, tail }
-  } finally {
-    await file.close()
-  }
-}
+  // closed whatever came of the read; a close that fails makes the read a failed one
+  return yield* Effect.acquireUseRelease(
+    tryFile('open', path, () => open(path, 'r')),
+    (file) =>
+      Effect.gen(function* () {
+        const part = yield* linesBetween(file, start, info.size, on ? on.aligned : start === 0)
+        let turn = false
+        for (const text of part.lines) {
+          const line = lineOf(text)
+          if (line && reader.line(tail, line)) turn = true
+        }
+        // a turn longer than the tail began before it: where is looked for once, then carried
+        if (!on && reader.turns && !turn && start > 0)
+          tail.open = yield* turnBefore(file, part.head ?? start)
+        const reading: Reading = {
+          key,
+          ino: info.ino,
+          next: part.next,
+          aligned: part.aligned,
+          tail,
+        }
+        return reading
+      }),
+    (file) => tryFile('close', path, () => file.close()),
+  )
+})
 
-const readTail = async (path: string, reader: Reader, scan: Scan): Promise<Tail | null> => {
+const readTail = Effect.fnUntraced(function* (path: string, reader: Reader, scan: Scan) {
   scan.read.add(path)
-  const info = await stat(path).catch(() => null)
+  const info = yield* tryFile('stat', path, () => stat(path)).pipe(Effect.orElseSucceed(() => null))
   if (!info) return null
   const key = `${String(info.size)}:${String(info.mtimeMs)}`
   const kept = tails.get(path)
-  // one that went between the two reads is read again the next time
+  // one that went between the two reads is read again the next time; whatever went wrong in
+  // reading it (not only what the disk refused), what was kept of it stays
   const reading =
-    kept?.key === key ? kept : await readOn(path, info, key, kept, reader).catch(() => null)
+    kept?.key === key
+      ? kept
+      : yield* readOn(path, info, key, kept, reader).pipe(
+          Effect.catchCause(() => Effect.succeed(null)),
+        )
   if (reading && reading !== kept) {
     // the tokens of the last hour are all that is asked of them
     reading.tail.turns = reading.tail.turns.filter((turn) => turn.at >= scan.now - HOUR)
@@ -329,7 +349,7 @@ const readTail = async (path: string, reader: Reader, scan: Scan): Promise<Tail 
   const tail = (reading ?? kept)?.tail ?? emptyTail()
   // no line of it says when: the file's own time does
   return tail.last === null ? { ...tail, last: info.mtimeMs } : tail
-}
+})
 
 const sumSince = (turns: readonly Turn[], since: number): Tokens =>
   turns
@@ -357,14 +377,21 @@ type ClaudeEntry = {
   procStart: string | null
 }
 
-const claudeEntries = async (home: string): Promise<ClaudeEntry[]> => {
+/** A folder's entries; none when it is not there or cannot be listed. */
+const namesIn = Effect.fnUntraced(function* (dir: string) {
+  return yield* tryFile('list', dir, () => readdir(dir)).pipe(
+    Effect.orElseSucceed(() => [] as string[]),
+  )
+})
+
+const claudeEntries = Effect.fn('local-sessions.claudeEntries')(function* (home: string) {
   const dir = join(home, 'sessions')
-  const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith('.json'))
+  const names = (yield* namesIn(dir)).filter((n) => n.endsWith('.json'))
   const out: ClaudeEntry[] = []
   for (const name of names) {
     // Claude Code writes its file again at each change of status: one caught half written does
     // not read, and is left out this once while the others stay
-    const d = record(await dual(readJson(join(dir, name))))
+    const d = record(yield* readJson(join(dir, name)))
     const pid = d['pid']
     const sessionId = str(d['sessionId'])
     // the pids go to `ps` in one list, which takes whole numbers above 0 and nothing else
@@ -381,33 +408,33 @@ const claudeEntries = async (home: string): Promise<ClaudeEntry[]> => {
     })
   }
   return out
-}
+})
 
 /** `projects/<folder>/<session id>.jsonl`, found by the id (the folder's name is the cwd, encoded). */
-const transcripts = async (home: string): Promise<Map<string, string>> => {
+const transcripts = Effect.fn('local-sessions.transcripts')(function* (home: string) {
   const root = join(home, 'projects')
   const out = new Map<string, string>()
-  for (const folder of await readdir(root).catch(() => [] as string[]))
-    for (const name of await readdir(join(root, folder)).catch(() => [] as string[]))
+  for (const folder of yield* namesIn(root))
+    for (const name of yield* namesIn(join(root, folder)))
       if (name.endsWith('.jsonl'))
         out.set(name.slice(0, -'.jsonl'.length), join(root, folder, name))
   return out
-}
+})
 
 const CLAUDE_STATUS: Record<string, SessionStatus> = { busy: 'working', shell: 'shell' }
 
-const claudeSessions = async (scan: Scan) => {
+const claudeSessions = Effect.fn('local-sessions.claudeSessions')(function* (scan: Scan) {
   const home = claudeHome()
-  const entries = await claudeEntries(home)
-  const procs = await processes(entries.map((e) => e.pid))
-  const files = entries.length ? await transcripts(home) : new Map<string, string>()
+  const entries = yield* claudeEntries(home)
+  const procs = yield* processes(entries.map((e) => e.pid))
+  const files = entries.length ? yield* transcripts(home) : new Map<string, string>()
   const out: LocalSession[] = []
   for (const e of entries) {
     const proc = procs.get(e.pid)
     // a file left behind by a process that is gone (or whose pid now belongs to another program)
     if (!sameProcess(proc, e.procStart)) continue
     const path = files.get(e.sessionId)
-    const t = path ? await readTail(path, CLAUDE, scan) : null
+    const t = path ? yield* readTail(path, CLAUDE, scan) : null
     const status = CLAUDE_STATUS[e.status] ?? 'idle'
     const last = t?.last ?? null
     const busySince = Math.max(last ?? 0, e.statusUpdatedAt ?? 0)
@@ -436,7 +463,7 @@ const claudeSessions = async (scan: Scan) => {
     })
   }
   return out
-}
+})
 
 // ---------------------------------------------------------------- Codex
 
@@ -447,24 +474,28 @@ const LSOF_TIMEOUT_MS = 5000
  * does (a machine without `lsof`, or one that does not answer in time): the process is listed
  * still, only not matched to its conversation.
  */
-const cwdOf = async (pid: number): Promise<string | null> => {
-  if (process.platform === 'linux') return readlink(`/proc/${String(pid)}/cwd`).catch(() => null)
-  const r = await dual(
-    exec(['lsof', '-a', '-p', String(pid), '-d', 'cwd', '-Fn'], {
-      cwd: '/',
-      timeoutMs: LSOF_TIMEOUT_MS,
-    }),
-  ).catch(() => null)
+const cwdOf = Effect.fnUntraced(function* (pid: number) {
+  if (process.platform === 'linux') {
+    const link = `/proc/${String(pid)}/cwd`
+    return yield* tryFile('readlink', link, () => readlink(link)).pipe(
+      Effect.orElseSucceed(() => null),
+    )
+  }
+  // no answer from `lsof`, whatever went wrong (not there, not started): no directory
+  const r = yield* exec(['lsof', '-a', '-p', String(pid), '-d', 'cwd', '-Fn'], {
+    cwd: '/',
+    timeoutMs: LSOF_TIMEOUT_MS,
+  }).pipe(Effect.catchCause(() => Effect.succeed(null)))
   return (r && /^n(.+)$/m.exec(r.stdout)?.[1]) ?? null
-}
+})
 
 /**
  * Codex processes of their own (the terminal's `codex`, `codex exec`), not the app's server, each
  * with the directory it works in.
  */
-const codexProcesses = async () => {
+const codexProcesses = Effect.fn('local-sessions.codexProcesses')(function* () {
   // no answer from `ps`: no process is known, and a conversation with a turn going is listed still
-  const r = await dual(ps(['-Ao', 'pid=,command='])).catch(() => null)
+  const r = yield* ps(['-Ao', 'pid=,command=']).pipe(Effect.catchCause(() => Effect.succeed(null)))
   const pids: number[] = []
   for (const line of (r?.stdout ?? '').split('\n')) {
     const m = /^\s*(\d+)\s+(\S+)(.*)$/.exec(line)
@@ -474,17 +505,25 @@ const codexProcesses = async () => {
     pids.push(Number(m[1]))
   }
   // asked together: one that does not answer costs its own wait, not one for each
-  return new Map(await Promise.all(pids.map(async (pid) => [pid, await cwdOf(pid)] as const)))
-}
+  return new Map(
+    yield* Effect.all(
+      pids.map((pid) => cwdOf(pid).pipe(Effect.map((cwd) => [pid, cwd] as const))),
+      { concurrency: 'unbounded' },
+    ),
+  )
+})
 
 /** How Codex is signed in: `auth.json`'s mode (a ChatGPT plan, or an API key). */
-const codexSignIn = async (home: string): Promise<Billing> => {
-  const auth = record(await dual(readJson(join(home, 'auth.json'))))
+const signInOf = (auth: Record<string, unknown>): Billing => {
   const mode = str(auth['auth_mode'])
   if (mode === 'chatgpt') return 'subscription'
   if (mode === 'apikey' || str(auth['OPENAI_API_KEY'])) return 'api'
   return 'unknown'
 }
+
+const codexSignIn = Effect.fn('local-sessions.codexSignIn')(function* (home: string) {
+  return signInOf(record(yield* readJson(join(home, 'auth.json'))))
+})
 
 type CodexContext = {
   byCwd: Map<string, number[]>
@@ -500,29 +539,25 @@ type CodexMeta = { id: string; cwd: string; startedAt: string | null }
 const metas = new Map<string, CodexMeta>()
 
 /** The first line of a Codex session file: which conversation, where, and from what. */
-const codexMeta = async (path: string, scan: Scan): Promise<CodexMeta | null> => {
+const codexMeta = Effect.fnUntraced(function* (path: string, scan: Scan) {
   scan.read.add(path)
   const kept = metas.get(path)
   if (kept) return kept
   // the first line only: the file after it is megabytes, and this is asked every few seconds
-  const head = lineOf(await dual(firstLine(path)).catch(() => null)) ?? {}
+  const head = lineOf(yield* firstLine(path).pipe(Effect.orElseSucceed(() => null))) ?? {}
   const meta = record(head['payload'])
   const id = str(meta['id'])
   const cwd = str(meta['cwd'])
   if (head['type'] !== 'session_meta' || !id || !cwd) return null
-  const found = { id, cwd, startedAt: str(meta['timestamp']) }
+  const found: CodexMeta = { id, cwd, startedAt: str(meta['timestamp']) }
   metas.set(path, found)
   return found
-}
+})
 
 /** One Codex conversation, when it has a process of its own or a turn going; null otherwise. */
-const codexSession = async (
-  path: string,
-  scan: Scan,
-  c: CodexContext,
-): Promise<LocalSession | null> => {
-  const meta = await codexMeta(path, scan)
-  const t = meta ? await readTail(path, CODEX, scan) : null
+const codexSession = Effect.fnUntraced(function* (path: string, scan: Scan, c: CodexContext) {
+  const meta = yield* codexMeta(path, scan)
+  const t = meta ? yield* readTail(path, CODEX, scan) : null
   if (!meta || !t) return null
   // the newest conversation in a folder belongs to the one codex process working there, if one is
   const pids = (c.byCwd.get(meta.cwd) ?? []).filter((p) => !c.claimed.has(p))
@@ -533,7 +568,7 @@ const codexSession = async (
   if (pid === null && !open) return null
   const proc = pid === null ? undefined : c.procs.get(pid)
   const keyed = billingOf(proc, ['OPENAI_API_KEY', 'CODEX_API_KEY'], []) === 'api'
-  return {
+  const session: LocalSession = {
     agent: 'codex',
     id: meta.id,
     pid,
@@ -551,23 +586,24 @@ const codexSession = async (
     run_id: pid === null ? null : scan.runOf(pid),
     stoppable: pid !== null,
   }
-}
+  return session
+})
 
-const codexSessions = async (scan: Scan) => {
+const codexSessions = Effect.fn('local-sessions.codexSessions')(function* (scan: Scan) {
   const home = codexHome()
-  const files = (await dual(recentSessions(join(home, 'sessions')))).filter(
+  const files = (yield* recentSessions(join(home, 'sessions'))).filter(
     (f) => scan.now - f.mtime < 24 * HOUR,
   )
-  const running = await codexProcesses()
+  const running = yield* codexProcesses()
   const byCwd = new Map<string, number[]>()
   for (const [pid, cwd] of running)
     if (cwd !== null) byCwd.set(cwd, [...(byCwd.get(cwd) ?? []), pid])
-  const procs = await processes([...running.keys()])
-  const signIn = await codexSignIn(home)
+  const procs = yield* processes([...running.keys()])
+  const signIn = yield* codexSignIn(home)
   const out: LocalSession[] = []
   const claimed = new Set<number>()
   for (const file of files) {
-    const found = await codexSession(file.path, scan, { byCwd, claimed, procs, signIn })
+    const found = yield* codexSession(file.path, scan, { byCwd, claimed, procs, signIn })
     if (found) out.push(found)
   }
   // a codex open with no conversation of the last day, or whose directory could not be told:
@@ -575,7 +611,7 @@ const codexSessions = async (scan: Scan) => {
   for (const [pid, cwd] of running)
     if (!claimed.has(pid)) out.push(codexProcessOnly(pid, cwd, signIn, scan.runOf(pid)))
   return out
-}
+})
 
 /** The folder a process works in, by its last name; `codex` when that could not be told. */
 const folderName = (cwd: string | null) => {
@@ -616,12 +652,19 @@ const forget = (kept: Map<string, unknown>, read: ReadonlySet<string>) => {
   for (const path of kept.keys()) if (!read.has(path)) kept.delete(path)
 }
 
-const readMachine = async (runOf: (pid: number) => number | null): Promise<LocalSession[]> => {
+const readMachine = Effect.fn('local-sessions.readMachine')(function* (
+  runOf: (pid: number) => number | null,
+) {
   const scan: Scan = { now: Date.now(), runOf, read: new Set() }
-  const [claude, codex] = await Promise.all([
-    claudeSessions(scan).catch(() => []),
-    codexSessions(scan).catch(() => []),
-  ])
+  // a tool whose files or processes could not be read at all, whatever went wrong, is left out:
+  // the other's sessions are listed still
+  const [claude, codex] = yield* Effect.all(
+    [
+      claudeSessions(scan).pipe(Effect.catchCause(() => Effect.succeed<LocalSession[]>([]))),
+      codexSessions(scan).pipe(Effect.catchCause(() => Effect.succeed<LocalSession[]>([]))),
+    ],
+    { concurrency: 'unbounded' },
+  )
   forget(tails, scan.read)
   forget(metas, scan.read)
   return [...claude, ...codex].sort(
@@ -629,48 +672,62 @@ const readMachine = async (runOf: (pid: number) => number | null): Promise<Local
       ORDER[a.status] - ORDER[b.status] ||
       (b.last_activity_at ?? '').localeCompare(a.last_activity_at ?? ''),
   )
-}
+})
 
-let reading: Promise<LocalSession[]> | null = null
+/** The reading that is going, for whoever asks meanwhile; null between two of them. */
+let reading: Deferred.Deferred<LocalSession[]> | null = null
 
 /**
  * Every Claude Code and Codex session open on this machine, working ones first. `runOf` names the
- * kammacron run a process belongs to, when it is one of kammacron's. One reading at a time: a
- * page asks every few seconds whether the last has answered or not, and what is kept of each file
- * is read on by one of them only; whoever asks meanwhile gets the reading that is going.
+ * kammacron run a process belongs to, when it is one of kammacron's (none is, when omitted). One
+ * reading at a time: a page asks every few seconds whether the last has answered or not, and what
+ * is kept of each file is read on by one of them only; whoever asks meanwhile gets the reading
+ * that is going.
  */
-export const localSessions = (
-  runOf: (pid: number) => number | null = () => null,
-): Promise<LocalSession[]> => {
-  reading ??= readMachine(runOf).finally(() => {
-    reading = null
-  })
-  return reading
-}
+export const localSessions = Effect.fn('local-sessions.localSessions')(function* (
+  runOf?: (pid: number) => number | null,
+) {
+  if (reading) return yield* Deferred.await(reading)
+  const mine = Deferred.makeUnsafe<LocalSession[]>()
+  reading = mine
+  return yield* readMachine(runOf ?? (() => null)).pipe(
+    Effect.onExit((exit) => {
+      reading = null
+      return Deferred.done(mine, exit)
+    }),
+  )
+})
 
 /**
  * Whether the process still runs. One that has exited but that its parent has not yet waited for
  * (a zombie, `Z` in ps) answers a signal still: it counts as gone, since it runs nothing.
  */
-const alive = async (pid: number) => {
+const alive = Effect.fnUntraced(function* (pid: number) {
   try {
     process.kill(pid, 0)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EPERM') return false
   }
-  const r = await dual(ps(['-o', 'stat=', '-p', String(pid)])).catch(() => null)
+  const r = yield* ps(['-o', 'stat=', '-p', String(pid)]).pipe(
+    Effect.catchCause(() => Effect.succeed(null)),
+  )
   // `ps` answers 1 for a pid that is gone; when it did not answer at all, nothing says it is
   if (!r || (r.code !== 0 && r.code !== 1)) return true
   const state = r.stdout.trim()
   return state !== '' && !state.startsWith('Z')
-}
+})
 
 /**
  * Ends a session's process, as Ctrl+C twice would: SIGINT (the conversation is kept, and
  * `claude --resume` or `codex resume` takes it up again), then SIGTERM, then SIGKILL, a few
  * seconds apart, until it is gone. Only a pid the list gives now: never any process at all.
+ * `wait` is the pause between two looks at the process (a sleep, when omitted).
  */
-export const stopProcess = async (pid: number, wait = (ms: number) => Bun.sleep(ms)) => {
+export const stopProcess = Effect.fn('local-sessions.stopProcess')(function* (
+  pid: number,
+  wait?: (ms: number) => Effect.Effect<unknown>,
+) {
+  const pause = wait ?? ((ms: number) => Effect.sleep(ms))
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGKILL'] as const) {
     try {
       process.kill(pid, signal)
@@ -678,48 +735,55 @@ export const stopProcess = async (pid: number, wait = (ms: number) => Bun.sleep(
       return true // gone already
     }
     for (let i = 0; i < 15; i++) {
-      await wait(200)
-      if (!(await alive(pid))) return true
+      yield* pause(200)
+      if (!(yield* alive(pid))) return true
     }
   }
-  return !(await alive(pid))
-}
-
-export const localSessionService = {
-  list: (runOf: (pid: number) => number | null) => Effect.promise(() => localSessions(runOf)),
-  stop: (
-    runOf: (pid: number) => number | null,
-    stopRun: (id: number) => boolean,
-    target: Pick<LocalSession, 'agent' | 'id'>,
-  ) =>
-    Effect.gen(function* () {
-      const sessions = yield* localSessionService.list(runOf)
-      const session = sessions.find((s) => s.agent === target.agent && s.id === target.id)
-      if (!session) return yield* notFound('session', target.id)
-      if (!session.stoppable && session.run_id === null)
-        return yield* conflict(
-          'NOT_STOPPABLE',
-          'this session has no process that is surely its own to end',
-        )
-      return { stopped: yield* Effect.promise(() => stopSession(session, stopRun)) }
-    }),
-  stopWorking: (runOf: (pid: number) => number | null, stopRun: (id: number) => boolean) =>
-    Effect.gen(function* () {
-      const sessions = yield* localSessionService.list(runOf)
-      const going = sessions.filter((s) => s.status !== 'idle')
-      const results = yield* Effect.promise(() =>
-        Promise.all(going.map(async (s) => ({ id: s.id, stopped: await stopSession(s, stopRun) }))),
-      )
-      return {
-        stopped: results.filter((r) => r.stopped).map((r) => r.id),
-        left: results.filter((r) => !r.stopped).map((r) => r.id),
-      }
-    }),
-}
+  return !(yield* alive(pid))
+})
 
 /** Kammacron's own sessions stop through their run so the card goes back. */
-const stopSession = async (session: LocalSession, stopRun: (id: number) => boolean) => {
+const stopSession = Effect.fn('local-sessions.stopSession')(function* (
+  session: LocalSession,
+  stopRun: (id: number) => boolean,
+) {
   if (session.run_id !== null && stopRun(session.run_id)) return true
   if (!session.stoppable || session.pid === null) return false
-  return stopProcess(session.pid)
-}
+  return yield* stopProcess(session.pid)
+})
+
+/** Ends one session of the list as it is now; refused for one with no process surely its own. */
+export const stopLocalSession = Effect.fn('local-sessions.stopLocalSession')(function* (
+  runOf: (pid: number) => number | null,
+  stopRun: (id: number) => boolean,
+  target: Pick<LocalSession, 'agent' | 'id'>,
+) {
+  const sessions = yield* localSessions(runOf)
+  const session = sessions.find((s) => s.agent === target.agent && s.id === target.id)
+  if (!session) return yield* notFound('session', target.id)
+  if (!session.stoppable && session.run_id === null)
+    return yield* conflict(
+      'NOT_STOPPABLE',
+      'this session has no process that is surely its own to end',
+    )
+  return { stopped: yield* stopSession(session, stopRun) }
+})
+
+/** Ends every session that is working or in a command, together; says which it could not. */
+export const stopWorkingSessions = Effect.fn('local-sessions.stopWorkingSessions')(function* (
+  runOf: (pid: number) => number | null,
+  stopRun: (id: number) => boolean,
+) {
+  const sessions = yield* localSessions(runOf)
+  const going = sessions.filter((s) => s.status !== 'idle')
+  const results = yield* Effect.all(
+    going.map((s) =>
+      stopSession(s, stopRun).pipe(Effect.map((stopped) => ({ id: s.id, stopped }))),
+    ),
+    { concurrency: 'unbounded' },
+  )
+  return {
+    stopped: results.filter((r) => r.stopped).map((r) => r.id),
+    left: results.filter((r) => !r.stopped).map((r) => r.id),
+  }
+})

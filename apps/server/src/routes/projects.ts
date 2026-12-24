@@ -2,12 +2,17 @@ import { liveMacro, liveRoute } from '@20baht/live/elysia'
 import { Elysia, t } from 'elysia'
 
 import type { AppContext } from '../context'
-
 import { runService } from '../effect/run'
-import { projectService } from '../services/projects'
+import {
+  createProject,
+  deleteProject,
+  getProject,
+  listProjects,
+  projectGit,
+  updateProject,
+} from '../services/projects'
 import { childEnv } from '../worker/env'
 import { idParams, oneOf } from './params'
-import { dual } from '../effect/bridge'
 
 const Id = idParams()
 
@@ -102,8 +107,7 @@ export const projectRoutes = (ctx: AppContext) => {
       .use(liveMacro(ctx.live))
       .get(
         '/projects',
-        ({ query }) =>
-          runService(projectService.list(ctx.db, { archived: query.archived ?? false })),
+        ({ query }) => runService(listProjects(ctx.db, { archived: query.archived ?? false })),
         {
           query: t.Object({
             archived: t.Optional(
@@ -118,20 +122,13 @@ export const projectRoutes = (ctx: AppContext) => {
           },
         },
       )
-      .get(
-        '/projects/:id',
-        ({ params }) => runService(projectService.get(ctx.db, Number(params.id))),
-        {
-          params: Id,
-          detail: { operationId: 'get_project', summary: 'One project' },
-        },
-      )
+      .get('/projects/:id', ({ params }) => runService(getProject(ctx.db, Number(params.id))), {
+        params: Id,
+        detail: { operationId: 'get_project', summary: 'One project' },
+      })
       .get(
         '/projects/:id/git',
-        ({ params }) =>
-          runService(
-            projectService.git(ctx.db, Number(params.id), () => dual(childEnv(ctx.worker))),
-          ),
+        ({ params }) => runService(projectGit(ctx.db, Number(params.id), childEnv(ctx.worker))),
         {
           params: Id,
           detail: {
@@ -144,7 +141,7 @@ export const projectRoutes = (ctx: AppContext) => {
       // Project settings steer the worker (its tools, its prompt): never tools.
       .post(
         '/projects',
-        ({ body }) => runService(projectService.create(ctx.db, body, ctx.worker.dataDir)),
+        ({ body }) => runService(createProject(ctx.db, body, ctx.worker.dataDir)),
         {
           body: t.Object({ slug: t.String(), ...ProjectFields }),
           detail: { operationId: 'create_project', summary: 'Create a project' },
@@ -153,7 +150,7 @@ export const projectRoutes = (ctx: AppContext) => {
       .patch(
         '/projects/:id',
         ({ params, body }) =>
-          runService(projectService.update(ctx.db, Number(params.id), body, ctx.worker.dataDir)),
+          runService(updateProject(ctx.db, Number(params.id), body, ctx.worker.dataDir)),
         {
           params: Id,
           body: t.Partial(t.Object({ slug: t.String(), archived: t.Boolean(), ...ProjectFields })),
@@ -164,9 +161,7 @@ export const projectRoutes = (ctx: AppContext) => {
       .delete(
         '/projects/:id',
         ({ params, query }) =>
-          runService(
-            projectService.remove(ctx.db, Number(params.id), query.confirm, ctx.worker.dataDir),
-          ),
+          runService(deleteProject(ctx.db, Number(params.id), query.confirm, ctx.worker.dataDir)),
         {
           params: Id,
           query: t.Object({ confirm: t.String() }),

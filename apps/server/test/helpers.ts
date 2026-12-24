@@ -1,3 +1,4 @@
+import { runService } from '../src/effect/run'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,7 +9,6 @@ import type { AppContext } from '../src/context'
 import postgres from 'postgres'
 
 import { openDatabase, openPostgres, type Database } from '../src/db'
-import { dual } from '../src/effect/bridge'
 
 export type TestApp = {
   ctx: AppContext
@@ -39,8 +39,8 @@ export const testApp = async (
   // TEST_DATABASE_URL: the same tests on Postgres, each from an empty schema
   const pgUrl = process.env['TEST_DATABASE_URL']
   if (pgUrl) await resetPostgres(pgUrl)
-  const database = pgUrl ? await dual(openPostgres(pgUrl)) : await dual(openDatabase())
-  const ctx = await dual(
+  const database = pgUrl ? await openPostgres(pgUrl) : await openDatabase()
+  const ctx = await runService(
     buildContext({
       database,
       dataDir,
@@ -84,9 +84,9 @@ export const testApp = async (
     call,
     json,
     close: async () => {
-      await ctx.scheduler?.stop()
+      if (ctx.scheduler) await ctx.scheduler.stop()
       ctx.live.close()
-      await dual(database.close())
+      await database.close()
       await rm(dataDir, { recursive: true, force: true })
     },
   }

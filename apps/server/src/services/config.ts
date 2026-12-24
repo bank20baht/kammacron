@@ -1,13 +1,14 @@
 import { eq } from 'drizzle-orm'
+import { Effect } from 'effect'
 import { getSchemaValidator, t } from 'elysia'
 import { isDeepStrictEqual } from 'node:util'
 import type { Executor } from '../db'
 import { projects, schedules } from '../db/schema'
-import { runService } from '../effect/run'
+import { transaction, tryDb, trySync } from '../effect/run'
 import { scheduleFields } from '../routes/schedule-schema'
 import { invalid, notFound } from './errors'
 import { knownTimezone, nextCron } from './cron'
-import { checkSchedule, scheduleService, shapeProblem } from './schedules'
+import { checkSchedule, createSchedule, shapeProblem, updateSchedule } from './schedules'
 
 const strict = { additionalProperties: false }
 const everyField = t.Object(scheduleFields)
@@ -77,6 +78,7 @@ const DEFAULTS: Omit<typeof everyField.static, 'name' | 'timezone' | 'enabled'> 
 }
 const validator = getSchemaValidator(configSchema)
 const bad = (message: string) => invalid('INVALID_CONFIG', message)
+/** Synchronous, and refuses by throwing: the CLI reads a file with it before it asks the server. */
 export const parseConfig = (raw: unknown) => {
   if (!validator.Check(raw))
     throw bad('Invalid schedule fields or types at ' + (validator.Errors(raw).First()?.path ?? '/'))
@@ -108,32 +110,44 @@ export const parseConfig = (raw: unknown) => {
 
 const operation = (exists: boolean, changes: number) =>
   exists ? (changes ? 'update' : 'unchanged') : 'create'
-export const syncConfig = async (db: Executor, id: number, raw: unknown, apply: boolean) => {
-  const config = parseConfig(raw)
-  return db.transaction(async (tx) => {
-    const [project] = await tx.select().from(projects).where(eq(projects.id, id)).for('update')
-    if (!project) throw notFound('project', id)
-    if (config.project && config.project !== project.slug) throw bad('Project mismatch')
-    const existing = await tx
-      .select()
-      .from(schedules)
-      .where(eq(schedules.project_id, id))
-      .for('update')
-    const changes = []
-    for (const item of config.schedules) {
-      const matches = existing.filter((row) => row.name === item.name)
-      if (matches.length > 1) throw bad('Ambiguous schedule ' + item.name)
-      const [old] = matches
-      await runService(checkSchedule(project, { ...old, ...item }))
-      const changed = Object.entries(item).filter(
-        ([key, v]) => !old || !isDeepStrictEqual(old[key as keyof typeof old], v),
+export const syncConfig = Effect.fn('config.syncConfig')(function* (
+  db: Executor,
+  id: number,
+  raw: unknown,
+  apply: boolean,
+) {
+  const config = yield* trySync(() => parseConfig(raw))
+  return yield* transaction(db, 'config.syncConfig', (tx) =>
+    Effect.gen(function* () {
+      const [project] = yield* tryDb('config.lockProject', () =>
+        tx.select().from(projects).where(eq(projects.id, id)).for('update'),
       )
-      const action = operation(!!old, changed.length)
-      changes.push({ name: item.name, action, fields: changed.map(([key]) => key), desired: item })
-      if (!apply || !changed.length) continue
-      if (old) await runService(scheduleService.update(tx, old.id, Object.fromEntries(changed)))
-      else await runService(scheduleService.create(tx, id, item))
-    }
-    return { project: project.slug, applied: apply, changes }
-  })
-}
+      if (!project) return yield* notFound('project', id)
+      if (config.project && config.project !== project.slug) return yield* bad('Project mismatch')
+      const existing = yield* tryDb('config.lockSchedules', () =>
+        tx.select().from(schedules).where(eq(schedules.project_id, id)).for('update'),
+      )
+      const changes = []
+      for (const item of config.schedules) {
+        const matches = existing.filter((row) => row.name === item.name)
+        if (matches.length > 1) return yield* bad('Ambiguous schedule ' + item.name)
+        const [old] = matches
+        yield* checkSchedule(project, { ...old, ...item })
+        const changed = Object.entries(item).filter(
+          ([key, v]) => !old || !isDeepStrictEqual(old[key as keyof typeof old], v),
+        )
+        const action = operation(!!old, changed.length)
+        changes.push({
+          name: item.name,
+          action,
+          fields: changed.map(([key]) => key),
+          desired: item,
+        })
+        if (!apply || !changed.length) continue
+        if (old) yield* updateSchedule(tx, old.id, Object.fromEntries(changed))
+        else yield* createSchedule(tx, id, item)
+      }
+      return { project: project.slug, applied: apply, changes }
+    }),
+  )
+})

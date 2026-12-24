@@ -1,3 +1,5 @@
+import { Effect } from 'effect'
+import { tryFile, tryParse } from './effect/run'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -28,20 +30,26 @@ export const sameSecret = (a: string, b: string) =>
 
 export const secretsPath = (dataDir: string) => join(dataDir, 'secrets.json')
 
-export const readSecrets = async (path: string): Promise<StoredSecrets | null> => {
-  try {
-    return JSON.parse(await readFile(path, 'utf8')) as StoredSecrets
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw error
-  }
-}
+export const readSecrets = Effect.fn('secrets.readSecrets')(function* (path: string) {
+  const text = yield* tryFile('read', path, () => readFile(path, 'utf8')).pipe(
+    Effect.catch((error) => (error.code === 'ENOENT' ? Effect.succeed(null) : Effect.fail(error))),
+  )
+  if (text === null) return null
+  return yield* tryParse(path, () => JSON.parse(text) as StoredSecrets)
+})
 
 /** Written to a temp file at 600 then renamed, so a crash never leaves half a file. */
-export const writeSecrets = async (path: string, secrets: Secrets) => {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+export const writeSecrets = Effect.fn('secrets.writeSecrets')(function* (
+  path: string,
+  secrets: Secrets,
+) {
+  yield* tryFile('mkdir', dirname(path), () =>
+    mkdir(dirname(path), { recursive: true, mode: 0o700 }),
+  )
   const tmp = `${path}.${String(process.pid)}.tmp`
-  await writeFile(tmp, `${JSON.stringify(secrets, null, 2)}\n`, { mode: 0o600 })
-  await chmod(tmp, 0o600)
-  await rename(tmp, path)
-}
+  yield* tryFile('writeFile', tmp, () =>
+    writeFile(tmp, `${JSON.stringify(secrets, null, 2)}\n`, { mode: 0o600 }),
+  )
+  yield* tryFile('chmod', tmp, () => chmod(tmp, 0o600))
+  yield* tryFile('rename', tmp, () => rename(tmp, path))
+})

@@ -1,3 +1,4 @@
+import { runService } from '../src/effect/run'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -13,7 +14,6 @@ import { createRedactor } from '../src/worker/redact'
 import { exec } from '../src/worker/git'
 import type { Card } from '../src/services/cards'
 import { must, testApp, type TestApp } from './helpers'
-import { dual } from '../src/effect/bridge'
 
 const PUBLIC = 'https://board.example.net'
 const REDIRECT = 'https://claude.ai/api/mcp/auth_callback'
@@ -239,7 +239,7 @@ describe('worker', () => {
 
   test('exec gives a child the environment it is handed, nothing more', async () => {
     process.env['KC_SERVER_ONLY'] = 'x'
-    const r = await dual(
+    const r = await runService(
       exec(['sh', '-c', 'echo "${KC_SERVER_ONLY:-absent}"'], {
         cwd: '/',
         env: { PATH: process.env['PATH'] },
@@ -268,12 +268,12 @@ describe('worker', () => {
         Bun.write(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { docs: { command } } }))
       const project = { slug: 'p', repo_path: dir, enabled_mcp_servers: ['docs'] }
       await write('safe')
-      await dual(approveMcpServers(dir, project))
-      expect(Object.keys((await dual(approvedServers(dir, project, dir))).servers)).toEqual([
+      await runService(approveMcpServers(dir, project))
+      expect(Object.keys((await runService(approvedServers(dir, project, dir))).servers)).toEqual([
         'docs',
       ])
       await write('other')
-      expect(await dual(approvedServers(dir, project, dir))).toEqual({
+      expect(await runService(approvedServers(dir, project, dir))).toEqual({
         servers: {},
         changed: ['docs'],
       })

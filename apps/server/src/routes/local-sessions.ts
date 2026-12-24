@@ -2,7 +2,7 @@ import { Elysia, t } from 'elysia'
 
 import type { AppContext } from '../context'
 import { runService } from '../effect/run'
-import { localSessionService } from '../services/local-sessions'
+import { localSessions, stopLocalSession, stopWorkingSessions } from '../services/local-sessions'
 import { oneOf } from './params'
 
 /**
@@ -18,7 +18,7 @@ export const localSessionRoutes = (ctx: AppContext) => {
   const stopRun = (id: number) => ctx.scheduler?.stopRun(id) ?? false
 
   return new Elysia()
-    .get('/local-sessions', () => runService(localSessionService.list(runOf)), {
+    .get('/local-sessions', () => runService(localSessions(runOf)), {
       detail: {
         operationId: 'list_local_sessions',
         summary:
@@ -27,7 +27,7 @@ export const localSessionRoutes = (ctx: AppContext) => {
     })
     .post(
       '/local-sessions/stop',
-      ({ body }) => runService(localSessionService.stop(runOf, stopRun, body)),
+      ({ body }) => runService(stopLocalSession(runOf, stopRun, body)),
       {
         body: t.Object({
           agent: oneOf(['claude', 'codex'] as const),
@@ -39,14 +39,10 @@ export const localSessionRoutes = (ctx: AppContext) => {
         },
       },
     )
-    .post(
-      '/local-sessions/stop-working',
-      () => runService(localSessionService.stopWorking(runOf, stopRun)),
-      {
-        detail: {
-          operationId: 'stop_working_local_sessions',
-          summary: 'End every session that is working or in a command, kammacron runs included',
-        },
+    .post('/local-sessions/stop-working', () => runService(stopWorkingSessions(runOf, stopRun)), {
+      detail: {
+        operationId: 'stop_working_local_sessions',
+        summary: 'End every session that is working or in a command, kammacron runs included',
       },
-    )
+    })
 }

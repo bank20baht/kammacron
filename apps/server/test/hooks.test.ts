@@ -1,3 +1,4 @@
+import { runService } from '../src/effect/run'
 import { describe, expect, test } from 'bun:test'
 import { createHmac } from 'node:crypto'
 import { join } from 'node:path'
@@ -7,7 +8,6 @@ import { dockerMount, spawnShell } from '../src/worker/shell'
 import { schedules } from '../src/db/schema'
 import { ensureSecrets, rotateToken } from '../src/services/settings'
 import { testApp } from './helpers'
-import { dual } from '../src/effect/bridge'
 
 test('webhook is opt-in, project scoped, replay safe and imports only human work', async () => {
   const t = await testApp()
@@ -90,16 +90,16 @@ test('an install from before webhooks had their own key keeps the secrets it gav
   try {
     const path = join(t.dataDir, 'secrets.json')
     await Bun.write(path, JSON.stringify({ api_token: 'old-token', session_secret: 'old' }))
-    const secrets = await dual(ensureSecrets(t.ctx.db, path))
+    const secrets = await runService(ensureSecrets(t.ctx.db, path))
     expect(secrets).toEqual({
       api_token: 'old-token',
       session_secret: 'old',
       hook_key: 'old-token',
     })
     expect(await Bun.file(path).json()).toEqual(secrets)
-    const next = await dual(rotateToken(t.ctx.db, path, secrets))
+    const next = await runService(rotateToken(t.ctx.db, path, secrets))
     expect(next.hook_key).toBe('old-token')
-    expect(await dual(ensureSecrets(t.ctx.db, path))).toEqual(next)
+    expect(await runService(ensureSecrets(t.ctx.db, path))).toEqual(next)
   } finally {
     await t.close()
   }

@@ -1,11 +1,12 @@
+import { Effect } from 'effect'
 import { Elysia, t } from 'elysia'
 
 import { identityProof, isOwner, newLoginCode, sessionCookie, useLoginCode } from '../auth'
 import type { AppContext } from '../context'
 import { runService } from '../effect/run'
 import { sameSecret } from '../secrets'
-import { retentionService } from '../services/retention'
-import { systemService } from '../services/system'
+import { previewRetention, cleanUp } from '../services/retention'
+import { changeSettings, rotateApiToken, shownSettings } from '../services/system'
 
 /** A retention length: days, or null to keep until a person removes it. */
 const Days = t.Nullable(t.Integer({ minimum: 1, maximum: 3650 }))
@@ -68,10 +69,10 @@ export const systemRoutes = (ctx: AppContext) =>
       query: t.Object({ nonce: t.String({ minLength: 16, maxLength: 100 }) }),
       detail: { operationId: 'prove_identity', summary: 'Proof this server holds the token' },
     })
-    .get('/settings', () => runService(systemService.settings(ctx)), {
+    .get('/settings', () => runService(shownSettings(ctx)), {
       detail: { operationId: 'get_settings', summary: 'Settings of the install' },
     })
-    .patch('/settings', ({ body }) => runService(systemService.updateSettings(ctx, body)), {
+    .patch('/settings', ({ body }) => runService(changeSettings(ctx, body)), {
       body: t.Partial(
         t.Object({
           paused: t.Boolean(),
@@ -94,27 +95,23 @@ export const systemRoutes = (ctx: AppContext) =>
       detail: { operationId: 'update_settings', summary: 'Pause, timeouts, allowed hosts' },
     })
     // what is kept, for how long, and letting go of it now: the person's, never an agent's
-    .get(
-      '/data',
-      ({ query }) => runService(retentionService.preview(ctx.db, ctx.worker.dataDir, query)),
-      {
-        query: t.Partial(
-          t.Object({
-            run_log_retention_days: Length,
-            step_output_retention_days: Length,
-            run_retention_days: Length,
-            done_card_archive_days: Length,
-            archived_card_retention_days: Length,
-            alert_retention_days: Length,
-          }),
-        ),
-        detail: {
-          operationId: 'data_summary',
-          summary: 'How much is kept of each kind, and how much the retention lets go now',
-        },
+    .get('/data', ({ query }) => runService(previewRetention(ctx.db, ctx.worker.dataDir, query)), {
+      query: t.Partial(
+        t.Object({
+          run_log_retention_days: Length,
+          step_output_retention_days: Length,
+          run_retention_days: Length,
+          done_card_archive_days: Length,
+          archived_card_retention_days: Length,
+          alert_retention_days: Length,
+        }),
+      ),
+      detail: {
+        operationId: 'data_summary',
+        summary: 'How much is kept of each kind, and how much the retention lets go now',
       },
-    )
-    .post('/data/clean', () => runService(retentionService.clean(ctx.db, ctx.worker.dataDir)), {
+    })
+    .post('/data/clean', () => runService(cleanUp(ctx.db, ctx.worker.dataDir)), {
       detail: {
         operationId: 'clean_data',
         summary: 'Let go now of what the retention lengths have passed (the daily housekeeping)',
@@ -122,11 +119,14 @@ export const systemRoutes = (ctx: AppContext) =>
     })
     .post(
       '/token/rotate',
-      async ({ request, set }) => {
-        await runService(systemService.rotateToken(ctx))
-        set.headers['set-cookie'] = sessionCookie(ctx.auth, isHttps(request))
-        return { ok: true as const }
-      },
+      ({ request, set }) =>
+        runService(
+          Effect.gen(function* () {
+            yield* rotateApiToken(ctx)
+            set.headers['set-cookie'] = sessionCookie(ctx.auth, isHttps(request))
+            return { ok: true as const }
+          }),
+        ),
       {
         detail: {
           operationId: 'rotate_token',

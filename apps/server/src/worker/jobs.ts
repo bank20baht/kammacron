@@ -1,3 +1,5 @@
+import { runService, tryDb, fromTask, orLog, logged, transaction } from '../effect/run'
+import { Effect } from 'effect'
 import { and, desc, eq, like, sql, isNull, isNotNull, or, lte } from 'drizzle-orm'
 
 import type { Executor } from '../db'
@@ -7,7 +9,6 @@ import { nextScheduleRun } from '../services/cron'
 import { childEnv, passedSecrets, type WorkerEnv } from './env'
 import { redact } from './redact'
 import { spawnShell } from './shell'
-import { dual } from '../effect/bridge'
 
 /*
  * Jobs: the schedules that run a command or fetch a URL. They touch no card and need no agent, so
@@ -58,44 +59,54 @@ type Attempt = {
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** A time taken for the job, before it starts: the next scan must not see it due again. */
-export const claimJob = async (env: WorkerEnv, schedule: Schedule, started: Date) => {
-  const claimed = await env.db
-    .update(schedules)
-    .set({
-      last_run_at: started,
-      next_run_at: nextScheduleRun(schedule, started, schedule.next_run_at),
-      last_result: JOB_RUNNING,
-    })
-    .where(
-      and(
-        eq(schedules.id, schedule.id),
-        eq(schedules.enabled, true),
-        or(isNotNull(schedules.command), isNotNull(schedules.url)),
-        or(isNull(schedules.next_run_at), lte(schedules.next_run_at, started)),
-        sql`date_trunc('milliseconds', ${schedules.updated_at}) = ${schedule.updated_at.toISOString()}::timestamptz`,
-      ),
-    )
-    .returning({ id: schedules.id })
+export const claimJob = Effect.fn('jobs.claimJob')(function* (
+  env: WorkerEnv,
+  schedule: Schedule,
+  started: Date,
+) {
+  const claimed = yield* tryDb('jobs.claimJob', () =>
+    env.db
+      .update(schedules)
+      .set({
+        last_run_at: started,
+        next_run_at: nextScheduleRun(schedule, started, schedule.next_run_at),
+        last_result: JOB_RUNNING,
+      })
+      .where(
+        and(
+          eq(schedules.id, schedule.id),
+          eq(schedules.enabled, true),
+          or(isNotNull(schedules.command), isNotNull(schedules.url)),
+          or(isNull(schedules.next_run_at), lte(schedules.next_run_at, started)),
+          sql`date_trunc('milliseconds', ${schedules.updated_at}) = ${schedule.updated_at.toISOString()}::timestamptz`,
+        ),
+      )
+      .returning({ id: schedules.id }),
+  )
   return claimed.length > 0
-}
+})
 
 /** Its last time is still going and it does not overlap: this time is kept as skipped. */
-export const skipJob = async (env: WorkerEnv, schedule: Schedule) => {
+export const skipJob = Effect.fn('jobs.skipJob')(function* (env: WorkerEnv, schedule: Schedule) {
   const now = new Date()
-  await env.db.insert(scheduleRuns).values({
-    schedule_id: schedule.id,
-    project_id: schedule.project_id,
-    status: 'skipped',
-    started_at: now,
-    ended_at: now,
-    attempts: 0,
-    output: 'skipped: the last time was still going',
-  })
-  await env.db
-    .update(schedules)
-    .set({ next_run_at: nextScheduleRun(schedule, now, schedule.next_run_at) })
-    .where(eq(schedules.id, schedule.id))
-}
+  yield* tryDb('jobs.skipJob', () =>
+    env.db.insert(scheduleRuns).values({
+      schedule_id: schedule.id,
+      project_id: schedule.project_id,
+      status: 'skipped',
+      started_at: now,
+      ended_at: now,
+      attempts: 0,
+      output: 'skipped: the last time was still going',
+    }),
+  )
+  yield* tryDb('jobs.skipJob', () =>
+    env.db
+      .update(schedules)
+      .set({ next_run_at: nextScheduleRun(schedule, now, schedule.next_run_at) })
+      .where(eq(schedules.id, schedule.id)),
+  )
+})
 
 /** `sh -c` in the project's directory, ended at the job's timeout. */
 const commandOnce = async (
@@ -113,7 +124,7 @@ const commandOnce = async (
       dockerImage: schedule.docker_image,
       command: schedule.command ?? 'true',
       cwd: dir,
-      env: await dual(childEnv(env)),
+      env: await runService(childEnv(env)),
       timeoutMs: minutes * 60_000,
       secrets: [env.apiToken(), ...passedSecrets()].filter(Boolean),
       onChunk,
@@ -241,11 +252,13 @@ const failureLine = (schedule: Schedule, last: Attempt) => {
 
 /** The card a schedule opened last, while it is still open. */
 type Settlement = { db: Executor; notify: (title: string, message: string) => void }
-const openCard = async (env: Settlement, cardId: number | null) => {
+const openCard = Effect.fn('jobs.openCard')(function* (env: Settlement, cardId: number | null) {
   if (cardId === null) return null
-  const [card] = await env.db.select().from(cards).where(eq(cards.id, cardId)).for('update')
+  const [card] = yield* tryDb('jobs.openCard', () =>
+    env.db.select().from(cards).where(eq(cards.id, cardId)).for('update'),
+  )
   return card && card.status !== 'done' && !card.archived ? card : null
-}
+})
 
 const minute = () => new Date().toISOString().slice(0, 16)
 
@@ -254,84 +267,85 @@ const minute = () => new Date().toISOString().slice(0, 16)
  * comment on it up to date (how many in a row, the last output) rather than adding one each time,
  * which on a job every minute was 1440 comments a day. The card it is said on.
  */
-const failing = async (
+const failing = Effect.fn('jobs.failing')(function* (
   env: Settlement,
   project: JobProject,
   schedule: Schedule,
   last: Attempt,
   streak: number,
-) => {
+) {
   const failed = failureLine(schedule, last)
   // Output is whatever a test, a package or a remote host printed. It goes in a comment, which
   // the worker reads as data, never in the body, which it reads as the task.
   const printed = last.output.trim().slice(-CARD_OUTPUT) || '(no output)' // plain text: no fences
-  const open = await openCard(env, schedule.last_card_id)
+  const open = yield* openCard(env, schedule.last_card_id)
   if (open) {
     const body = `${STILL_FAILING}: ${String(streak)} times in a row, last at ${minute()}. ${failed}\n\n${printed}`
-    const [rolling] = await env.db
-      .select({ id: comments.id })
-      .from(comments)
-      .where(
-        and(
-          eq(comments.card_id, open.id),
-          eq(comments.author, WORKER),
-          like(comments.body, `${STILL_FAILING}%`),
-        ),
+    const [rolling] = yield* tryDb('jobs.failing', () =>
+      env.db
+        .select({ id: comments.id })
+        .from(comments)
+        .where(
+          and(
+            eq(comments.card_id, open.id),
+            eq(comments.author, WORKER),
+            like(comments.body, `${STILL_FAILING}%`),
+          ),
+        )
+        .orderBy(desc(comments.id))
+        .limit(1),
+    )
+    if (rolling)
+      yield* tryDb('jobs.failing', () =>
+        env.db.update(comments).set({ body }).where(eq(comments.id, rolling.id)),
       )
-      .orderBy(desc(comments.id))
-      .limit(1)
-    if (rolling) await env.db.update(comments).set({ body }).where(eq(comments.id, rolling.id))
-    else await dual(addComment(env.db, open.id, { author: WORKER, body }))
+    else yield* addComment(env.db, open.id, { author: WORKER, body })
     return open.id
   }
-  const [created] = await dual(
-    createCards(env.db, [
-      {
-        project_id: project.id,
-        title: `${schedule.name} fails`,
-        body: `Opened by the schedule "${schedule.name}": make it pass again.\n\n${failed} What it printed is in the comments.`,
-        tags: schedule.card_tags,
-      },
-    ]),
-  )
+  const [created] = yield* createCards(env.db, [
+    {
+      project_id: project.id,
+      title: `${schedule.name} fails`,
+      body: `Opened by the schedule "${schedule.name}": make it pass again.\n\n${failed} What it printed is in the comments.`,
+      tags: schedule.card_tags,
+    },
+  ])
   if (!created) return null
-  await dual(addComment(env.db, created.id, { author: WORKER, body: printed }))
+  yield* addComment(env.db, created.id, { author: WORKER, body: printed })
   // once, when it starts failing; and without the output, which may hold anything
   env.notify(
     `${schedule.name} fails`,
     `${project.name}: card #${String(created.id)}, ${resultText(schedule, 'failed', last)}`,
   )
   return created.id
-}
+})
 
 /**
  * Passing again after failing: said on the card and to the person. A card nobody took (still in
  * To do, not a person's) is done; one being worked or reviewed stays where it is.
  */
-const recovered = async (
+const recovered = Effect.fn('jobs.recovered')(function* (
   env: Settlement,
   project: JobProject,
   schedule: Schedule,
   streak: number,
-) => {
+) {
   const times = `${String(streak)} failed time${streak === 1 ? '' : 's'}`
-  const open = await openCard(env, schedule.last_card_id)
+  const open = yield* openCard(env, schedule.last_card_id)
   let cardId = schedule.last_card_id
   if (open) {
-    await dual(
-      addComment(env.db, open.id, {
-        author: WORKER,
-        body: `Passing again (${minute()}) after ${times}.`,
-      }),
-    )
+    yield* addComment(env.db, open.id, {
+      author: WORKER,
+      body: `Passing again (${minute()}) after ${times}.`,
+    })
     if (open.status === 'todo' && !open.human) {
-      await dual(moveCard(env.db, open.id, { status: 'done' }))
+      yield* moveCard(env.db, open.id, { status: 'done' })
       cardId = null
     }
   }
   env.notify(`${schedule.name} passes again`, `${project.name}: after ${times}`)
   return cardId
-}
+})
 
 /** Waits, unless `stopped` comes first. */
 const pause = (ms: number, onStop: (wake: () => void) => void) =>
@@ -361,7 +375,12 @@ const NOT_TRIED: Attempt = {
 }
 
 /** The command or the URL, again while it fails and has retries left; the last try and how many. */
-const tryJob = async (env: WorkerEnv, schedule: Schedule, dir: string, control: Control) => {
+const tryJob = Effect.fn('jobs.tryJob')(function* (
+  env: WorkerEnv,
+  schedule: Schedule,
+  dir: string,
+  control: Control,
+) {
   const hold = (running: { stop: () => void; kill: () => void }) => {
     control.current = running
     if (control.halted) running.stop()
@@ -371,21 +390,25 @@ const tryJob = async (env: WorkerEnv, schedule: Schedule, dir: string, control: 
   for (let attempts = 1; ; attempts++) {
     const last =
       schedule.url === null
-        ? await commandOnce(env, schedule, dir, control.onChunk, hold)
-        : await urlOnce(schedule, hold)
+        ? yield* fromTask('running a command', () =>
+            commandOnce(env, schedule, dir, control.onChunk, hold),
+          )
+        : yield* fromTask('checking a URL', () => urlOnce(schedule, hold))
     control.current = null
     if (last.ok || halted() || attempts > schedule.retries) return { last, attempts }
-    await pause(
-      (env.retryDelayMs ?? RETRY_DELAY_MS) *
-        (schedule.backoff === 'exponential' ? 2 ** (attempts - 1) : attempts),
-      (wake) => {
-        control.wakePause = wake
-      },
+    yield* fromTask('waiting to retry', () =>
+      pause(
+        (env.retryDelayMs ?? RETRY_DELAY_MS) *
+          (schedule.backoff === 'exponential' ? 2 ** (attempts - 1) : attempts),
+        (wake) => {
+          control.wakePause = wake
+        },
+      ),
     )
     control.wakePause = null
     if (halted()) return { last, attempts }
   }
-}
+})
 
 const statusOf = (last: Attempt, halted: boolean): RunStatus => {
   if (last.ok) return 'succeeded'
@@ -394,74 +417,82 @@ const statusOf = (last: Attempt, halted: boolean): RunStatus => {
 }
 
 /** What a time's end means for its schedule: the last result, the streak and the card. */
-const settle = async (
+const settle = Effect.fn('jobs.settle')(function* (
   env: WorkerEnv,
   project: JobProject,
   scheduleId: number,
   status: RunStatus,
   last: Attempt,
-) => {
+) {
   // Serialize by completion, keeping slow notifications outside the row lock.
   const pending: [string, string][] = []
-  await env.db.transaction(async (db) => {
-    const context: Settlement = {
-      db,
-      notify: (title, message) => {
-        pending.push([title, message])
-      },
-    }
-    // read again: it may have been changed, or removed, while this went
-    const [fresh] = await db
-      .select()
-      .from(schedules)
-      .where(eq(schedules.id, scheduleId))
-      .for('update')
-    if (!fresh) return
-    const said = { last_exit_code: last.exitCode, last_result: resultText(fresh, status, last) }
-    if (status === 'stopped') {
-      await db.update(schedules).set(said).where(eq(schedules.id, fresh.id))
-      return
-    }
-    const streak = last.ok ? 0 : fresh.fail_streak + 1
-    let cardId = fresh.last_card_id
-    if (!last.ok) cardId = await failing(context, project, fresh, last, streak)
-    else if (fresh.fail_streak > 0)
-      cardId = await recovered(context, project, fresh, fresh.fail_streak)
-    const suspend = fresh.suspend_after_failures !== null && streak >= fresh.suspend_after_failures
-    if (suspend || streak === fresh.notify_after_failures)
-      pending.push([
-        fresh.name + (suspend ? ' suspended' : ' still failing'),
-        String(streak) + ' consecutive failures',
-      ])
-    await db
-      .update(schedules)
-      .set({
-        ...said,
-        ...(suspend ? { enabled: false } : {}),
-        fail_streak: streak,
-        last_card_id: cardId,
-      })
-      .where(eq(schedules.id, fresh.id))
-  })
-  for (const [title, message] of pending) await dual(env.notify(title, message))
-}
+  yield* transaction(env.db, 'jobs.settle', (db) =>
+    Effect.gen(function* () {
+      const context: Settlement = {
+        db,
+        notify: (title, message) => {
+          pending.push([title, message])
+        },
+      }
+      // read again: it may have been changed, or removed, while this went
+      const [fresh] = yield* tryDb('jobs.lockSchedule', () =>
+        db.select().from(schedules).where(eq(schedules.id, scheduleId)).for('update'),
+      )
+      if (!fresh) return
+      const said = { last_exit_code: last.exitCode, last_result: resultText(fresh, status, last) }
+      if (status === 'stopped') {
+        yield* tryDb('jobs.recordStop', () =>
+          db.update(schedules).set(said).where(eq(schedules.id, fresh.id)),
+        )
+        return
+      }
+      const streak = last.ok ? 0 : fresh.fail_streak + 1
+      let cardId = fresh.last_card_id
+      if (!last.ok) cardId = yield* failing(context, project, fresh, last, streak)
+      else if (fresh.fail_streak > 0)
+        cardId = yield* recovered(context, project, fresh, fresh.fail_streak)
+      const suspend =
+        fresh.suspend_after_failures !== null && streak >= fresh.suspend_after_failures
+      if (suspend || streak === fresh.notify_after_failures)
+        pending.push([
+          fresh.name + (suspend ? ' suspended' : ' still failing'),
+          String(streak) + ' consecutive failures',
+        ])
+      yield* tryDb('jobs.recordResult', () =>
+        db
+          .update(schedules)
+          .set({
+            ...said,
+            ...(suspend ? { enabled: false } : {}),
+            fail_streak: streak,
+            last_card_id: cardId,
+          })
+          .where(eq(schedules.id, fresh.id)),
+      )
+    }),
+  )
+  for (const [title, message] of pending)
+    yield* fromTask('sending notification', () => env.notify(title, message))
+})
 
 /**
  * One time of a job, already claimed: the command or the URL, tried again while it fails and has
  * retries left; then its time kept with what it printed, and the card that says it fails.
  */
-export const runJob = async (
+export const runJob = Effect.fn('jobs.runJob')(function* (
   env: WorkerEnv,
   jobs: Jobs,
   project: JobProject,
   schedule: Schedule,
   started: Date,
   onEnd?: (id: number, tail: { text: string; offset: number }) => void,
-) => {
-  const [time] = await env.db
-    .insert(scheduleRuns)
-    .values({ schedule_id: schedule.id, project_id: project.id, started_at: started })
-    .returning({ id: scheduleRuns.id })
+) {
+  const [time] = yield* tryDb('jobs.runJob', () =>
+    env.db
+      .insert(scheduleRuns)
+      .values({ schedule_id: schedule.id, project_id: project.id, started_at: started })
+      .returning({ id: scheduleRuns.id }),
+  )
   if (!time) throw new Error('expected a row back from the database')
 
   let text = ''
@@ -483,32 +514,39 @@ export const runJob = async (
     kill: end('kill'),
   })
 
-  let tried = { last: NOT_TRIED, attempts: 0 }
-  try {
-    tried = await tryJob(env, schedule, project.repo_path ?? '', control)
-  } catch (error) {
-    tried = {
-      ...tried,
-      last: { ...NOT_TRIED, output: `kammacron could not run it: ${messageOf(error)}` },
-    }
-  } finally {
-    if (offset) onEnd?.(time.id, { text, offset })
-    jobs.delete(time.id)
-  }
+  const tried = yield* tryJob(env, schedule, project.repo_path ?? '', control).pipe(
+    Effect.catchCause((cause) =>
+      Effect.succeed({
+        attempts: 0,
+        last: {
+          ...NOT_TRIED,
+          output: `kammacron could not run it: ${logged('running a job', cause)}`,
+        },
+      }),
+    ),
+    Effect.ensuring(
+      Effect.sync(() => {
+        jobs.delete(time.id)
+        if (offset) onEnd?.(time.id, { text, offset })
+      }).pipe(orLog('keeping the last job output')),
+    ),
+  )
   const status = statusOf(tried.last, control.halted)
   const output = redact(tried.last.output, [env.apiToken(), ...passedSecrets()].filter(Boolean))
   const last = { ...tried.last, output: output.trim() }
-  await env.db
-    .update(scheduleRuns)
-    .set({
-      status,
-      exit_code: last.exitCode,
-      ended_at: new Date(),
-      output: last.output.slice(-KEPT_OUTPUT) || null,
-      attempts: tried.attempts,
-      http_status: last.httpStatus,
-      duration_ms: last.ms,
-    })
-    .where(eq(scheduleRuns.id, time.id))
-  await settle(env, project, schedule.id, status, last)
-}
+  yield* tryDb('jobs.runJob', () =>
+    env.db
+      .update(scheduleRuns)
+      .set({
+        status,
+        exit_code: last.exitCode,
+        ended_at: new Date(),
+        output: last.output.slice(-KEPT_OUTPUT) || null,
+        attempts: tried.attempts,
+        http_status: last.httpStatus,
+        duration_ms: last.ms,
+      })
+      .where(eq(scheduleRuns.id, time.id)),
+  )
+  yield* settle(env, project, schedule.id, status, last)
+})

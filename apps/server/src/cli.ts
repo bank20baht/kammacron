@@ -1,4 +1,5 @@
 #!/usr/bin/env -S bun --no-env-file --config=/dev/null
+import { runService } from './effect/run'
 // the flags keep the current folder's .env and bunfig.toml out: they could run code as the owner
 import { realpathSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
@@ -25,7 +26,6 @@ import { spin } from './spinner'
 import { installOf, UPDATE_BY_HAND, updateStatus } from './update-check'
 import { installedVersion } from './version'
 import { exec } from './worker/git'
-import { dual } from './effect/bridge'
 
 const HELP = `kammacron: a scheduler with a board, on this machine
 
@@ -70,8 +70,8 @@ const main = async () => {
 
   /** Opens the web app in the browser, signed in. */
   const openSignedIn = async () => {
-    const { url, request } = await dual(connect(dataDir))
-    const { code } = await dual(request('post', 'session/code'))
+    const { url, request } = await runService(connect(dataDir))
+    const { code } = await runService(request('post', 'session/code'))
     // through a private file, not the opener's arguments, which other accounts can list
     const file = join(dataDir, 'open.html')
     const target = JSON.stringify(`${url}/login#code=${code}`)
@@ -86,7 +86,7 @@ const main = async () => {
         : process.platform === 'win32'
           ? 'explorer'
           : 'xdg-open'
-    await dual(exec([opener, file], { cwd: '/' }))
+    await runService(exec([opener, file], { cwd: '/' }))
     console.log(`${url} (not signed in? run \`kammacron token\` and paste the token)`)
     await Bun.sleep(5000) // the browser reads the file in its own time
     await rm(file, { force: true })
@@ -94,10 +94,10 @@ const main = async () => {
 
   /** One line when npm has a newer release; nothing when it has not, or cannot be asked. */
   const sayIfNewer = async () => {
-    const { current, latest, available } = await dual(
+    const { current, latest, available } = await runService(
       updateStatus({
         dataDir,
-        current: await dual(installedVersion()),
+        current: await runService(installedVersion()),
       }),
     )
     if (available)
@@ -106,27 +106,23 @@ const main = async () => {
 
   const update = async () => {
     const install = installOf(Bun.main.startsWith('/$bunfs/') ? Bun.main : realpathSync(Bun.main))
-    const now = await dual(installedVersion())
-    const { current, latest, available } = await dual(
-      spin('Looking for a newer kammacron', () =>
-        dual(updateStatus({ dataDir, current: now, force: true })),
-      ),
+    const now = await runService(installedVersion())
+    const { current, latest, available } = await spin('Looking for a newer kammacron', () =>
+      runService(updateStatus({ dataDir, current: now, force: true })),
     )
     if (latest !== null && !available) {
       console.log(`kammacron ${current} is the latest`)
       return
     }
     if (install !== 'bun-global') die(UPDATE_BY_HAND[install])
-    const r = await dual(
-      spin(`Installing kammacron ${latest ?? 'the latest'}`, () =>
-        dual(exec(['bun', 'add', '-g', 'kammacron@latest'], { cwd: '/' })),
-      ),
+    const r = await spin(`Installing kammacron ${latest ?? 'the latest'}`, () =>
+      runService(exec(['bun', 'add', '-g', 'kammacron@latest'], { cwd: '/' })),
     )
     if (r.code !== 0) die(r.stderr)
     console.log(`updated: ${current} → ${latest ?? 'the latest'}`)
-    if (await dual(spin('Restarting the service', restartService)))
+    if (await spin('Restarting the service', () => runService(restartService())))
       console.log('The service is restarted on the new version.')
-    else if (await dual(readLock(dataDir)))
+    else if (await runService(readLock(dataDir)))
       console.log(
         'kammacron is still running the old version: stop it and `kammacron start` again.',
       )
@@ -136,7 +132,7 @@ const main = async () => {
   const START_CODE_MS = 10 * 60_000
 
   const which = async (name: string) => {
-    const r = await dual(exec(['sh', '-c', `command -v ${name}`], { cwd: '/' }))
+    const r = await runService(exec(['sh', '-c', `command -v ${name}`], { cwd: '/' }))
     return r.code === 0 ? r.stdout.trim() : null
   }
 
@@ -151,7 +147,7 @@ const main = async () => {
         'This copy runs from the bunx cache, which can be cleared. Install it first: bun add -g kammacron, then kammacron setup',
       )
     const port = values.port ? Number(values.port) : DEFAULT_PORT
-    return dual(
+    return runService(
       installService({
         bun,
         entry,
@@ -171,15 +167,15 @@ const main = async () => {
 
   const startCommand = async () => {
     const port = values.port ? Number(values.port) : undefined
-    const handle = await dual(
+    const handle = await runService(
       startServer({
         port,
         host: values.host,
         dataDir,
         worker: !values['no-worker'],
       }),
-    ).catch((error: unknown) => die(error instanceof Error ? error.message : String(error)))
-    const v = await dual(installedVersion())
+    )
+    const v = await runService(installedVersion())
     const top = banner(v)
     if (top) console.log(top)
     console.log(`kammacron ${v} on ${handle.url} (data: ${dataDir})`)
@@ -192,7 +188,8 @@ const main = async () => {
     const stop = () => {
       // exit however stopping ends, and within 10 s even if something hangs
       setTimeout(() => process.exit(1), 10_000).unref()
-      void dual(handle.stop())
+      void handle
+        .stop()
         .catch((error: unknown) => {
           console.error('kammacron: stopping failed:', error)
         })
@@ -204,8 +201,8 @@ const main = async () => {
     return
   }
   const statusCommand = async () => {
-    const { lock, request, url } = await dual(connect(dataDir))
-    const status = await dual(request('get', 'status'))
+    const { lock, request, url } = await runService(connect(dataDir))
+    const status = await runService(request('get', 'status'))
     if (values.json || values.quiet) {
       print(values, { ...status, lock, url }, undefined, lock.pid)
       return
@@ -242,53 +239,51 @@ const main = async () => {
     case 'status':
       return statusCommand()
     case 'token': {
-      const { url, token } = await dual(connect(dataDir))
+      const { url, token } = await runService(connect(dataDir))
       console.log(
         `claude mcp add --transport http kammacron ${url}/mcp --header "Authorization: Bearer ${token}"`,
       )
       break
     }
     case 'setup':
-      await dual(
-        setup({
-          installed: serviceInstalled,
-          lock: () => dual(readLock(dataDir)),
-          install: installHere,
-          answers: async (lock) => {
-            const secrets = await dual(readSecrets(secretsPath(dataDir)))
-            return secrets !== null && (await dual(proves(urlOf(lock), secrets.api_token)))
-          },
-          missing: missingTools,
-          open: process.stdout.isTTY ? openSignedIn : null,
-          say: (line) => {
-            console.log(line)
-          },
-          busy: spin,
-          logFile: logFile(dataDir),
-        }),
-      ).catch((error: unknown) => die(error instanceof Error ? error.message : String(error)))
+      await setup({
+        installed: () => runService(serviceInstalled()),
+        lock: () => runService(readLock(dataDir)),
+        install: installHere,
+        answers: async (lock) => {
+          const secrets = await runService(readSecrets(secretsPath(dataDir)))
+          return secrets !== null && (await proves(urlOf(lock), secrets.api_token))
+        },
+        missing: missingTools,
+        open: process.stdout.isTTY ? openSignedIn : null,
+        say: (line) => {
+          console.log(line)
+        },
+        busy: spin,
+        logFile: logFile(dataDir),
+      })
       break
     case 'install-service':
       return installCommand()
     case 'uninstall-service':
-      for (const line of await dual(uninstallService())) console.log(line)
+      for (const line of await runService(uninstallService())) console.log(line)
       break
     case 'update':
       await update()
       break
     case 'version':
       {
-        const v = await dual(installedVersion())
+        const v = await runService(installedVersion())
         print(values, { version: v }, v)
       }
       break
     default: {
-      if (command !== 'help') return dual(dispatch(input, dataDir))
+      if (command !== 'help') return runService(dispatch(input, dataDir))
       const topic = helpFor(input.topic)
       if (topic)
         console.log('Usage\n' + topic + '\n\nGlobal options  --data-dir DIR  --no-color  --help')
       else {
-        const top = banner(await dual(installedVersion()))
+        const top = banner(await runService(installedVersion()))
         if (top) console.log(top)
         console.log(HELP)
       }

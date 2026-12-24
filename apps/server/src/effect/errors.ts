@@ -10,7 +10,7 @@ import { Data } from 'effect'
  */
 
 /** The innermost message: a driver's error under drizzle's "Failed query: …" is the useful one. */
-export const rootMessage = (thrown: unknown): string => {
+const rootMessage = (thrown: unknown): string => {
   let at = thrown
   for (let depth = 0; depth < 8; depth++) {
     const inner = at instanceof Error ? at.cause : undefined

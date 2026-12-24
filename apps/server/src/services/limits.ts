@@ -2,11 +2,12 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { eq } from 'drizzle-orm'
+import { Effect } from 'effect'
 
 import type { Executor } from '../db'
 import { settings, type AgentQuota, type Leftover } from '../db/schema'
+import { tryDb } from '../effect/run'
 import { recentSessions, record, tail } from './agent-files'
-import { dual } from '../effect/bridge'
 
 /**
  * How much of each agent's usage limits is spent: Claude's from the `rate_limit_event` its
@@ -42,7 +43,7 @@ const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : n
 /** Unix seconds as ISO time. */
 const fromSeconds = (v: unknown) => {
   const n = num(v)
-  return n === null ? null : new Date(n * 1000).toISOString()
+  return n === null ? null : new Date(n * 1000).toJSON()
 }
 
 /** The windows of a `rate_limit_event`'s `rate_limit_info`; none when it reads otherwise. */
@@ -56,26 +57,35 @@ export const claudeWindows = (info: unknown): LimitWindow[] =>
   })
 
 /** Keeps the windows of a Claude run's last `rate_limit_event`. */
-export const recordClaudeLimits = async (db: Executor, runId: number, info: unknown) => {
+export const recordClaudeLimits = Effect.fn('limits.recordClaudeLimits')(function* (
+  db: Executor,
+  runId: number,
+  info: unknown,
+) {
   const windows = claudeWindows(info)
   if (!windows.length) return
-  await db
-    .update(settings)
-    .set({ claude_limits: { windows, run_id: runId, at: new Date().toISOString() } })
-    .where(eq(settings.id, 1))
-}
+  yield* tryDb('limits.recordClaude', () =>
+    db
+      .update(settings)
+      .set({ claude_limits: { windows, run_id: runId, at: new Date().toISOString() } })
+      .where(eq(settings.id, 1)),
+  )
+})
 
 /** Claude's windows as the last run left them. */
-export const claudeLimits = async (db: Executor): Promise<AgentLimits> => {
-  const [row] = await db.select({ limits: settings.claude_limits }).from(settings)
+export const claudeLimits = Effect.fn('limits.claudeLimits')(function* (db: Executor) {
+  const [row] = yield* tryDb('limits.claude', () =>
+    db.select({ limits: settings.claude_limits }).from(settings),
+  )
   const kept = record(row?.limits)
-  return {
+  const limits: AgentLimits = {
     windows: Array.isArray(kept['windows']) ? (kept['windows'] as LimitWindow[]) : [],
     plan: null,
     as_of: typeof kept['at'] === 'string' ? kept['at'] : null,
     run_id: num(kept['run_id']),
   }
-}
+  return limits
+})
 
 /** A Codex `rate_limits` object as windows: `primary` and `secondary`, each a length and a percent. */
 const codexWindows = (limits: unknown): LimitWindow[] =>
@@ -122,18 +132,19 @@ const limitsOfLine = (line: string, fileTime: number): AgentLimits | null => {
 }
 
 /** Codex's windows from its newest session file that has them. */
-export const codexLimits = async (): Promise<AgentLimits> => {
+export const codexLimits = Effect.fn('limits.codexLimits')(function* () {
   const home = process.env['CODEX_HOME'] ?? join(homedir(), '.codex')
-  for (const file of (await dual(recentSessions(join(home, 'sessions')))).slice(0, 5)) {
+  for (const file of (yield* recentSessions(join(home, 'sessions'))).slice(0, 5)) {
     // one that went since it was listed says nothing: the next newest is asked
-    const text = await dual(tail(file.path)).catch(() => '')
+    const text = yield* tail(file.path).pipe(Effect.orElseSucceed(() => ''))
     for (const line of text.split('\n').reverse()) {
       const found = limitsOfLine(line, file.mtime)
       if (found) return found
     }
   }
-  return { windows: [], plan: null, as_of: null, run_id: null }
-}
+  const none: AgentLimits = { windows: [], plan: null, as_of: null, run_id: null }
+  return none
+})
 
 const DAY_MS = 24 * 60 * 60_000
 const WEEK_MINUTES = 7 * 24 * 60
@@ -207,16 +218,24 @@ const spentHeld = (
  * the person's own), and either for the weekly pace the person set; null when they need not.
  * Claude's spent windows hold it in the worker (`env.claude.hold`), where Run now can lift them.
  */
-export const quotaHeld = async (db: Executor, agent: 'claude' | 'codex', now = Date.now()) => {
-  const [row] = await db.select({ quota: settings.quota }).from(settings)
+export const quotaHeld = Effect.fn('limits.quotaHeld')(function* (
+  db: Executor,
+  agent: 'claude' | 'codex',
+  /** This instant when omitted. */
+  now?: number,
+) {
+  const at = now ?? Date.now()
+  const [row] = yield* tryDb('limits.quota', () =>
+    db.select({ quota: settings.quota }).from(settings),
+  )
   const quota = row?.quota?.[agent]
   if (agent === 'codex') {
-    const limits = await codexLimits()
-    return spentHeld(agent, limits.windows, now) ?? paceHeld(agent, limits.windows, quota, now)
+    const limits = yield* codexLimits()
+    return spentHeld(agent, limits.windows, at) ?? paceHeld(agent, limits.windows, quota, at)
   }
   if (!quota?.enabled) return null
-  return paceHeld(agent, (await claudeLimits(db)).windows, quota, now)
-}
+  return paceHeld(agent, (yield* claudeLimits(db)).windows, quota, at)
+})
 
 /** A window's name in a message: the 5-hour, the weekly. */
 const windowName = (w: LimitWindow) =>
@@ -255,15 +274,14 @@ const leftoverWaits = (
 }
 
 /** The same, read from the agent's windows as they are now. */
-export const leftoverHeld = async (
+export const leftoverHeld = Effect.fn('limits.leftoverHeld')(function* (
   db: Executor,
   agent: 'claude' | 'codex',
   leftover: Leftover,
-  now = Date.now(),
-) =>
-  leftoverWaits(
-    agent,
-    (agent === 'claude' ? await claudeLimits(db) : await codexLimits()).windows,
-    leftover,
-    now,
-  )
+  /** This instant when omitted. */
+  now?: number,
+) {
+  const at = now ?? Date.now()
+  const limits = agent === 'claude' ? yield* claudeLimits(db) : yield* codexLimits()
+  return leftoverWaits(agent, limits.windows, leftover, at)
+})

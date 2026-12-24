@@ -1,3 +1,4 @@
+import { runService } from '../src/effect/run'
 import { describe, expect, test } from 'bun:test'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -6,7 +7,6 @@ import { join } from 'node:path'
 import { launchdPlist, systemdUnit } from '../src/service'
 import { installOf, updateStatus, type UpdateCheck } from '../src/update-check'
 import { DEV_VERSION } from '../src/version'
-import { dual } from '../src/effect/bridge'
 
 const DAY = 24 * 60 * 60_000
 
@@ -15,7 +15,7 @@ const setup = async (answer: () => unknown) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'kammacron-update-'))
   const asked = { times: 0 }
   const check = (over: Partial<UpdateCheck> = {}) =>
-    dual(
+    runService(
       updateStatus({
         dataDir,
         current: '0.0.2',

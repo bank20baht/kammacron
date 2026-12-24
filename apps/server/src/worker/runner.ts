@@ -1,3 +1,5 @@
+import { tryFile, tryDb, runService, fromTask, orLog, logged, transaction } from '../effect/run'
+import { Effect } from 'effect'
 import { appendFile, copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
@@ -55,7 +57,6 @@ import { resetFromText } from './limit-text'
 import { approvedServers, type McpServer } from './mcp-approvals'
 import { indented, recentComments, taskPrompt, workerRules } from './prompt'
 import { spawnShell } from './shell'
-import { dual } from '../effect/bridge'
 
 /**
  * The tools of a Claude step. Exact for everything but git, where the project's own instructions
@@ -192,21 +193,19 @@ export const mcpConfigPath = (env: WorkerEnv, project: Project) =>
   join(env.dataDir, 'mcp', `${project.slug}.json`)
 
 /** kammacron (with this run's own token) and the project's servers that Settings turned on. */
-export const writeMcpConfig = async (
+export const writeMcpConfig = Effect.fn('runner.writeMcpConfig')(function* (
   env: WorkerEnv,
   project: Project,
   dir: string,
   token: string,
-) => {
-  const own = await dual(approvedServers(env.dataDir, project, dir))
+) {
+  const own = yield* approvedServers(env.dataDir, project, dir)
   if (own.changed.length > 0)
-    await dual(
-      addAlert(env.db, {
-        level: 'warning',
-        project_id: project.id,
-        message: `${project.name}: .mcp.json changed what ${own.changed.join(', ')} runs; left out until you save the project's MCP servers again`,
-      }),
-    )
+    yield* addAlert(env.db, {
+      level: 'warning',
+      project_id: project.id,
+      message: `${project.name}: .mcp.json changed what ${own.changed.join(', ')} runs; left out until you save the project's MCP servers again`,
+    })
   const servers: Record<string, McpServer> = {
     kammacron: {
       type: 'http',
@@ -216,10 +215,14 @@ export const writeMcpConfig = async (
     ...own.servers,
   }
   const path = mcpConfigPath(env, project)
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-  await writeFile(path, JSON.stringify({ mcpServers: servers }, null, 2), { mode: 0o600 })
+  yield* tryFile('mkdir', dirname(path), () =>
+    mkdir(dirname(path), { recursive: true, mode: 0o700 }),
+  )
+  yield* tryFile('writeFile', path, () =>
+    writeFile(path, JSON.stringify({ mcpServers: servers }, null, 2), { mode: 0o600 }),
+  )
   return { path, servers: Object.keys(own.servers) }
-}
+})
 
 /** The token of a run that is going (never the owner's). */
 const runTokenOf = (env: WorkerEnv, runId: number) =>
@@ -237,37 +240,46 @@ const runDirOf = (env: WorkerEnv, runId: number) => join(env.dataDir, 'runs', St
  * The run's own folder, outside the project: the card as markdown (for run steps) and its
  * attached files (for Claude). Gone when the run ends; the project directory is never written to.
  */
-const prepareRunDir = async (env: WorkerEnv, runId: number, cardId: number) => {
+const prepareRunDir = Effect.fn('runner.prepareRunDir')(function* (
+  env: WorkerEnv,
+  runId: number,
+  cardId: number,
+) {
   const dir = runDirOf(env, runId)
-  await mkdir(dir, { recursive: true, mode: 0o700 })
-  const full = await dual(getCard(env.db, cardId))
-  const rows = await dual(cardAttachments(env.db, cardId))
+  yield* tryFile('mkdir', dir, () => mkdir(dir, { recursive: true, mode: 0o700 }))
+  const full = yield* getCard(env.db, cardId)
+  const rows = yield* cardAttachments(env.db, cardId)
   const attachments: Attachment[] = []
-  if (rows.length > 0) await mkdir(join(dir, 'attachments'))
+  if (rows.length > 0)
+    yield* tryFile('mkdir', join(dir, 'attachments'), () => mkdir(join(dir, 'attachments')))
   for (const row of rows) {
     const name = `${row.id.slice(0, 8)}-${row.filename.replace(/[^\w.-]/g, '_')}`
     const path = join(dir, 'attachments', name)
-    await copyFile(attachmentPath(join(env.dataDir, 'files'), row), path)
+    yield* tryFile('copyFile', attachmentPath(join(env.dataDir, 'files'), row), () =>
+      copyFile(attachmentPath(join(env.dataDir, 'files'), row), path),
+    )
     attachments.push({ filename: row.filename, path })
   }
   const cardFile = join(dir, 'card.md')
-  await writeFile(
-    cardFile,
-    [
-      `# #${String(full.id)} ${full.title}`,
-      '',
-      full.body.trim(),
-      ...recentComments(full.comments).kept.map(
-        (c) =>
-          `\n## ${c.author} (${new Date(c.created_at).toISOString()})\n\n    ${indented(c.body)}`,
-      ),
-      '',
-    ].join('\n'),
+  yield* tryFile('writeFile', cardFile, () =>
+    writeFile(
+      cardFile,
+      [
+        `# #${String(full.id)} ${full.title}`,
+        '',
+        full.body.trim(),
+        ...recentComments(full.comments).kept.map(
+          (c) =>
+            `\n## ${c.author} (${new Date(c.created_at).toISOString()})\n\n    ${indented(c.body)}`,
+        ),
+        '',
+      ].join('\n'),
+    ),
   )
   return { dir, cardFile, attachments }
-}
+})
 
-export type CardOutcome = {
+type CardOutcome = {
   run: Run | null
   /** Why a Claude step ended early (auth and usage limits end the project's round). */
   errorKind?: ClaudeResult['errorKind']
@@ -275,72 +287,77 @@ export type CardOutcome = {
 }
 
 /** Moves the card back to todo after a run that did not get to work, counting it as stale. */
-const returnCard = async (
+const returnCard = Effect.fn('runner.returnCard')(function* (
   env: WorkerEnv,
   cardId: number,
   countStale: boolean,
   staleReason: string,
-) => {
-  const [card] = await env.db.select().from(cards).where(eq(cards.id, cardId))
+) {
+  const [card] = yield* tryDb('runner.returnCard', () =>
+    env.db.select().from(cards).where(eq(cards.id, cardId)),
+  )
   if (card?.status !== 'doing') return
   const staleCount = card.stale_count + (countStale ? 1 : 0)
-  await env.db.update(cards).set({ stale_count: staleCount }).where(eq(cards.id, cardId))
+  yield* tryDb('runner.returnCard', () =>
+    env.db.update(cards).set({ stale_count: staleCount }).where(eq(cards.id, cardId)),
+  )
   if (countStale && staleCount >= 2)
-    await dual(
-      moveCard(env.db, cardId, {
-        status: 'review',
-        reason: `${staleReason} (twice; a person should look)`,
-      }),
-    )
-  else await dual(moveCard(env.db, cardId, { status: 'todo' }))
-}
+    yield* moveCard(env.db, cardId, {
+      status: 'review',
+      reason: `${staleReason} (twice; a person should look)`,
+    })
+  else yield* moveCard(env.db, cardId, { status: 'todo' })
+})
 
 /** Thrown inside the claim's transaction to undo the run row: someone else has the card. */
 class Taken extends Error {}
 
 /** The claim: a run row and the card's move to doing, together or not at all. */
-const claim = async (
+const claim = Effect.fn('runner.claim')(function* (
   env: WorkerEnv,
   project: Project,
   cardId: number,
   logDir: string,
   retry: boolean,
-) =>
-  env.db
-    .transaction(async (tx) => {
+) {
+  return yield* transaction(env.db, 'runner.claim', (tx) =>
+    Effect.gen(function* () {
       if (retry) {
-        const [target] = await tx.select().from(cards).where(eq(cards.id, cardId)).for('update')
-        if (target?.status === 'review') await dual(sendBack(tx, cardId, 'Retry requested'))
-        const [eligible] = await dual(pickableCards(tx, project.id, 1, cardId))
+        const [target] = yield* tryDb('runner.lockCard', () =>
+          tx.select().from(cards).where(eq(cards.id, cardId)).for('update'),
+        )
+        if (target?.status === 'review') yield* sendBack(tx, cardId, 'Retry requested')
+        const [eligible] = yield* pickableCards(tx, project.id, 1, cardId)
         if (!eligible)
-          throw conflict('UNAVAILABLE', 'The card is blocked or unavailable to the worker')
+          return yield* conflict('UNAVAILABLE', 'The card is blocked or unavailable to the worker')
       }
-      const [source] = await tx
-        .select({ id: schedules.id })
-        .from(schedules)
-        .where(and(eq(schedules.last_card_id, cardId), isNotNull(schedules.playbook)))
-        .limit(1)
-      const run = await dual(
-        createRun(tx, {
-          project_id: project.id,
-          card_id: cardId,
-          schedule_id: source?.id ?? null,
-          log_path: null,
-        }),
+      const [source] = yield* tryDb('runner.sourceSchedule', () =>
+        tx
+          .select({ id: schedules.id })
+          .from(schedules)
+          .where(and(eq(schedules.last_card_id, cardId), isNotNull(schedules.playbook)))
+          .limit(1),
       )
-      const card = await dual(claimCard(tx, cardId, run.id))
-      if (!card) throw new Taken()
+      const run = yield* createRun(tx, {
+        project_id: project.id,
+        card_id: cardId,
+        schedule_id: source?.id ?? null,
+        log_path: null,
+      })
+      const card = yield* claimCard(tx, cardId, run.id)
+      if (!card) return yield* Effect.fail(new Taken())
       return {
-        run: await dual(
-          updateRun(tx, run.id, { log_path: join(logDir, `${String(run.id)}.jsonl`) }),
-        ),
+        run: yield* updateRun(tx, run.id, { log_path: join(logDir, `${String(run.id)}.jsonl`) }),
         card,
       }
-    })
-    .catch((error: unknown) => {
-      if (error instanceof Taken) return null
-      throw error
-    })
+    }),
+  ).pipe(
+    Effect.catchIf(
+      (error) => error instanceof Taken,
+      () => Effect.succeed(null),
+    ),
+  )
+})
 
 /** Everything a step needs of the run it is in. */
 type Context = {
@@ -377,56 +394,54 @@ type StepEnd = Printed &
   )
 
 /** Errors that are not the card's fault (token, usage limit, stop): the card goes back, untouched or counted. */
-const settleInterrupted = async (ctx: Context, result: ClaudeResult): Promise<Run | null> => {
+const settleInterrupted = Effect.fn('runner.settleInterrupted')(function* (
+  ctx: Context,
+  result: ClaudeResult,
+) {
   const { env, project, card, run } = ctx
   if (result.errorKind === 'auth') {
     holdClaude(env, 'Claude is not signed in')
-    await returnCard(env, card.id, false, '')
+    yield* returnCard(env, card.id, false, '')
     if (!env.claude.told) {
       env.claude.told = true
       const message =
         'Claude is not signed in (or its sign-in expired): cards that need it wait, everything else runs. On this machine, as the user kammacron runs as, run `claude` and sign in; then Run now, or wait for the hourly retry.'
-      await dual(addAlert(env.db, { level: 'error', run_id: run.id, message }))
-      await dual(env.notify('kammacron: Claude is not signed in', message))
+      yield* addAlert(env.db, { level: 'error', run_id: run.id, message })
+      yield* fromTask('runner.settleInterrupted', () =>
+        env.notify('kammacron: Claude is not signed in', message),
+      )
     }
-    return dual(updateRun(env.db, run.id, { status: 'failed', ended_at: new Date() }))
+    return yield* updateRun(env.db, run.id, { status: 'failed', ended_at: new Date() })
   }
   if (result.errorKind === 'rate_limit') {
     const until = resumeAt(claudeWindows(result.rateLimit)) ?? resetFromText(result.error ?? '')
     holdClaude(env, 'Claude usage limit reached', until)
     const when = until === null ? 'in an hour' : `at ${localTime(until)}`
     // what it did so far, on the card, for the run that goes on with it
-    await dual(
-      handBack(
-        env,
-        run.id,
-        () =>
-          dual(
-            handoverNote(env, {
-              runId: run.id,
-              agent: 'claude',
-              why: `its usage limit; it is back ${when}`,
-              dir: ctx.dir,
-              began: ctx.head,
-              childEnv: ctx.childEnvironment,
-            }),
-          ),
-        [card.id],
-      ),
-    )
-    await dual(
-      addAlert(env.db, {
-        level: 'info',
-        project_id: project.id,
-        run_id: run.id,
-        message: `${project.name}: Claude usage limit reached; cards that need it try again ${when}`,
+    yield* handBack(
+      env,
+      run.id,
+      handoverNote(env, {
+        runId: run.id,
+        agent: 'claude',
+        why: `its usage limit; it is back ${when}`,
+        dir: ctx.dir,
+        began: ctx.head,
+        childEnv: ctx.childEnvironment,
       }),
+      [card.id],
     )
-    return dual(updateRun(env.db, run.id, { status: 'failed', ended_at: new Date() }))
+    yield* addAlert(env.db, {
+      level: 'info',
+      project_id: project.id,
+      run_id: run.id,
+      message: `${project.name}: Claude usage limit reached; cards that need it try again ${when}`,
+    })
+    return yield* updateRun(env.db, run.id, { status: 'failed', ended_at: new Date() })
   }
-  if (result.errorKind === 'stopped') return stopRun(ctx)
+  if (result.errorKind === 'stopped') return yield* stopRun(ctx)
   return null
-}
+})
 
 /** Why a run ended before its playbook did, for the card. */
 const stopReason = (halted: HaltedBy | null, staleMinutes: number) => {
@@ -440,26 +455,24 @@ const stopReason = (halted: HaltedBy | null, staleMinutes: number) => {
  * counted unless it was kammacron, which is not the card's fault. One Claude had already called
  * done goes to review instead: the steps meant to check it have not passed.
  */
-const stopRun = async (ctx: Context) => {
+const stopRun = Effect.fn('runner.stopRun')(function* (ctx: Context) {
   const { env, card, run, handle } = ctx
   const reason = stopReason(handle.halted, ctx.staleMinutes)
-  const [now] = await env.db.select().from(cards).where(eq(cards.id, card.id))
-  if (ctx.claudeDone && now?.status === 'done')
-    await dual(
-      moveCard(env.db, card.id, {
-        status: 'review',
-        reason: `${reason}, before the rest of the playbook passed`,
-      }),
-    )
-  else await returnCard(env, card.id, handle.halted !== 'shutdown', reason)
-  return dual(
-    updateRun(env.db, run.id, {
-      status: handle.halted ? 'stopped' : 'stale',
-      ended_at: new Date(),
-      ...(handle.halted === 'shutdown' ? { error: reason, error_kind: 'stopped' } : {}),
-    }),
+  const [now] = yield* tryDb('runner.stopRun', () =>
+    env.db.select().from(cards).where(eq(cards.id, card.id)),
   )
-}
+  if (ctx.claudeDone && now?.status === 'done')
+    yield* moveCard(env.db, card.id, {
+      status: 'review',
+      reason: `${reason}, before the rest of the playbook passed`,
+    })
+  else yield* returnCard(env, card.id, handle.halted !== 'shutdown', reason)
+  return yield* updateRun(env.db, run.id, {
+    status: handle.halted ? 'stopped' : 'stale',
+    ended_at: new Date(),
+    ...(handle.halted === 'shutdown' ? { error: reason, error_kind: 'stopped' } : {}),
+  })
+})
 
 /** Keeps the step reachable by Stop while it goes. */
 const track = <T>(ctx: Context, step: { stop: () => void; result: Promise<T> }) =>
@@ -482,7 +495,7 @@ export const trackRun = async <T>(
   })
   // a Claude run says how much of its usage windows is spent: kept for the limits bar
   const rateLimit = (result as { rateLimit?: unknown } | null)?.rateLimit
-  if (rateLimit) await dual(recordClaudeLimits(env.db, runId, rateLimit))
+  if (rateLimit) await runService(recordClaudeLimits(env.db, runId, rateLimit))
   return result
 }
 
@@ -493,14 +506,16 @@ const RULE_FILES = ['CLAUDE.md', '.claude/CLAUDE.md', '.claude-worker/prompt.md'
  * The project's instructions. Claude Code would read CLAUDE.md itself, but only together with the
  * directory's settings, which a run does not load; so kammacron hands the files over.
  */
-export const projectRules = async (dir: string) => {
+export const projectRules = Effect.fn('runner.projectRules')(function* (dir: string) {
   const found: string[] = []
   for (const name of RULE_FILES) {
-    const text = await readFile(join(dir, name), 'utf8').catch(() => '')
+    const text = yield* tryFile('readFile', join(dir, name), () =>
+      readFile(join(dir, name), 'utf8').catch(() => ''),
+    )
     if (text.trim()) found.push(`### ${name}\n${text.trim()}`)
   }
   return found.length > 0 ? found.join('\n\n') : null
-}
+})
 
 /**
  * What every `claude -p` of kammacron's is started with, a card's step or a schedule's agent: the
@@ -532,10 +547,14 @@ export const claudeBaseArgs = (o: {
   o.systemPrompt,
 ]
 
-const claudeArgs = async (ctx: Context, step: ClaudeStep, index: number) => {
+const claudeArgs = Effect.fn('runner.claudeArgs')(function* (
+  ctx: Context,
+  step: ClaudeStep,
+  index: number,
+) {
   const { env, project, card, dir, run } = ctx
-  const rules = await projectRules(dir)
-  const mcp = await writeMcpConfig(env, project, dir, runTokenOf(env, run.id))
+  const rules = yield* projectRules(dir)
+  const mcp = yield* writeMcpConfig(env, project, dir, runTokenOf(env, run.id))
   const tools = toolLists(project, step, mcp.servers, env.dataDir)
   const model = step.model ?? project.model
   const attachmentsDir =
@@ -557,7 +576,7 @@ const claudeArgs = async (ctx: Context, step: ClaudeStep, index: number) => {
     ...(attachmentsDir ? [`--add-dir=${attachmentsDir}`] : []),
     ...(model ? ['--model', model] : []),
   ]
-}
+})
 
 const isCounts = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -577,34 +596,36 @@ export const addUsage = (before: unknown, after: unknown): unknown => {
 
 /** Adds what this Claude step spent to the run (a playbook may have more than one). */
 const recordClaude = (ctx: Context, result: ClaudeResult) =>
-  dual(
-    updateRun(ctx.env.db, ctx.run.id, {
-      num_turns: (ctx.run.num_turns ?? 0) + (result.numTurns ?? 0),
-      cost_usd: (ctx.run.cost_usd ?? 0) + (result.costUsd ?? 0),
-      usage: addUsage(ctx.run.usage, result.usage),
-      session_id: result.sessionId,
-      summary: result.summary,
-      permission_denials: result.permissionDenials,
-      exit_code: result.exitCode,
-      error: result.error,
-      error_kind: result.errorKind,
-    }),
-  )
+  updateRun(ctx.env.db, ctx.run.id, {
+    num_turns: (ctx.run.num_turns ?? 0) + (result.numTurns ?? 0),
+    cost_usd: (ctx.run.cost_usd ?? 0) + (result.costUsd ?? 0),
+    usage: addUsage(ctx.run.usage, result.usage),
+    session_id: result.sessionId,
+    summary: result.summary,
+    permission_denials: result.permissionDenials,
+    exit_code: result.exitCode,
+    error: result.error,
+    error_kind: result.errorKind,
+  })
 
 /** One `claude -p` on the card: it goes on only when Claude moved the card to done. */
-const claudeStep = async (ctx: Context, step: ClaudeStep, index: number): Promise<StepEnd> => {
+const claudeStep = Effect.fn('runner.claudeStep')(function* (
+  ctx: Context,
+  step: ClaudeStep,
+  index: number,
+) {
   const { env, card } = ctx
-  const full = await dual(getCard(env.db, card.id))
+  const full = yield* getCard(env.db, card.id)
   const prompt = taskPrompt({
     card,
     comments: full.comments,
     attachments: ctx.runDir.attachments,
-    previousRuns: (await dual(previousRuns(env.db, card.id))).filter((r) => r.id !== ctx.run.id),
+    previousRuns: (yield* previousRuns(env.db, card.id)).filter((r) => r.id !== ctx.run.id),
     stepPrompt: step.prompt,
   })
   const handle = spawnClaude({
     bin: env.claudeBin,
-    args: await claudeArgs(ctx, step, index),
+    args: yield* claudeArgs(ctx, step, index),
     cwd: ctx.dir,
     env: ctx.childEnvironment,
     prompt,
@@ -613,29 +634,31 @@ const claudeStep = async (ctx: Context, step: ClaudeStep, index: number): Promis
     onLine: (line) => appendFile(ctx.logFile, `${line}\n`),
     onEvent: async (event) => {
       ctx.seq.value += 1
-      await dual(addRunEvent(env.db, ctx.run.id, ctx.seq.value, event))
+      await runService(addRunEvent(env.db, ctx.run.id, ctx.seq.value, event))
     },
   })
-  const result = await track(ctx, handle)
-  ctx.run = await recordClaude(ctx, result)
-  const [now] = await env.db.select().from(cards).where(eq(cards.id, card.id))
+  const result = yield* fromTask('waiting for Claude', () => track(ctx, handle))
+  ctx.run = yield* recordClaude(ctx, result)
+  const [now] = yield* tryDb('runner.claudeStep', () =>
+    env.db.select().from(cards).where(eq(cards.id, card.id)),
+  )
   const status = now?.status ?? 'doing'
   // cut short after it moved the card, too; but under a person's Stop, they may have moved it
   if (status === 'done' && (!result.errorKind || ctx.handle.halted !== 'user'))
     ctx.claudeDone = index < ctx.steps.length - 1
-  const interrupted = await settleInterrupted(ctx, result)
+  const interrupted = yield* settleInterrupted(ctx, result)
   if (interrupted) return { interrupted, errorKind: result.errorKind }
   if (!result.errorKind) env.claude.told = false
   if (result.errorKind === 'max_turns') return { failed: `Claude hit max_turns before finishing` }
   if (result.errorKind)
     return { failed: `Claude ended with an error: ${result.error ?? result.errorKind}` }
-  if (status === 'done') return { next: true }
+  if (status === 'done') return { next: true as const }
   if (status === 'doing') return { failed: 'Claude ended without moving the card' }
-  return { handed: true } // review, or todo with a question
-}
+  return { handed: true as const } // review, or todo with a question
+})
 
 /** A shell command in the project's directory, with the card in the environment. */
-const runStep = async (ctx: Context, step: RunStep): Promise<StepEnd> => {
+const runStep = Effect.fn('runner.runStep')(function* (ctx: Context, step: RunStep) {
   const handle = spawnShell({
     command: step.command,
     cwd: ctx.dir,
@@ -652,57 +675,60 @@ const runStep = async (ctx: Context, step: RunStep): Promise<StepEnd> => {
     onChunk: (text) =>
       appendFile(ctx.logFile, `${JSON.stringify({ type: 'step', name: step.name, text })}\n`),
   })
-  const result = await track(ctx, handle)
+  const result = yield* fromTask('runner.runStep', () => track(ctx, handle))
   const printed = { output: result.output, exitCode: result.exitCode }
   if (result.stopped && !result.timedOut)
-    return { interrupted: await stopRun(ctx), errorKind: 'stopped', ...printed }
+    return { interrupted: yield* stopRun(ctx), errorKind: 'stopped' as const, ...printed }
   if (result.timedOut)
     return { failed: `timed out after ${String(step.timeout_minutes ?? 15)} minutes`, ...printed }
   if (result.exitCode !== 0 && !step.continue_on_error)
     return { failed: `exit ${String(result.exitCode)}`, ...printed }
-  return { next: true, ...printed }
-}
+  return { next: true as const, ...printed }
+})
 
 /** A failed step: the card to review with the step's name and what it printed last. */
-const failCard = async (ctx: Context, step: PlaybookStep, reason: string, output?: string) => {
+const failCard = Effect.fn('runner.failCard')(function* (
+  ctx: Context,
+  step: PlaybookStep,
+  reason: string,
+  output?: string,
+) {
   const { env, card, run, project } = ctx
   const message = `step "${step.name}" failed: ${reason}`
   if (output?.trim())
-    await dual(
-      addComment(env.db, card.id, {
-        author: 'claude-worker',
-        run_id: run.id,
-        body: `The playbook stopped at **${step.name}** (${reason}).\n\n\`\`\`\n${output.trim().slice(-3000)}\n\`\`\``,
-      }),
-    )
-  await dual(moveCard(env.db, card.id, { status: 'review', reason: message }))
-  await dual(env.notify(`#${String(card.id)} needs review`, `${project.name}: ${message}`))
-  return dual(
-    updateRun(env.db, run.id, {
-      status: 'failed',
-      ended_at: new Date(),
-      error: message,
-      error_kind: ctx.run.error_kind ?? 'step',
-    }),
+    yield* addComment(env.db, card.id, {
+      author: 'claude-worker',
+      run_id: run.id,
+      body: `The playbook stopped at **${step.name}** (${reason}).\n\n\`\`\`\n${output.trim().slice(-3000)}\n\`\`\``,
+    })
+  yield* moveCard(env.db, card.id, { status: 'review', reason: message })
+  yield* fromTask('runner.failCard', () =>
+    env.notify(`#${String(card.id)} needs review`, `${project.name}: ${message}`),
   )
-}
+  return yield* updateRun(env.db, run.id, {
+    status: 'failed',
+    ended_at: new Date(),
+    error: message,
+    error_kind: ctx.run.error_kind ?? 'step',
+  })
+})
 
 /** All steps passed: the card is done, whoever moved it there. */
-const succeed = async (ctx: Context) => {
+const succeed = Effect.fn('runner.succeed')(function* (ctx: Context) {
   const { env, card, run, steps } = ctx
-  const [now] = await env.db.select().from(cards).where(eq(cards.id, card.id))
+  const [now] = yield* tryDb('runner.succeed', () =>
+    env.db.select().from(cards).where(eq(cards.id, card.id)),
+  )
   if (now?.status === 'doing') {
-    await dual(
-      addComment(env.db, card.id, {
-        author: 'claude-worker',
-        run_id: run.id,
-        body: `The playbook passed: ${steps.map((s) => s.name).join(' → ')}.`,
-      }),
-    )
-    await dual(moveCard(env.db, card.id, { status: 'done' }))
+    yield* addComment(env.db, card.id, {
+      author: 'claude-worker',
+      run_id: run.id,
+      body: `The playbook passed: ${steps.map((s) => s.name).join(' → ')}.`,
+    })
+    yield* moveCard(env.db, card.id, { status: 'done' })
   }
-  return dual(updateRun(env.db, run.id, { status: 'succeeded', ended_at: new Date() }))
-}
+  return yield* updateRun(env.db, run.id, { status: 'succeeded', ended_at: new Date() })
+})
 
 /** A step as the run_steps table holds it. */
 const stepRow = (step: PlaybookStep, position: number) => ({
@@ -719,106 +745,103 @@ const stepStatus = (end: StepEnd) => {
 }
 
 /** A person has the card now (review, or a question): the rest of the playbook waits. */
-const handOver = async (ctx: Context) => {
-  const [now] = await ctx.env.db.select().from(cards).where(eq(cards.id, ctx.card.id))
+const handOver = Effect.fn('runner.handOver')(function* (ctx: Context) {
+  const [now] = yield* tryDb('runner.handOver', () =>
+    ctx.env.db.select().from(cards).where(eq(cards.id, ctx.card.id)),
+  )
   const review = now?.status === 'review'
   if (review)
-    await dual(
+    yield* fromTask('runner.handOver', () =>
       ctx.env.notify(
         `#${String(ctx.card.id)} needs review`,
         `${ctx.project.name}: ${ctx.card.title}`,
       ),
     )
-  return dual(
-    updateRun(ctx.env.db, ctx.run.id, {
-      status: review ? 'review' : 'succeeded',
-      ended_at: new Date(),
-    }),
-  )
-}
+  return yield* updateRun(ctx.env.db, ctx.run.id, {
+    status: review ? 'review' : 'succeeded',
+    ended_at: new Date(),
+  })
+})
 
 /** The playbook, step by step, until one stops it. */
-const play = async (ctx: Context): Promise<CardOutcome> => {
+const play = Effect.fn('runner.play')(function* (ctx: Context) {
   const { env, steps } = ctx
   const skipFrom = (index: number) =>
-    dual(
-      skipSteps(
-        env.db,
-        ctx.run.id,
-        steps.slice(index).map((s, i) => stepRow(s, index + i)),
-      ),
+    skipSteps(
+      env.db,
+      ctx.run.id,
+      steps.slice(index).map((s, i) => stepRow(s, index + i)),
     )
   for (const [index, step] of steps.entries()) {
     // asked to stop between two steps, or before the first
     if (ctx.handle.halted) {
-      await skipFrom(index)
-      return { run: await stopRun(ctx), errorKind: 'stopped' }
+      yield* skipFrom(index)
+      return { run: yield* stopRun(ctx), errorKind: 'stopped' as const }
     }
-    const row = await dual(startStep(env.db, { run_id: ctx.run.id, ...stepRow(step, index) }))
-    const end =
-      step.kind === 'claude' ? await claudeStep(ctx, step, index) : await runStep(ctx, step)
-    await dual(
-      endStep(env.db, row.id, {
-        status: stepStatus(end),
-        exit_code: end.exitCode ?? null,
-        output: end.output ?? null,
-      }),
-    )
+    const row = yield* startStep(env.db, { run_id: ctx.run.id, ...stepRow(step, index) })
+    const end: StepEnd =
+      step.kind === 'claude' ? yield* claudeStep(ctx, step, index) : yield* runStep(ctx, step)
+    yield* endStep(env.db, row.id, {
+      status: stepStatus(end),
+      exit_code: end.exitCode ?? null,
+      output: end.output ?? null,
+    })
     if ('next' in end) continue
-    await skipFrom(index + 1)
+    yield* skipFrom(index + 1)
     if ('interrupted' in end) return { run: end.interrupted, errorKind: end.errorKind }
-    if ('failed' in end) return { run: await failCard(ctx, step, end.failed, end.output) }
-    return { run: await handOver(ctx) }
+    if ('failed' in end) return { run: yield* failCard(ctx, step, end.failed, end.output) }
+    return { run: yield* handOver(ctx) }
   }
-  return { run: await succeed(ctx) }
-}
+  return { run: yield* succeed(ctx) }
+})
 
 /**
  * One card, one run of the project's playbook, one row of `runs`. The directory is the project's
  * own: kammacron neither prepares nor checks it; the steps (and the project's instructions) do.
  */
-export const runCard = async (
+export const runCard = Effect.fn('runner.runCard')(function* (
   env: WorkerEnv,
   project: Project,
   cardId: number,
-): Promise<CardOutcome> => {
-  const ready = await prepareCard(env, project, cardId)
-  return ready.start ? ready.start() : ready
-}
+) {
+  const ready = yield* prepareCard(env, project, cardId)
+  const outcome: CardOutcome = ready.start ? yield* ready.start() : ready
+  return outcome
+})
 
-export const prepareCard = async (
+export const prepareCard = Effect.fn('runner.prepareCard')(function* (
   env: WorkerEnv,
   project: Project,
   cardId: number,
-  retry = false,
-) => {
+  retry?: boolean,
+) {
   const dir = project.repo_path
   if (!dir) return { run: null, skipped: 'no directory' }
-  if (!(await isDir(dir))) return { run: null, skipped: `the directory ${dir} does not exist` }
+  if (!(yield* isDir(dir))) return { run: null, skipped: `the directory ${dir} does not exist` }
   const logDir = join(env.dataDir, 'logs', 'runs')
-  await mkdir(logDir, { recursive: true, mode: 0o700 })
-  const claimed = await claim(env, project, cardId, logDir, retry)
+  yield* tryFile('mkdir', logDir, () => mkdir(logDir, { recursive: true, mode: 0o700 }))
+  const claimed = yield* claim(env, project, cardId, logDir, retry ?? false)
   if (!claimed) return { run: null, skipped: 'claimed by someone else' }
   return { start: () => executeCard(env, project, dir, logDir, claimed.run, claimed.card) }
-}
+})
 
-const executeCard = async (
+const executeCard = Effect.fn('runner.executeCard')(function* (
   env: WorkerEnv,
   project: Project,
   dir: string,
   logDir: string,
   run: Run,
   card: Card,
-): Promise<CardOutcome> => {
+) {
   const chosen = playbookOf(project, card)
-  if (!chosen) return { run: await noPlaybook(env, project, card, run) }
+  if (!chosen) return { run: yield* noPlaybook(env, project, card, run) }
   const token = newToken()
   env.runTokens.set(token, { runId: run.id, cardId: card.id })
   const handle = openRun(env, run.id)
-  try {
-    const runDir = await prepareRunDir(env, run.id, card.id)
-    const environment = await dual(childEnv(env))
-    return await play({
+  return yield* Effect.gen(function* () {
+    const runDir = yield* prepareRunDir(env, run.id, card.id)
+    const environment = yield* childEnv(env)
+    return yield* play({
       env,
       project,
       card,
@@ -827,40 +850,55 @@ const executeCard = async (
       steps: chosen.steps,
       runDir,
       childEnvironment: environment,
-      head: await dual(headOf(dir, environment)),
+      head: yield* headOf(dir, environment),
       logFile: run.log_path ?? join(logDir, `${String(run.id)}.jsonl`),
-      staleMinutes: (await dual(getSettings(env.db))).stale_minutes,
+      staleMinutes: (yield* getSettings(env.db)).stale_minutes,
       seq: { value: 0 },
       handle,
       claudeDone: false,
     })
-  } catch (error) {
-    return { run: await broke(env, run, card, error) }
-  } finally {
-    env.handles.delete(run.id)
-    env.runTokens.delete(token)
-    await rm(mcpConfigPath(env, project), { force: true })
-    await rm(runDirOf(env, run.id), { recursive: true, force: true })
-  }
-}
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.gen(function* () {
+        return {
+          run: yield* broke(env, run, card, logged('running card ' + String(card.id), cause)),
+        }
+      }),
+    ),
+    Effect.ensuring(
+      Effect.gen(function* () {
+        env.handles.delete(run.id)
+        env.runTokens.delete(token)
+        yield* tryFile('remove', mcpConfigPath(env, project), () =>
+          rm(mcpConfigPath(env, project), { force: true }),
+        )
+        yield* tryFile('remove', runDirOf(env, run.id), () =>
+          rm(runDirOf(env, run.id), { recursive: true, force: true }),
+        )
+      }).pipe(orLog('cleaning up runner.executeCard')),
+    ),
+  )
+})
 
 /**
  * kammacron's own failure under a run (an attached file gone, a full disk): the run ends as
  * failed saying why, and the card goes back counted, instead of both waiting for the stale sweep.
  */
-const broke = async (env: WorkerEnv, run: Run, card: Card, error: unknown) => {
-  const message = error instanceof Error ? error.message : String(error)
-  await dual(stopRunningSteps(env.db, [run.id]))
-  await returnCard(env, card.id, true, 'its run broke')
-  return dual(
-    updateRun(env.db, run.id, {
-      status: 'failed',
-      ended_at: new Date(),
-      error: `the run broke: ${message}`.slice(0, 2000),
-      error_kind: 'crash',
-    }),
-  )
-}
+const broke = Effect.fn('runner.broke')(function* (
+  env: WorkerEnv,
+  run: Run,
+  card: Card,
+  message: string,
+) {
+  yield* stopRunningSteps(env.db, [run.id])
+  yield* returnCard(env, card.id, true, 'its run broke')
+  return yield* updateRun(env.db, run.id, {
+    status: 'failed',
+    ended_at: new Date(),
+    error: `the run broke: ${message}`.slice(0, 2000),
+    error_kind: 'crash',
+  })
+})
 
 /** Whether the card's playbook has a Claude step. */
 export const needsClaude = (project: Project, card: Card) =>
@@ -875,19 +913,23 @@ const playbookOf = (project: Project, card: Card) => {
 }
 
 /** A tag naming a playbook the project lacks: nothing runs, a person fixes the tag. */
-const noPlaybook = async (env: WorkerEnv, project: Project, card: Card, run: Run) => {
+const noPlaybook = Effect.fn('runner.noPlaybook')(function* (
+  env: WorkerEnv,
+  project: Project,
+  card: Card,
+  run: Run,
+) {
   const tag = card.tags.find((t) => t.startsWith(PLAYBOOK_TAG)) ?? ''
   const reason = `${project.name} has no playbook "${tag.slice(PLAYBOOK_TAG.length)}" (tag ${tag})`
-  await dual(moveCard(env.db, card.id, { status: 'review', reason }))
-  return dual(
-    updateRun(env.db, run.id, {
-      status: 'failed',
-      ended_at: new Date(),
-      error: reason,
-      error_kind: 'step',
-    }),
-  )
-}
+  yield* moveCard(env.db, card.id, { status: 'review', reason })
+  return yield* updateRun(env.db, run.id, {
+    status: 'failed',
+    ended_at: new Date(),
+    error: reason,
+    error_kind: 'step',
+  })
+})
 
-export const isDir = async (path: string) =>
-  (await stat(path).catch(() => null))?.isDirectory() ?? false
+export const isDir = Effect.fn('runner.isDir')(function* (path: string) {
+  return (yield* tryFile('stat', path, () => stat(path).catch(() => null)))?.isDirectory() ?? false
+})

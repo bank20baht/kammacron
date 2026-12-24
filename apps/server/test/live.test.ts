@@ -1,7 +1,7 @@
+import { runService } from '../src/effect/run'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
 import { testApp, type TestApp } from './helpers'
-import { dual } from '../src/effect/bridge'
 
 let t: TestApp
 beforeEach(async () => {
@@ -66,11 +66,11 @@ describe('live', () => {
   test("a run's new event arrives as a patch of that event, not the whole run", async () => {
     const project = await t.json<{ id: number }>('POST', '/api/projects', { slug: 'p', name: 'P' })
     const { addRunEvent, createRun } = await import('../src/services/runs')
-    const run = await dual(
+    const run = await runService(
       createRun(t.ctx.db, { project_id: project.id, card_id: null, log_path: null }),
     )
     for (let seq = 1; seq <= 30; seq++)
-      await dual(
+      await runService(
         addRunEvent(t.ctx.db, run.id, seq, { type: 'assistant', summary: 'old', data: null }),
       )
     const stream = await t.call('POST', '/live', {
@@ -78,7 +78,7 @@ describe('live', () => {
     })
     const framesP = readFrames(stream, (frames) => frames.some((f) => f.type === 'patch'))
     await Bun.sleep(300)
-    await dual(
+    await runService(
       addRunEvent(t.ctx.db, run.id, 31, { type: 'assistant', summary: 'new line', data: null }),
     )
     const frames = await framesP

@@ -1,30 +1,28 @@
+import { runService } from '../effect/run'
+import { Effect } from 'effect'
 import type { Db } from '../db'
 import { getSettings } from '../services/settings'
 import { exec } from './git'
-import { dual } from '../effect/bridge'
 
 const escapeAppleScript = (text: string) => text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
 
 /** A desktop notification (macOS: osascript, Linux: notify-send); nothing elsewhere. */
-const desktop = async (title: string, message: string) => {
+const desktop = Effect.fn('notify.desktop')(function* (title: string, message: string) {
   if (process.platform === 'darwin')
-    await dual(
-      exec(
-        [
-          'osascript',
-          '-e',
-          `display notification "${escapeAppleScript(message)}" with title "${escapeAppleScript(title)}"`,
-        ],
-        { cwd: '/' },
-      ),
+    yield* exec(
+      [
+        'osascript',
+        '-e',
+        `display notification "${escapeAppleScript(message)}" with title "${escapeAppleScript(title)}"`,
+      ],
+      { cwd: '/' },
     )
-  else if (process.platform === 'linux')
-    await dual(exec(['notify-send', title, message], { cwd: '/' }))
-}
+  else if (process.platform === 'linux') yield* exec(['notify-send', title, message], { cwd: '/' })
+})
 
 /** Tells the person: on the desktop when Settings allows, and to the webhook when one is set. */
 export const notifier = (db: Db) => async (title: string, message: string) => {
-  const settings = await dual(getSettings(db))
+  const settings = await runService(getSettings(db))
   const sends: Promise<unknown>[] = channels(process.env, title, message).map(
     ({ url, body, token }) =>
       fetch(url, {
@@ -38,7 +36,7 @@ export const notifier = (db: Db) => async (title: string, message: string) => {
         signal: AbortSignal.timeout(10000),
       }),
   )
-  if (settings.desktop_notifications) sends.push(desktop(title, message))
+  if (settings.desktop_notifications) sends.push(runService(desktop(title, message)))
   if (settings.webhook_url)
     sends.push(
       fetch(settings.webhook_url, {

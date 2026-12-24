@@ -1,6 +1,6 @@
+import { Effect } from 'effect'
 import { join } from 'node:path'
 
-import type { AppContext } from './context'
 import type { Database } from './db'
 import { schedulerEvents } from './db/scheduler-events'
 import { isOwner, type AuthState, type RunScope } from './auth'
@@ -11,7 +11,6 @@ import { ensureSecrets, getSettings } from './services/settings'
 import type { WorkerEnv } from './worker/env'
 import { notifier } from './worker/notify'
 import { createScheduler } from './worker/scheduler'
-import { dual } from './effect/bridge'
 
 export type ContextOptions = {
   database: Database
@@ -32,11 +31,13 @@ export type ContextOptions = {
 }
 
 /** Secrets, the live hub, the worker's environment and its scheduler: one per process. */
-export const buildContext = async (options: ContextOptions): Promise<AppContext> => {
+export const buildContext = Effect.fn('bootstrap.buildContext')(function* (
+  options: ContextOptions,
+) {
   const { database, dataDir } = options
   const path = secretsPath(dataDir)
-  const secrets = await dual(ensureSecrets(database.db, path))
-  const settings = await dual(getSettings(database.db))
+  const secrets = yield* ensureSecrets(database.db, path)
+  const settings = yield* getSettings(database.db)
   const runTokens = new Map<string, RunScope>()
   const auth: AuthState = {
     apiToken: secrets.api_token,
@@ -81,4 +82,4 @@ export const buildContext = async (options: ContextOptions): Promise<AppContext>
       options.worker === false ? null : createScheduler(worker, schedulerEvents(database.listener)),
     oauth,
   }
-}
+})

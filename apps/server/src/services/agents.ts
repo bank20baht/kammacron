@@ -2,8 +2,10 @@ import { readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import { Effect } from 'effect'
+
+import { tryFile } from '../effect/run'
 import { readJson, record } from './agent-files'
-import { dual } from '../effect/bridge'
 
 /**
  * What a project's cron job may run: which agent CLIs this machine has, the Claude Code agents
@@ -75,44 +77,48 @@ export const parseAgent = (
 }
 
 /** The `.md` agents under a folder (and its folders), or none when it is missing. */
-const agentsIn = async (dir: string, source: ClaudeAgent['source'], prefix = '') => {
-  let files: string[]
-  try {
-    files = await readdir(dir, { recursive: true })
-  } catch {
-    return []
-  }
+const agentsIn = Effect.fn('agents.agentsIn')(function* (
+  dir: string,
+  source: ClaudeAgent['source'],
+  /** Put before each name (`<plugin>:`); nothing when omitted. */
+  prefix?: string,
+) {
+  const files = yield* tryFile('list', dir, () => readdir(dir, { recursive: true })).pipe(
+    Effect.orElseSucceed(() => [] as string[]),
+  )
   const found: ClaudeAgent[] = []
   for (const file of files.filter((f) => f.endsWith('.md')).sort()) {
+    const path = join(dir, file)
     // a folder named like one, a link to nothing, a file that may not be read: not an agent, and
     // no reason to lose the others
-    const text = await Bun.file(join(dir, file))
-      .text()
-      .catch(() => '')
-    const agent = parseAgent(text, source, prefix)
+    const text = yield* tryFile('read', path, () => Bun.file(path).text()).pipe(
+      Effect.orElseSucceed(() => ''),
+    )
+    const agent = parseAgent(text, source, prefix ?? '')
     if (agent) found.push(agent)
   }
   return found
-}
+})
 
 /** The plugin keys (`name@marketplace`) a settings file turns on. */
-const enabledIn = async (path: string) =>
-  Object.entries(record(record(await dual(readJson(path)))['enabledPlugins']))
+const enabledIn = Effect.fn('agents.enabledIn')(function* (path: string) {
+  return Object.entries(record(record(yield* readJson(path))['enabledPlugins']))
     .filter(([, on]) => on === true)
     .map(([key]) => key)
+})
 
 /** The agents of the plugins turned on for the person, or for this project, as installed. */
-const pluginAgents = async (projectDir: string | null) => {
+const pluginAgents = Effect.fn('agents.pluginAgents')(function* (projectDir: string | null) {
   const home = claudeHome()
-  const userOn = await enabledIn(join(home, 'settings.json'))
+  const userOn = yield* enabledIn(join(home, 'settings.json'))
   const projectOn = projectDir
     ? [
-        ...(await enabledIn(join(projectDir, '.claude', 'settings.json'))),
-        ...(await enabledIn(join(projectDir, '.claude', 'settings.local.json'))),
+        ...(yield* enabledIn(join(projectDir, '.claude', 'settings.json'))),
+        ...(yield* enabledIn(join(projectDir, '.claude', 'settings.local.json'))),
       ]
     : []
   const installed = record(
-    record(await dual(readJson(join(home, 'plugins', 'installed_plugins.json'))))['plugins'],
+    record(yield* readJson(join(home, 'plugins', 'installed_plugins.json')))['plugins'],
   )
   const found: ClaudeAgent[] = []
   for (const key of new Set([...userOn, ...projectOn])) {
@@ -123,42 +129,42 @@ const pluginAgents = async (projectDir: string | null) => {
     const path = install?.['installPath']
     if (typeof path !== 'string') continue
     const plugin = key.split('@')[0] ?? key
-    found.push(...(await agentsIn(join(path, 'agents'), 'plugin', `${plugin}:`)))
+    found.push(...(yield* agentsIn(join(path, 'agents'), 'plugin', `${plugin}:`)))
   }
   return found
-}
+})
 
 /**
  * The agents a project's Claude can call on: the project's own first, then the person's, then
  * the plugins'; a project without a directory has the person's and the plugins'. A name met again is the first one's (as Claude Code lets a project's win).
  */
-export const claudeAgents = async (projectDir: string | null): Promise<ClaudeAgent[]> => {
+export const claudeAgents = Effect.fn('agents.claudeAgents')(function* (projectDir: string | null) {
   const all = [
-    ...(projectDir ? await agentsIn(join(projectDir, '.claude', 'agents'), 'project') : []),
-    ...(await agentsIn(join(claudeHome(), 'agents'), 'user')),
-    ...(await pluginAgents(projectDir)),
+    ...(projectDir ? yield* agentsIn(join(projectDir, '.claude', 'agents'), 'project') : []),
+    ...(yield* agentsIn(join(claudeHome(), 'agents'), 'user')),
+    ...(yield* pluginAgents(projectDir)),
   ]
   const seen = new Set<string>()
   return all.filter((a) => !seen.has(a.name) && seen.add(a.name))
-}
+})
 
 /**
  * The models Codex lists for this account, from the cache it keeps (`~/.codex/models_cache.json`),
  * in its own order; none when Codex never ran here or the cache reads otherwise.
  */
-export const codexModels = async (): Promise<AgentModel[]> => {
-  const models = record(await dual(readJson(join(codexHome(), 'models_cache.json'))))['models']
-  if (!Array.isArray(models)) return []
+export const codexModels = Effect.fn('agents.codexModels')(function* () {
+  const models = record(yield* readJson(join(codexHome(), 'models_cache.json')))['models']
+  if (!Array.isArray(models)) return [] as AgentModel[]
   return models
     .map(record)
     .filter((m) => typeof m['slug'] === 'string' && m['visibility'] !== 'hide')
     .sort((a, b) => Number(a['priority'] ?? 0) - Number(b['priority'] ?? 0))
-    .map((m) => ({
+    .map((m): AgentModel => ({
       id: String(m['slug']),
       label: typeof m['display_name'] === 'string' ? m['display_name'] : String(m['slug']),
       description: typeof m['description'] === 'string' ? m['description'] : '',
     }))
-}
+})
 
 /** Whether a command is there to run, on the PATH the worker gives what it starts. */
 export const hasCli = (bin: string, path: string) => Bun.which(bin, { PATH: path }) !== null

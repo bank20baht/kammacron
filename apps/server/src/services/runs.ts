@@ -15,7 +15,7 @@ import {
   type RunStatus,
   type StepStatus,
 } from '../db/schema'
-import { runService } from '../effect/run'
+import { tryDb } from '../effect/run'
 import { badRequest, notFound } from './errors'
 
 export type Run = typeof runs.$inferSelect
@@ -29,22 +29,24 @@ export type RunQuery = {
   before?: number | undefined
 }
 
-const queryRuns = (db: Executor, query: RunQuery = {}) => {
+export const listRuns = Effect.fn('runs.listRuns')(function* (db: Executor, query: RunQuery = {}) {
   const where: SQL[] = []
   if (query.project_id !== undefined) where.push(eq(runs.project_id, query.project_id))
   if (query.card_id !== undefined) where.push(eq(runs.card_id, query.card_id))
   if (query.status !== undefined) where.push(eq(runs.status, query.status))
   if (query.before !== undefined) where.push(lt(runs.id, query.before))
-  return db
-    .select({ run: runs, ...runLabels })
-    .from(runs)
-    .leftJoin(cards, eq(cards.id, runs.card_id))
-    .leftJoin(schedules, eq(schedules.id, runs.schedule_id))
-    .where(where.length ? and(...where) : undefined)
-    .orderBy(desc(runs.id))
-    .limit(Math.min(query.limit ?? 50, 200))
-    .then((rows) => rows.map(withLabels))
-}
+  const rows = yield* tryDb('runs.list', () =>
+    db
+      .select({ run: runs, ...runLabels })
+      .from(runs)
+      .leftJoin(cards, eq(cards.id, runs.card_id))
+      .leftJoin(schedules, eq(schedules.id, runs.schedule_id))
+      .where(where.length ? and(...where) : undefined)
+      .orderBy(desc(runs.id))
+      .limit(Math.min(query.limit ?? 50, 200)),
+  )
+  return rows.map(withLabels)
+})
 
 /**
  * What names a run beside its id: the card a worker round ran, or the agent schedule that started
@@ -58,12 +60,11 @@ const withLabels = (r: { run: Run; card_title: string | null; schedule_name: str
   schedule_name: r.schedule_name,
 })
 
-const getRun = (db: Executor, id: number) =>
-  Effect.gen(function* () {
-    const [row] = yield* Effect.promise(async () => db.select().from(runs).where(eq(runs.id, id)))
-    if (!row) return yield* notFound('run', id)
-    return row
-  })
+const getRun = Effect.fn('runs.getRun')(function* (db: Executor, id: number) {
+  const [row] = yield* tryDb('runs.byId', () => db.select().from(runs).where(eq(runs.id, id)))
+  if (!row) return yield* notFound('run', id)
+  return row
+})
 
 /** How many events one answer holds: the page shows the newest, and asks for earlier ones by page. */
 const RUN_EVENTS_PAGE = 200
@@ -73,49 +74,52 @@ const RUN_EVENTS_PAGE = 200
  * the newest page by default, the page `before` a seq (the one the page holds is its oldest),
  * or the events `after` a seq (for a reader that already has the earlier ones).
  */
-const readRunWithEvents = (
+export const getRunWithEvents = Effect.fn('runs.getRunWithEvents')(function* (
   db: Executor,
   id: number,
   page: { after?: number | undefined; before?: number | undefined } = {},
-  limit = RUN_EVENTS_PAGE,
-) =>
-  Effect.gen(function* () {
-    const run = yield* getRun(db, id)
-    const ofRun = eq(runEvents.run_id, id)
-    const { after, before } = page
-    const events =
-      after === undefined
-        ? (yield* Effect.promise(async () =>
-            db
-              .select()
-              .from(runEvents)
-              .where(before === undefined ? ofRun : and(ofRun, lt(runEvents.seq, before)))
-              .orderBy(desc(runEvents.seq))
-              .limit(limit),
-          )).reverse()
-        : yield* Effect.promise(async () =>
-            db
-              .select()
-              .from(runEvents)
-              .where(and(ofRun, gt(runEvents.seq, after)))
-              .orderBy(asc(runEvents.seq))
-              .limit(limit),
-          )
-    const [total] = yield* Effect.promise(async () =>
-      db.select({ n: count() }).from(runEvents).where(ofRun),
-    )
-    return {
-      ...run,
-      steps: yield* Effect.promise(async () => runStepsOf(db, id)),
-      events,
-      events_total: total?.n ?? 0,
-    }
-  })
+  /** At most this many events; a page of them when omitted. */
+  limit?: number,
+) {
+  const run = yield* getRun(db, id)
+  const ofRun = eq(runEvents.run_id, id)
+  const { after, before } = page
+  const events =
+    after === undefined
+      ? (yield* tryDb('runs.newestEvents', () =>
+          db
+            .select()
+            .from(runEvents)
+            .where(before === undefined ? ofRun : and(ofRun, lt(runEvents.seq, before)))
+            .orderBy(desc(runEvents.seq))
+            .limit(limit ?? RUN_EVENTS_PAGE),
+        )).reverse()
+      : yield* tryDb('runs.eventsAfter', () =>
+          db
+            .select()
+            .from(runEvents)
+            .where(and(ofRun, gt(runEvents.seq, after)))
+            .orderBy(asc(runEvents.seq))
+            .limit(limit ?? RUN_EVENTS_PAGE),
+        )
+  const [total] = yield* tryDb('runs.countEvents', () =>
+    db.select({ n: count() }).from(runEvents).where(ofRun),
+  )
+  return {
+    ...run,
+    steps: yield* runStepsOf(db, id),
+    events,
+    events_total: total?.n ?? 0,
+  }
+})
 
-const runStepsOf = (db: Executor, runId: number) =>
-  db.select().from(runSteps).where(eq(runSteps.run_id, runId)).orderBy(asc(runSteps.position))
+const runStepsOf = Effect.fn('runs.runStepsOf')((db: Executor, runId: number) =>
+  tryDb('runs.steps', () =>
+    db.select().from(runSteps).where(eq(runSteps.run_id, runId)).orderBy(asc(runSteps.position)),
+  ),
+)
 
-export const startStep = async (
+export const startStep = Effect.fn('runs.startStep')(function* (
   db: Executor,
   input: {
     run_id: number
@@ -124,29 +128,35 @@ export const startStep = async (
     name: string
     command: string | null
   },
-) =>
-  firstRow(
-    await db
-      .insert(runSteps)
-      .values({ ...input, status: 'running', started_at: new Date() })
-      .returning(),
+) {
+  return firstRow(
+    yield* tryDb('runs.insertStep', () =>
+      db
+        .insert(runSteps)
+        .values({ ...input, status: 'running', started_at: new Date() })
+        .returning(),
+    ),
   )
+})
 
-export const endStep = async (
+export const endStep = Effect.fn('runs.endStep')(function* (
   db: Executor,
   id: number,
   patch: { status: StepStatus; exit_code?: number | null; output?: string | null },
-) =>
-  firstRow(
-    await db
-      .update(runSteps)
-      .set({ ...patch, ended_at: new Date() })
-      .where(eq(runSteps.id, id))
-      .returning(),
+) {
+  return firstRow(
+    yield* tryDb('runs.endStep', () =>
+      db
+        .update(runSteps)
+        .set({ ...patch, ended_at: new Date() })
+        .where(eq(runSteps.id, id))
+        .returning(),
+    ),
   )
+})
 
 /** Steps after the one that stopped the run: written down as skipped, so the page shows them. */
-export const skipSteps = (
+export const skipSteps = Effect.fn('runs.skipSteps')(function* (
   db: Executor,
   runId: number,
   steps: readonly {
@@ -155,15 +165,16 @@ export const skipSteps = (
     name: string
     command: string | null
   }[],
-) =>
-  steps.length === 0
-    ? Promise.resolve()
-    : db
-        .insert(runSteps)
-        .values(steps.map((s) => ({ ...s, run_id: runId, status: 'skipped' as const })))
-        .then(() => undefined)
+) {
+  if (steps.length === 0) return
+  yield* tryDb('runs.insertSkippedSteps', () =>
+    db
+      .insert(runSteps)
+      .values(steps.map((s) => ({ ...s, run_id: runId, status: 'skipped' as const }))),
+  )
+})
 
-export const createRun = async (
+export const createRun = Effect.fn('runs.createRun')(function* (
   db: Executor,
   input: {
     project_id: number
@@ -172,62 +183,91 @@ export const createRun = async (
     agent?: Agent
     log_path: string | null
   },
-) =>
-  firstRow(
-    await db
-      .insert(runs)
-      .values({ ...input, status: 'running' })
-      .returning(),
+) {
+  return firstRow(
+    yield* tryDb('runs.insert', () =>
+      db
+        .insert(runs)
+        .values({ ...input, status: 'running' })
+        .returning(),
+    ),
   )
+})
 
-export const updateRun = async (
+export const updateRun = Effect.fn('runs.updateRun')(function* (
   db: Executor,
   id: number,
   patch: Partial<Omit<Run, 'id' | 'created_at' | 'updated_at'>>,
-) => firstRow(await db.update(runs).set(patch).where(eq(runs.id, id)).returning())
+) {
+  return firstRow(
+    yield* tryDb('runs.update', () =>
+      db.update(runs).set(patch).where(eq(runs.id, id)).returning(),
+    ),
+  )
+})
 
-export const addRunEvent = (
-  db: Executor,
-  runId: number,
-  seq: number,
-  event: { type: RunEventType; summary: string; data: unknown },
-) =>
-  db
-    .insert(runEvents)
-    .values({ run_id: runId, seq, type: event.type, summary: event.summary, data: event.data })
+export const addRunEvent = Effect.fn('runs.addRunEvent')(
+  (
+    db: Executor,
+    runId: number,
+    seq: number,
+    event: { type: RunEventType; summary: string; data: unknown },
+  ) =>
+    tryDb('runs.insertEvent', () =>
+      db
+        .insert(runEvents)
+        .values({ run_id: runId, seq, type: event.type, summary: event.summary, data: event.data }),
+    ),
+)
 
 /** Earlier runs of a card, newest first, for the prompt of the next. */
-export const previousRuns = (db: Executor, cardId: number, limit = 5) =>
-  db.select().from(runs).where(eq(runs.card_id, cardId)).orderBy(desc(runs.id)).limit(limit)
+export const previousRuns = Effect.fn('runs.previousRuns')(
+  // at most `limit`; 5 when omitted
+  (db: Executor, cardId: number, limit?: number) =>
+    tryDb('runs.previous', () =>
+      db
+        .select()
+        .from(runs)
+        .where(eq(runs.card_id, cardId))
+        .orderBy(desc(runs.id))
+        .limit(limit ?? 5),
+    ),
+)
 
 /** On boot: a run still `running` died with the process. Returns their cards (null: none). */
-export const markInterruptedRuns = async (db: Executor) => {
-  const gone = await db
-    .update(runs)
-    .set({
-      status: 'stale',
-      ended_at: new Date(),
-      error: 'the server stopped while this run was going',
-      error_kind: 'crash',
-    })
-    .where(eq(runs.status, 'running'))
-    .returning({ id: runs.id, card_id: runs.card_id })
-  await stopRunningSteps(
+export const markInterruptedRuns = Effect.fn('runs.markInterruptedRuns')(function* (db: Executor) {
+  const gone = yield* tryDb('runs.markInterrupted', () =>
+    db
+      .update(runs)
+      .set({
+        status: 'stale',
+        ended_at: new Date(),
+        error: 'the server stopped while this run was going',
+        error_kind: 'crash',
+      })
+      .where(eq(runs.status, 'running'))
+      .returning({ id: runs.id, card_id: runs.card_id }),
+  )
+  yield* stopRunningSteps(
     db,
     gone.map((g) => g.id),
   )
   return gone
-}
+})
 
 /** Every running step of these runs ends as stopped (the server went away under them). */
-export const stopRunningSteps = (db: Executor, runIds: readonly number[]) =>
-  runIds.length === 0
-    ? Promise.resolve()
-    : db
-        .update(runSteps)
-        .set({ status: 'stopped', ended_at: new Date() })
-        .where(and(inArray(runSteps.run_id, [...runIds]), eq(runSteps.status, 'running')))
-        .then(() => undefined)
+export const stopRunningSteps = Effect.fn('runs.stopRunningSteps')(function* (
+  db: Executor,
+  runIds: readonly number[],
+) {
+  if (runIds.length === 0) return
+  yield* tryDb('runs.stopSteps', () =>
+    db
+      .update(runSteps)
+      .set({ status: 'stopped', ended_at: new Date() })
+      .where(and(inArray(runSteps.run_id, [...runIds]), eq(runSteps.status, 'running'))),
+  )
+})
 
 /** The Runs table's columns, as SQL text the query can search, filter and sort (@20baht/table-query). */
 const runsTable = tableQuery(sql, {
@@ -256,47 +296,41 @@ const runsTable = tableQuery(sql, {
   },
 })
 
-export const runsService = {
-  list: (db: Executor, query?: RunQuery) => Effect.promise(() => queryRuns(db, query)),
-  get: readRunWithEvents,
-  search: (db: Executor, body: Record<string, unknown>) =>
-    Effect.gen(function* () {
-      const parsed = parseTableQuery(body)
-      if (!parsed.ok) return yield* badRequest('BAD_QUERY', parsed.message)
-      const unknown = runsTable.unknownColumn(parsed.query)
-      if (unknown) return yield* badRequest('UNKNOWN_COLUMN', `unknown column ${unknown}`)
-      const where = runsTable.where(parsed.query)
-      const { limit, offset } = runsTable.page(parsed.query)
-      const sorted = runsTable.orderBy(parsed.query)
-      const rows = yield* Effect.promise(async () =>
-        db
-          .select({ run: runs, ...runLabels, project_name: projects.name })
-          .from(runs)
-          .leftJoin(cards, eq(cards.id, runs.card_id))
-          .leftJoin(schedules, eq(schedules.id, runs.schedule_id))
-          .innerJoin(projects, eq(projects.id, runs.project_id))
-          .where(where)
-          .orderBy(...(sorted.length ? sorted : [sql`${runs.id} desc`]))
-          .limit(limit)
-          .offset(offset),
-      )
-      const [total] = yield* Effect.promise(async () =>
-        db
-          .select({ n: count() })
-          .from(runs)
-          .leftJoin(cards, eq(cards.id, runs.card_id))
-          .leftJoin(schedules, eq(schedules.id, runs.schedule_id))
-          .innerJoin(projects, eq(projects.id, runs.project_id))
-          .where(where),
-      )
-      return {
-        rows: rows.map(withLabels),
-        total: total?.n ?? 0,
-      }
-    }),
-}
-
-export const listRuns = (...args: Parameters<typeof queryRuns>) =>
-  runService(runsService.list(...args))
-export const getRunWithEvents = (...args: Parameters<typeof readRunWithEvents>) =>
-  runService(readRunWithEvents(...args))
+/** The Runs table: searched, filtered, sorted and paged as a `<baht-table>` query asks. */
+export const searchRuns = Effect.fn('runs.searchRuns')(function* (
+  db: Executor,
+  body: Record<string, unknown>,
+) {
+  const parsed = parseTableQuery(body)
+  if (!parsed.ok) return yield* badRequest('BAD_QUERY', parsed.message)
+  const unknown = runsTable.unknownColumn(parsed.query)
+  if (unknown) return yield* badRequest('UNKNOWN_COLUMN', `unknown column ${unknown}`)
+  const where = runsTable.where(parsed.query)
+  const { limit, offset } = runsTable.page(parsed.query)
+  const sorted = runsTable.orderBy(parsed.query)
+  const rows = yield* tryDb('runs.search', () =>
+    db
+      .select({ run: runs, ...runLabels, project_name: projects.name })
+      .from(runs)
+      .leftJoin(cards, eq(cards.id, runs.card_id))
+      .leftJoin(schedules, eq(schedules.id, runs.schedule_id))
+      .innerJoin(projects, eq(projects.id, runs.project_id))
+      .where(where)
+      .orderBy(...(sorted.length ? sorted : [sql`${runs.id} desc`]))
+      .limit(limit)
+      .offset(offset),
+  )
+  const [total] = yield* tryDb('runs.searchCount', () =>
+    db
+      .select({ n: count() })
+      .from(runs)
+      .leftJoin(cards, eq(cards.id, runs.card_id))
+      .leftJoin(schedules, eq(schedules.id, runs.schedule_id))
+      .innerJoin(projects, eq(projects.id, runs.project_id))
+      .where(where),
+  )
+  return {
+    rows: rows.map(withLabels),
+    total: total?.n ?? 0,
+  }
+})

@@ -1,8 +1,8 @@
+import { runService } from '../src/effect/run'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
 import { claimCard, pickableCards } from '../src/services/cards'
 import { must, testApp, type TestApp } from './helpers'
-import { dual } from '../src/effect/bridge'
 
 type Card = {
   id: number
@@ -178,23 +178,23 @@ describe('worker selection', () => {
       { project_id: projectId, title: 'human', tags: ['auto-pilot'], human: true, priority: 99 },
       { project_id: projectId, title: 'untagged', priority: 99 },
     ])
-    const picked = await dual(pickableCards(t.ctx.db, projectId, 10))
+    const picked = await runService(pickableCards(t.ctx.db, projectId, 10))
     expect(picked.map((c) => c.title)).toEqual(['high', 'low', 'dep'])
 
     await t.json('POST', `/api/cards/${String(must(dep).id)}/move`, { status: 'done' })
-    const after = await dual(pickableCards(t.ctx.db, projectId, 10))
+    const after = await runService(pickableCards(t.ctx.db, projectId, 10))
     expect(after.map((c) => c.id)).toEqual([must(blocked).id, must(high).id, must(low).id])
 
     const claims = await Promise.all([
-      dual(claimCard(t.ctx.db, must(high).id, 1)),
-      dual(claimCard(t.ctx.db, must(high).id, 2)),
+      runService(claimCard(t.ctx.db, must(high).id, 1)),
+      runService(claimCard(t.ctx.db, must(high).id, 2)),
     ])
     expect(claims.filter(Boolean)).toHaveLength(1)
   })
 
   test('nothing is picked while the project has no repo or the worker is off', async () => {
     await create([{ project_id: projectId, title: 'x', tags: ['auto-pilot'] }])
-    expect(await dual(pickableCards(t.ctx.db, projectId))).toHaveLength(0)
+    expect(await runService(pickableCards(t.ctx.db, projectId))).toHaveLength(0)
   })
 })
 
@@ -270,7 +270,7 @@ describe('runs search', () => {
     ])
     const { createRun } = await import('../src/services/runs')
     for (const card of [must(a), must(b), must(a)])
-      await dual(
+      await runService(
         createRun(t.ctx.db, {
           project_id: projectId,
           card_id: card.id,
@@ -347,7 +347,7 @@ describe('a run and its events', () => {
   test('the newest page, earlier pages by `before`, and how many there are', async () => {
     const [card] = await create([{ project_id: projectId, title: 'long run' }])
     const { addRunEvent, createRun } = await import('../src/services/runs')
-    const run = await dual(
+    const run = await runService(
       createRun(t.ctx.db, {
         project_id: projectId,
         card_id: must(card).id,
@@ -355,7 +355,7 @@ describe('a run and its events', () => {
       }),
     )
     for (let seq = 1; seq <= 450; seq++)
-      await dual(
+      await runService(
         addRunEvent(t.ctx.db, run.id, seq, {
           type: 'assistant',
           summary: `line ${String(seq)}`,
@@ -422,7 +422,7 @@ describe('calendar', () => {
     })
     const [card] = await create([{ project_id: projectId, title: 'login bug' }])
     const { createRun } = await import('../src/services/runs')
-    await dual(
+    await runService(
       createRun(t.ctx.db, {
         project_id: projectId,
         card_id: must(card).id,

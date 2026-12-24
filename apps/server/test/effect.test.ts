@@ -9,8 +9,10 @@ import {
   explain,
   tryFile,
   logFailure,
+  logged,
   orLog,
   tryParse,
+  trySync,
   tryDb,
   runService,
   transaction,
@@ -75,6 +77,24 @@ describe('what goes into Effect has a name', () => {
     const cause = await failureOf(tryParse('secrets.json', () => JSON.parse('{nope') as unknown))
     expect(Cause.squash(cause)).toBeInstanceOf(DataError)
     expect((Cause.squash(cause) as DataError).message).toStartWith('secrets.json: ')
+  })
+
+  test('a synchronous refusal that is thrown becomes a failure; a bug stays a defect', async () => {
+    const refusal = invalid('BAD_CRON', 'needs 5 fields')
+    const refused = await failureOf(
+      trySync(() => {
+        throw refusal
+      }),
+    )
+    expect(Cause.hasFails(refused)).toBe(true)
+    expect(Cause.squash(refused)).toBe(refusal)
+    const bug = await failureOf(
+      trySync(() => {
+        throw new TypeError('not a function')
+      }),
+    )
+    expect(Cause.hasDies(bug)).toBe(true)
+    expect(await runService(trySync(() => 5))).toBe(5)
   })
 
   test('a transaction commits what its body did, and gives back its value', async () => {
@@ -178,6 +198,22 @@ describe('what comes out of Effect keeps the failure whole', () => {
     expect(said).toContain(`(ref ${ref})`)
     expect(said).toContain('DbError: database (settings.row): connection lost')
     expect(said).toContain('at settings.getSettings (')
+  })
+
+  test('a recorded failure is logged, and its words end in the ref', async () => {
+    const cause = await failureOf(
+      Effect.fail(
+        new FileError({ op: 'write', path: '/x/run.jsonl', cause: new Error('disk full') }),
+      ),
+    )
+    let words = ''
+    const said = await stderrOf(() => {
+      words = logged('run 12', cause)
+      return Promise.resolve()
+    })
+    const ref = /^write \/x\/run\.jsonl: disk full \(ref ([0-9a-f]{8})\)$/.exec(words)?.[1]
+    expect(ref).toBeDefined()
+    expect(said).toContain(`kammacron: run 12 failed (ref ${String(ref)})`)
   })
 
   test('work nobody waits for logs its failure and ends without one', async () => {

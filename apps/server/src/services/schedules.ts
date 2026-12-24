@@ -1,3 +1,4 @@
+import { tryDb, trySync } from '../effect/run'
 import { asc, desc, eq } from 'drizzle-orm'
 import { Effect } from 'effect'
 
@@ -8,10 +9,9 @@ import { childEnv } from '../worker/env'
 import { CLAUDE_MODELS, claudeAgents, codexModels, hasCli } from './agents'
 import { firstScheduleRun, knownTimezone, nextCron } from './cron'
 import { conflict, invalid, notFound } from './errors'
-import { projectService, type Project } from './projects'
+import { getProject, type Project } from './projects'
 import { getSettings } from './settings'
 import { removeSchedule } from './retention'
-import { dual } from '../effect/bridge'
 
 type NewSchedule = Omit<typeof schedules.$inferInsert, 'project_id'>
 
@@ -71,27 +71,30 @@ export const shapeProblem = (s: ScheduleShape) => {
  * prompt), Claude perhaps as one of the project's Claude Code agents; its cron expression, when it
  * has one, must name a time that comes.
  */
-export const checkSchedule = (project: Project, s: ScheduleShape) =>
-  Effect.gen(function* () {
-    const shape = shapeProblem(s)
-    if (shape) return yield* shape
-    if (s.playbook && !project.playbooks.some((p) => p.name === s.playbook))
-      return yield* invalid('BAD_SCHEDULE', `${project.name} has no playbook "${s.playbook}"`)
-    if (s.agent && !s.prompt?.trim())
-      return yield* invalid('BAD_SCHEDULE', 'an agent schedule needs a prompt')
-    if (s.claude_agent) {
-      if (s.agent !== 'claude')
-        return yield* invalid('BAD_SCHEDULE', 'only a Claude cron job runs as a Claude Code agent')
-      const agents = yield* Effect.promise(() => dual(claudeAgents(project.repo_path)))
-      if (!agents.some((a) => a.name === s.claude_agent))
-        return yield* invalid(
-          'BAD_SCHEDULE',
-          `${project.name} has no Claude Code agent "${s.claude_agent}"`,
-        )
-    }
-    if (s.cron && nextCron(s.cron, new Date(), s.timezone ?? null) === null)
-      return yield* invalid('BAD_CRON', `"${s.cron}" never comes (no such day)`)
-  })
+export const checkSchedule = Effect.fn('schedules.checkSchedule')(function* (
+  project: Project,
+  s: ScheduleShape,
+) {
+  const shape = shapeProblem(s)
+  if (shape) return yield* shape
+  if (s.playbook && !project.playbooks.some((p) => p.name === s.playbook))
+    return yield* invalid('BAD_SCHEDULE', `${project.name} has no playbook "${s.playbook}"`)
+  if (s.agent && !s.prompt?.trim())
+    return yield* invalid('BAD_SCHEDULE', 'an agent schedule needs a prompt')
+  if (s.claude_agent) {
+    if (s.agent !== 'claude')
+      return yield* invalid('BAD_SCHEDULE', 'only a Claude cron job runs as a Claude Code agent')
+    const agents = yield* claudeAgents(project.repo_path)
+    if (!agents.some((a) => a.name === s.claude_agent))
+      return yield* invalid(
+        'BAD_SCHEDULE',
+        `${project.name} has no Claude Code agent "${s.claude_agent}"`,
+      )
+  }
+  const cron = s.cron
+  if (cron && (yield* trySync(() => nextCron(cron, new Date(), s.timezone ?? null))) === null)
+    return yield* invalid('BAD_CRON', `"${cron}" never comes (no such day)`)
+})
 
 /** A new or changed schedule runs next at its own next time. */
 const firstRun = (s: ScheduleShape & { last_run_at?: Date | null | undefined }) =>
@@ -127,44 +130,45 @@ const nextAfterChange = (
   return { next_run_at: new Date(Date.now() + minutes * 60_000) }
 }
 
-const getSchedule = (db: Executor, id: number) =>
-  Effect.gen(function* () {
-    const [row] = yield* Effect.promise(async () =>
-      db.select().from(schedules).where(eq(schedules.id, id)),
-    )
-    if (!row) return yield* notFound('schedule', id)
-    return row
-  })
+export const getSchedule = Effect.fn('schedules.getSchedule')(function* (db: Executor, id: number) {
+  const [row] = yield* tryDb('schedules.byId', () =>
+    db.select().from(schedules).where(eq(schedules.id, id)),
+  )
+  if (!row) return yield* notFound('schedule', id)
+  return row
+})
 
-export const scheduleService = {
-  get: getSchedule,
-  agents: (ctx: Pick<AppContext, 'db' | 'worker'>, id: number) =>
-    Effect.gen(function* () {
-      const project = yield* projectService.get(ctx.db, id)
-      const path = (yield* Effect.promise(() => dual(childEnv(ctx.worker))))['PATH'] ?? ''
-      const claude = hasCli(ctx.worker.claudeBin, path)
-      const codex = hasCli(ctx.worker.codexBin, path)
-      return {
-        claude: claude
-          ? {
-              agents: (yield* Effect.promise(() => dual(claudeAgents(project.repo_path)))).map(
-                ({ name, description, source, model, tools }) => ({
-                  name,
-                  description,
-                  source,
-                  model,
-                  tools,
-                }),
-              ),
-              models: CLAUDE_MODELS,
-            }
-          : null,
-        codex: codex ? { models: yield* Effect.promise(() => dual(codexModels())) } : null,
-      }
-    }),
+/** What a project's cron job can run on this machine: each agent it has, with its models. */
+export const listAgentOptions = Effect.fn('schedules.listAgentOptions')(function* (
+  ctx: Pick<AppContext, 'db' | 'worker'>,
+  id: number,
+) {
+  const project = yield* getProject(ctx.db, id)
+  const path = (yield* childEnv(ctx.worker))['PATH'] ?? ''
+  const claude = hasCli(ctx.worker.claudeBin, path)
+  const codex = hasCli(ctx.worker.codexBin, path)
+  return {
+    claude: claude
+      ? {
+          agents: (yield* claudeAgents(project.repo_path)).map(
+            ({ name, description, source, model, tools }) => ({
+              name,
+              description,
+              source,
+              model,
+              tools,
+            }),
+          ),
+          models: CLAUDE_MODELS,
+        }
+      : null,
+    codex: codex ? { models: yield* codexModels() } : null,
+  }
+})
 
-  list: (db: Executor, projectId: number) =>
-    Effect.promise(async () =>
+export const listSchedules = Effect.fn('schedules.listSchedules')(
+  (db: Executor, projectId: number) =>
+    tryDb('schedules.list', () =>
       db
         .select()
         .from(schedules)
@@ -172,93 +176,111 @@ export const scheduleService = {
         // the order they were added in: a job that just ran does not jump in the list
         .orderBy(asc(schedules.id)),
     ),
+)
 
-  create: (db: Executor, projectId: number, input: NewSchedule) =>
-    Effect.gen(function* () {
-      yield* checkSchedule(yield* projectService.get(db, projectId), input)
-      return firstRow(
-        yield* Effect.promise(async () =>
-          db
-            .insert(schedules)
-            .values({
-              ...input,
-              ...firstRun(input),
-              card_tags: input.card_tags ?? [],
-              project_id: projectId,
-            })
-            .returning(),
-        ),
-      )
-    }),
+export const createSchedule = Effect.fn('schedules.createSchedule')(function* (
+  db: Executor,
+  projectId: number,
+  input: NewSchedule,
+) {
+  yield* checkSchedule(yield* getProject(db, projectId), input)
+  const first = yield* trySync(() => firstRun(input))
+  return firstRow(
+    yield* tryDb('schedules.insert', () =>
+      db
+        .insert(schedules)
+        .values({
+          ...input,
+          ...first,
+          card_tags: input.card_tags ?? [],
+          project_id: projectId,
+        })
+        .returning(),
+    ),
+  )
+})
 
-  update: (db: Executor, id: number, patch: Partial<NewSchedule>) =>
-    Effect.gen(function* () {
-      const current = yield* getSchedule(db, id)
-      yield* checkSchedule(yield* projectService.get(db, current.project_id), {
-        ...current,
+export const updateSchedule = Effect.fn('schedules.updateSchedule')(function* (
+  db: Executor,
+  id: number,
+  patch: Partial<NewSchedule>,
+) {
+  const current = yield* getSchedule(db, id)
+  yield* checkSchedule(yield* getProject(db, current.project_id), {
+    ...current,
+    ...patch,
+  })
+  const next = yield* trySync(() => nextAfterChange(current, patch))
+  const [row] = yield* tryDb('schedules.update', () =>
+    db
+      .update(schedules)
+      .set({
         ...patch,
+        ...next,
       })
-      const [row] = yield* Effect.promise(async () =>
-        db
-          .update(schedules)
-          .set({
-            ...patch,
-            ...nextAfterChange(current, patch),
-          })
-          .where(eq(schedules.id, id))
-          .returning(),
-      )
-      if (!row) return yield* notFound('schedule', id)
-      return row
-    }),
+      .where(eq(schedules.id, id))
+      .returning(),
+  )
+  if (!row) return yield* notFound('schedule', id)
+  return row
+})
 
-  /** The times a command or URL job ran, newest first, each with what it printed. */
-  runs: (db: Executor, id: number, limit = 50) =>
-    Effect.gen(function* () {
-      yield* getSchedule(db, id)
-      return yield* Effect.promise(async () =>
-        db
-          .select()
-          .from(scheduleRuns)
-          .where(eq(scheduleRuns.schedule_id, id))
-          .orderBy(desc(scheduleRuns.started_at), desc(scheduleRuns.id))
-          .limit(limit),
-      )
-    }),
+/** The times a command or URL job ran, newest first, each with what it printed. */
+export const listScheduleRuns = Effect.fn('schedules.listScheduleRuns')(function* (
+  db: Executor,
+  id: number,
+  /** At most this many; 50 when omitted. */
+  limit?: number,
+) {
+  yield* getSchedule(db, id)
+  return yield* tryDb('schedules.runs', () =>
+    db
+      .select()
+      .from(scheduleRuns)
+      .where(eq(scheduleRuns.schedule_id, id))
+      .orderBy(desc(scheduleRuns.started_at), desc(scheduleRuns.id))
+      .limit(limit ?? 50),
+  )
+})
 
-  /** Run now: its next time is this instant, and the scheduler (woken by the change) takes it. */
-  runNow: (ctx: Pick<AppContext, 'db' | 'scheduler'>, id: number) =>
-    Effect.gen(function* () {
-      const row = yield* getSchedule(ctx.db, id)
-      if (!ctx.scheduler)
-        return yield* conflict('NO_WORKER', 'the worker is not running in this process')
-      if (!row.enabled) return yield* conflict('SCHEDULE_OFF', 'turn the cron job on first')
-      const project = yield* projectService.get(ctx.db, row.project_id)
-      const settings = yield* Effect.promise(() => dual(getSettings(ctx.db)))
-      if (settings.paused || project.archived || project.paused_reason)
-        return yield* conflict('PAUSED', 'Resume the worker and project first')
-      // a card to open and a URL to check need no directory
-      if (!project.repo_path && !row.create_card && !row.url)
-        return yield* conflict('NO_REPO', 'Set a project directory first')
-      yield* Effect.promise(async () =>
-        ctx.db.update(schedules).set({ next_run_at: new Date() }).where(eq(schedules.id, id)),
-      )
-      return { ok: true as const }
-    }),
+/** Run now: its next time is this instant, and the scheduler (woken by the change) takes it. */
+export const runScheduleNow = Effect.fn('schedules.runScheduleNow')(function* (
+  ctx: Pick<AppContext, 'db' | 'scheduler'>,
+  id: number,
+) {
+  const row = yield* getSchedule(ctx.db, id)
+  if (!ctx.scheduler)
+    return yield* conflict('NO_WORKER', 'the worker is not running in this process')
+  if (!row.enabled) return yield* conflict('SCHEDULE_OFF', 'turn the cron job on first')
+  const project = yield* getProject(ctx.db, row.project_id)
+  const settings = yield* getSettings(ctx.db)
+  if (settings.paused || project.archived || project.paused_reason)
+    return yield* conflict('PAUSED', 'Resume the worker and project first')
+  // a card to open and a URL to check need no directory
+  if (!project.repo_path && !row.create_card && !row.url)
+    return yield* conflict('NO_REPO', 'Set a project directory first')
+  yield* tryDb('schedules.runNow', () =>
+    ctx.db.update(schedules).set({ next_run_at: new Date() }).where(eq(schedules.id, id)),
+  )
+  return { ok: true as const }
+})
 
-  /** Stop a command or URL check that is going now. */
-  stop: (ctx: Pick<AppContext, 'db' | 'scheduler'>, id: number) =>
-    Effect.gen(function* () {
-      yield* getSchedule(ctx.db, id)
-      if (!ctx.scheduler?.stopSchedule(id))
-        return yield* conflict('NOT_RUNNING', `schedule ${String(id)} is not running`)
-      return { ok: true as const }
-    }),
+/** Stop a command or URL check that is going now. */
+export const stopSchedule = Effect.fn('schedules.stopSchedule')(function* (
+  ctx: Pick<AppContext, 'db' | 'scheduler'>,
+  id: number,
+) {
+  yield* getSchedule(ctx.db, id)
+  if (!ctx.scheduler?.stopSchedule(id))
+    return yield* conflict('NOT_RUNNING', `schedule ${String(id)} is not running`)
+  return { ok: true as const }
+})
 
-  remove: (db: Executor, id: number) =>
-    Effect.gen(function* () {
-      const gone = yield* Effect.promise(() => dual(removeSchedule(db, id)))
-      if (!gone) return yield* notFound('schedule', id)
-      return gone
-    }),
-}
+export const deleteSchedule = Effect.fn('schedules.deleteSchedule')(function* (
+  db: Executor,
+  id: number,
+) {
+  const gone = yield* removeSchedule(db, id)
+  if (!gone) return yield* notFound('schedule', id)
+  return gone
+})

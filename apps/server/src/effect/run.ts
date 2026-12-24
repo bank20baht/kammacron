@@ -3,18 +3,21 @@ import { randomUUID } from 'node:crypto'
 import { Cause, Context, Effect, Exit } from 'effect'
 
 import type { Executor, Tx } from '../db'
+import { ServiceError } from '../services/errors'
 import { DataError, DbError, Fault, FileError, NetError, ProcessError } from './errors'
 
 /**
  * Where kammacron meets what is not Effect, in both directions.
  *
- * Going in (`tryDb`, `transaction`, `tryFile`, `tryChild`, `tryNet`, `tryParse`, `tryCall`): a promise from
+ * Going in (`tryDb`, `transaction`, `tryFile`, `tryChild`, `tryNet`, `tryParse`, `trySync`,
+ * `tryCall`): a promise from
  * the database, the disk, a child process, the network or a library becomes an Effect whose
  * failure has a name (effect/errors.ts) and says what was being done. Nothing else in `src` turns
  * a promise into an Effect, so no failure arrives without a name.
  *
- * Going out (`runService`, `orLog`, `explain`): Elysia, a timer and the CLI get a promise back,
- * and a failure nobody handled is written once, with the names of the functions it passed.
+ * Going out (`runService`, `orLog`, `explain`, `logged`): Elysia, a timer and the CLI get a
+ * promise back, and a failure nobody handled is written once, with the names of the functions it
+ * passed.
  */
 
 /** One query. `op` is the function and what it does there: `cards.insert`, `runs.byId`. */
@@ -84,6 +87,18 @@ export const tryNet = <A>(
 export const tryParse = <A>(what: string, read: () => A): Effect.Effect<A, DataError> =>
   Effect.try({ try: read, catch: (cause) => new DataError({ what, cause }) })
 
+/**
+ * A synchronous function that may throw a refusal (a parser, a validator: `parseCron`). The
+ * refusal becomes a failure; anything else it throws is a bug, and stays a defect.
+ */
+export const trySync = <A>(run: () => A): Effect.Effect<A, ServiceError> =>
+  Effect.try({ try: run, catch: (thrown) => thrown }).pipe(
+    Effect.catch((thrown): Effect.Effect<never, ServiceError> =>
+      // `instanceof` leaves the class's `Code` as `any`
+      thrown instanceof ServiceError ? Effect.fail(thrown as ServiceError) : Effect.die(thrown),
+    ),
+  )
+
 /** A library's promise that is none of the above. `what` is the doing: `verifying a token`. */
 export const tryCall = <A>(what: string, run: () => PromiseLike<A>): Effect.Effect<A, Fault> =>
   Effect.tryPromise({ try: run, catch: (cause) => new Fault({ what, cause }) })
@@ -146,6 +161,17 @@ export const logFailure = (what: string, cause: Cause.Cause<unknown>): string =>
   return ref
 }
 
+/**
+ * For a failure of kammacron's own that is recorded where a person reads it (an alert, a run's
+ * `error`): logs it whole, and gives the words to record, ending in the ref. Not for a text that is
+ * compared with the last one ("the same failure again"): the ref differs every time, so compare
+ * `explain(cause).message` and record this.
+ */
+export const logged = (what: string, cause: Cause.Cause<unknown>): string => {
+  const ref = logFailure(what, cause)
+  return `${explain(cause).message} (ref ${ref})`
+}
+
 /** For work nobody waits for (a timer's tick): its failure is logged, and it ends without one. */
 export const orLog =
   (what: string) =>
@@ -156,3 +182,18 @@ export const orLog =
         return undefined
       }),
     )
+
+/** Join a running task or callback. Keep the original trace when it ran an Effect. */
+export const fromTask = <A>(what: string, task: () => PromiseLike<A>) =>
+  Effect.tryPromise({ try: task, catch: (error) => error }).pipe(
+    Effect.catch((error): Effect.Effect<never, Error> => {
+      const cause = causeOf(error)
+      if (cause)
+        return Effect.failCause(
+          Cause.map(cause, (failure) =>
+            failure instanceof Error ? failure : new Fault({ what, cause: failure }),
+          ),
+        )
+      return Effect.fail(error instanceof Error ? error : new Fault({ what, cause: error }))
+    }),
+  )

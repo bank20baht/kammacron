@@ -5,6 +5,8 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { Effect } from 'effect'
+import { tryFile, tryParse, tryNet } from './effect/run'
 import { DEV_VERSION } from './version'
 
 const LATEST_URL = 'https://registry.npmjs.org/kammacron/latest'
@@ -13,7 +15,7 @@ const TIMEOUT_MS = 2000
 /** What is printed and copied is a version and nothing else, whatever the answer says. */
 const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/
 
-export type UpdateStatus = {
+type UpdateStatus = {
   current: string
   /** The newest release known; null when not checked or not known. */
   latest: string | null
@@ -37,43 +39,45 @@ const askNpm = async (): Promise<unknown> => {
   return response.ok ? response.json() : undefined
 }
 
-const remembered = async (file: string): Promise<Remembered | null> => {
-  try {
-    const value = JSON.parse(await readFile(file, 'utf8')) as Remembered
-    return typeof value.checked_at === 'number' ? value : null
-  } catch {
-    return null
-  }
-}
-
+const remembered = Effect.fn('update-check.remembered')((file: string) =>
+  tryFile('read', file, () => readFile(file, 'utf8')).pipe(
+    Effect.flatMap((text) =>
+      tryParse(file, () => {
+        const value = JSON.parse(text) as Remembered
+        return typeof value.checked_at === 'number' ? value : null
+      }),
+    ),
+    Effect.orElseSucceed(() => null),
+  ),
+)
 const releaseOf = (value: unknown): string | null =>
   typeof value === 'string' && VERSION.test(value) ? value : null
 
-const latestRelease = async (check: UpdateCheck): Promise<string | null> => {
+const latestRelease = Effect.fn('update-check.latestRelease')(function* (check: UpdateCheck) {
   const { dataDir, force = false, now = Date.now(), ask = askNpm } = check
   const file = join(dataDir, 'update-check.json')
-  const before = await remembered(file)
+  const before = yield* remembered(file)
   if (!force && before && now - before.checked_at < DAY_MS) return releaseOf(before.latest)
-  let latest: string | null = null
-  try {
-    latest = releaseOf(((await ask()) as { version?: unknown } | undefined)?.version)
-  } catch {
-    // offline, or npm is down: what was known stays, and tomorrow asks again
-  }
-  latest ??= releaseOf(before?.latest)
-  // a data dir that is not there yet is not made for this
-  await writeFile(file, JSON.stringify({ checked_at: now, latest }), { mode: 0o600 }).catch(
-    () => undefined,
-  )
+  // Offline: keep the last known version and try again tomorrow.
+  const reply = yield* tryNet(LATEST_URL, ask).pipe(Effect.orElseSucceed(() => undefined))
+  const latest =
+    releaseOf((reply as { version?: unknown } | undefined)?.version) ?? releaseOf(before?.latest)
+  yield* tryFile('write', file, () =>
+    writeFile(file, JSON.stringify({ checked_at: now, latest }), { mode: 0o600 }),
+  ).pipe(Effect.ignore)
   return latest
-}
+})
 
-export const updateStatus = async (check: UpdateCheck): Promise<UpdateStatus> => {
+export const updateStatus = Effect.fn('update-check.updateStatus')(function* (check: UpdateCheck) {
   const { current, env = process.env } = check
   const off = current === DEV_VERSION || Boolean(env['KAMMACRON_NO_UPDATE_CHECK'])
-  const latest = off ? null : await latestRelease(check)
-  return { current, latest, available: latest !== null && Bun.semver.order(latest, current) > 0 }
-}
+  const latest = off ? null : yield* latestRelease(check)
+  return {
+    current,
+    latest,
+    available: latest !== null && Bun.semver.order(latest, current) > 0,
+  } satisfies UpdateStatus
+})
 
 /** How this copy was installed, from where its entry is: it says how it is updated. */
 export type Install = 'bun-global' | 'bunx' | 'binary' | 'source' | 'other'

@@ -1,3 +1,4 @@
+import { runService } from '../src/effect/run'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdir, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -22,7 +23,6 @@ import { createRun, endStep, startStep } from '../src/services/runs'
 import { runLogDir, type Retention } from '../src/services/retention'
 import { createScheduler } from '../src/worker/scheduler'
 import { must, testApp, type TestApp } from './helpers'
-import { dual } from '../src/effect/bridge'
 
 let t: TestApp
 let projectId: number
@@ -47,14 +47,14 @@ const daysAgo = (days: number) => sql`now() - make_interval(days => ${days})`
 
 /** A finished run started `days` ago, with a step's output and a log file of that age. */
 const oldRun = async (days: number) => {
-  const run = await dual(
+  const run = await runService(
     createRun(t.ctx.db, { project_id: projectId, card_id: null, log_path: null }),
   )
   await t.ctx.db
     .update(runs)
     .set({ status: 'succeeded', started_at: daysAgo(days), ended_at: daysAgo(days) })
     .where(eq(runs.id, run.id))
-  const step = await dual(
+  const step = await runService(
     startStep(t.ctx.db, {
       run_id: run.id,
       position: 0,
@@ -63,7 +63,7 @@ const oldRun = async (days: number) => {
       command: 'true',
     }),
   )
-  await dual(endStep(t.ctx.db, step.id, { status: 'succeeded', output: 'ok' }))
+  await runService(endStep(t.ctx.db, step.id, { status: 'succeeded', output: 'ok' }))
   await t.ctx.db
     .update(runSteps)
     .set({ created_at: daysAgo(days) })
@@ -98,9 +98,9 @@ describe('retention', () => {
     const done = await newCard('old done')
     const fresh = await newCard('just done')
     const open = await newCard('still to do')
-    for (const id of [done, fresh]) await dual(moveCard(t.ctx.db, id, { status: 'done' }))
-    await dual(addComment(t.ctx.db, done, { author: 'user', body: 'noted' }))
-    const run = await dual(
+    for (const id of [done, fresh]) await runService(moveCard(t.ctx.db, id, { status: 'done' }))
+    await runService(addComment(t.ctx.db, done, { author: 'user', body: 'noted' }))
+    const run = await runService(
       createRun(t.ctx.db, { project_id: projectId, card_id: done, log_path: null }),
     )
     await t.ctx.db.insert(attachments).values({
@@ -144,16 +144,16 @@ describe('retention', () => {
 
   test('a card moved back from done starts its clock again', async () => {
     const id = await newCard('back and forth')
-    await dual(moveCard(t.ctx.db, id, { status: 'done' }))
-    await dual(moveCard(t.ctx.db, id, { status: 'todo' }))
+    await runService(moveCard(t.ctx.db, id, { status: 'done' }))
+    await runService(moveCard(t.ctx.db, id, { status: 'todo' }))
     expect((await t.ctx.db.select().from(cards).where(eq(cards.id, id)))[0]?.done_at).toBeNull()
   })
 
   test('old logs, step output, runs and read alerts go; never keeps them', async () => {
     const young = await oldRun(40) // past the log and step lengths, not the run's
     const ancient = await oldRun(400) // past every length
-    await dual(addAlert(t.ctx.db, { level: 'info', message: 'read', run_id: ancient.run }))
-    await dual(addAlert(t.ctx.db, { level: 'info', message: 'unread' }))
+    await runService(addAlert(t.ctx.db, { level: 'info', message: 'read', run_id: ancient.run }))
+    await runService(addAlert(t.ctx.db, { level: 'info', message: 'unread' }))
     await t.ctx.db
       .update(alerts)
       .set({ created_at: daysAgo(60) })
@@ -227,7 +227,7 @@ describe('a long backlog', () => {
 describe('what only a person removes', () => {
   test('a project goes only when its name is typed, with its cards, runs and cron jobs', async () => {
     const card = await newCard('a card')
-    await dual(createRun(t.ctx.db, { project_id: projectId, card_id: card, log_path: null }))
+    await runService(createRun(t.ctx.db, { project_id: projectId, card_id: card, log_path: null }))
     await t.json('POST', `/api/projects/${String(projectId)}/schedules`, {
       name: 'check',
       command: 'true',
@@ -257,7 +257,7 @@ describe('what only a person removes', () => {
         cron: '0 9 * * 1',
       },
     )
-    const run = await dual(
+    const run = await runService(
       createRun(t.ctx.db, { project_id: projectId, card_id: null, log_path: null }),
     )
     await t.ctx.db.update(runs).set({ schedule_id: job.id }).where(eq(runs.id, run.id))
@@ -305,7 +305,7 @@ describe('an archived card another card waits on', () => {
     return { build, waiter: must(made).id }
   }
   const pickable = async () =>
-    (await dual(pickableCards(t.ctx.db, projectId, 10))).map((card) => card.id)
+    (await runService(pickableCards(t.ctx.db, projectId, 10))).map((card) => card.id)
   const due = async () =>
     (await t.json<Summary>('GET', '/api/data')).kinds.find(
       (k) => k.key === 'archived_card_retention_days',
@@ -341,12 +341,12 @@ describe('an archived card another card waits on', () => {
 describe('a part of the clean-up that fails', () => {
   test('does not stop the others, and the pass says which part it was', async () => {
     const done = await newCard('done long ago')
-    await dual(moveCard(t.ctx.db, done, { status: 'done' }))
+    await runService(moveCard(t.ctx.db, done, { status: 'done' }))
     await t.ctx.db
       .update(cards)
       .set({ done_at: daysAgo(400) })
       .where(eq(cards.id, done))
-    const read = await dual(addAlert(t.ctx.db, { level: 'info', message: 'old news' }))
+    const read = await runService(addAlert(t.ctx.db, { level: 'info', message: 'old news' }))
     await t.ctx.db
       .update(alerts)
       .set({ read: true, created_at: daysAgo(400) })
@@ -365,9 +365,9 @@ describe('a part of the clean-up that fails', () => {
   test('the daily pass tells the person, and the calendar does not call it done', async () => {
     await t.ctx.db.execute(sql`drop table oauth_kv`)
     const scheduler = createScheduler(t.ctx.worker)
-    await dual(scheduler.start())
-    await dual(scheduler.stop())
-    const status = await dual(scheduler.status())
+    await scheduler.start()
+    await scheduler.stop()
+    const status = await runService(scheduler.status())
     expect(status.housekeeping_at).not.toBeNull()
     expect(status.housekeeping_error).toContain('expired OAuth rows')
     const told = await t.ctx.db.select().from(alerts)

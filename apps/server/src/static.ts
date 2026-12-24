@@ -43,6 +43,28 @@ const packer = () => {
   }
 }
 
+/** The path a URL names, or null when its percent-encoding is broken (`/%E0%A4%A`). */
+const pathOf = (pathname: string) => {
+  try {
+    return decodeURIComponent(pathname)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The page is the owner's session: no other site may draw it in a frame and have a click land on
+ * it. (The files a card holds have their own, stricter headers: `routes/files`.)
+ */
+const PAGE_HEADERS = {
+  'content-type': 'text/html; charset=utf-8',
+  'cache-control': 'no-cache',
+  'content-security-policy': "frame-ancestors 'none'",
+  'x-frame-options': 'DENY',
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'same-origin',
+}
+
 /**
  * The built Angular app, from `webDir`: a file when one matches, `index.html` for any other path
  * (the router's deep links). `index.html` is never cached, so a new version shows on reload.
@@ -61,7 +83,13 @@ export const staticRoutes = (webDir: string | null) => {
       if (RESERVED.test(pathname))
         return Response.json({ code: 'NOT_FOUND', message: 'no such route' }, { status: 404 })
       const accept = request.headers.get('accept-encoding') ?? ''
-      const target = normalize(join(root, decodeURIComponent(pathname)))
+      const path = pathOf(pathname)
+      if (path === null)
+        return Response.json(
+          { code: 'BAD_PATH', message: 'the address is not valid percent-encoding' },
+          { status: 400 },
+        )
+      const target = normalize(join(root, path))
       if (target.startsWith(root + sep) && !target.endsWith(sep)) {
         const file = Bun.file(target)
         if (await file.exists()) {
@@ -70,6 +98,7 @@ export const staticRoutes = (webDir: string | null) => {
               ? 'public, max-age=31536000, immutable'
               : 'no-cache',
             vary: 'accept-encoding',
+            'x-content-type-options': 'nosniff',
           }
           const packed = await pack(target, file, accept)
           if (!packed) return new Response(file, { headers })
@@ -82,9 +111,7 @@ export const staticRoutes = (webDir: string | null) => {
       // longer index.html would be served cut short (a blank page)
       const index = Bun.file(indexPath)
       if (!(await index.exists())) return new Response('web app not built', { status: 404 })
-      return new Response(await index.arrayBuffer(), {
-        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' },
-      })
+      return new Response(await index.arrayBuffer(), { headers: PAGE_HEADERS })
     },
     { detail: { hide: true } },
   )

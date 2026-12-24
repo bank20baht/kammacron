@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { buildApp } from '../src/app'
 import { identityProof } from '../src/auth'
 import { clientHost } from '../src/server'
 import { approvedServers, approveMcpServers } from '../src/worker/mcp-approvals'
@@ -180,6 +181,48 @@ describe('local clients', () => {
   test('no interactive docs page, so no third-party script in this origin', async () => {
     const response = await at('/api/docs', bearer(t.ctx.auth.apiToken))
     expect(await response.text()).not.toContain('<script')
+  })
+})
+
+describe('the web app’s own page', () => {
+  /** The same app serving a built web app (one page and one script). */
+  const withPage = async () => {
+    const webDir = await mkdtemp(join(tmpdir(), 'kammacron-web-'))
+    await Bun.write(join(webDir, 'index.html'), '<!doctype html><title>kammacron</title>')
+    await Bun.write(join(webDir, 'main.js'), 'console.log(1)')
+    const app = buildApp({ ...t.ctx, webDir })
+    const get = (path: string, headers: Record<string, string> = {}) =>
+      app.handle(new Request(`${PUBLIC}${path}`, { headers }))
+    return { get, done: () => rm(webDir, { recursive: true, force: true }) }
+  }
+
+  test('an address or a cookie that is not valid percent-encoding is refused, not a 500', async () => {
+    const { get, done } = await withPage()
+    try {
+      const page = await get('/%E0%A4%A')
+      expect(page.status).toBe(400)
+      expect(await page.json()).toMatchObject({ code: 'BAD_PATH' })
+      // a session cookie that cannot be decoded is no session: the same answer as none at all
+      const api = await get('/api/projects', { cookie: 'kammacron_session=%E0%A4%A' })
+      expect(api.status).toBe(401)
+      // and a path cannot climb out of the web app's folder
+      const up = await get('/..%2f..%2fpackage.json')
+      expect(await up.text()).toContain('<title>kammacron</title>')
+    } finally {
+      await done()
+    }
+  })
+
+  test('no other site may draw it in a frame', async () => {
+    const { get, done } = await withPage()
+    try {
+      const page = await get('/board')
+      expect(page.headers.get('content-security-policy')).toBe("frame-ancestors 'none'")
+      expect(page.headers.get('x-frame-options')).toBe('DENY')
+      expect((await get('/main.js')).headers.get('x-content-type-options')).toBe('nosniff')
+    } finally {
+      await done()
+    }
   })
 })
 

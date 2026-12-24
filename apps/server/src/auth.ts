@@ -68,11 +68,20 @@ const isOwnOrigin = (origin: string, host: string, state: AuthState) => {
   return url.host === host.toLowerCase() || isRemoteName(url.hostname.toLowerCase(), state)
 }
 
+/** A cookie's value as it was set; one that is not valid percent-encoding is read as written. */
+const decoded = (value: string) => {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    // never the session secret, so the caller is refused as anyone without a session is (not a 500)
+    return value
+  }
+}
+
 const cookieValue = (header: string | null, name: string) => {
   for (const part of header?.split(';') ?? []) {
     const eq = part.indexOf('=')
-    if (eq > 0 && part.slice(0, eq).trim() === name)
-      return decodeURIComponent(part.slice(eq + 1).trim())
+    if (eq > 0 && part.slice(0, eq).trim() === name) return decoded(part.slice(eq + 1).trim())
   }
   return null
 }

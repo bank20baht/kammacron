@@ -40,10 +40,29 @@ await cp(join(server, 'drizzle'), join(out, 'drizzle'), {
 })
 await cp(join(root, 'apps', 'web', 'dist', 'web', 'browser'), join(out, 'web'), { recursive: true })
 
-const serverPkg = JSON.parse(await readFile(join(server, 'package.json'), 'utf8')) as {
+const PACKAGE_JSON = 'package.json'
+const serverPkg = JSON.parse(await readFile(join(server, PACKAGE_JSON), 'utf8')) as {
   dependencies: Record<string, string>
 }
-const rootPkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as {
+/**
+ * The version of a dependency this build was made and tested with. The package has no lockfile
+ * (an installed package's is ignored), so a range here (`^0.4.0`) would let an install made next
+ * month run on versions nobody ran the tests on: each is named exactly instead. What those
+ * packages depend on in turn still follows their own ranges.
+ */
+const installed = async (name: string) => {
+  for (const base of [join(server, 'node_modules'), join(root, 'node_modules')]) {
+    const file = Bun.file(join(base, name, PACKAGE_JSON))
+    if (await file.exists()) return ((await file.json()) as { version: string }).version
+  }
+  throw new Error(`${name} is not installed: run bun install first`)
+}
+const dependencies = Object.fromEntries(
+  await Promise.all(
+    Object.keys(serverPkg.dependencies).map(async (name) => [name, await installed(name)] as const),
+  ),
+)
+const rootPkg = JSON.parse(await readFile(join(root, PACKAGE_JSON), 'utf8')) as {
   version?: string
 }
 const version = process.env['KAMMACRON_VERSION'] ?? rootPkg.version ?? '0.0.1'
@@ -61,9 +80,9 @@ const pkg = {
   homepage: 'https://kammacron.pages.dev',
   bugs: { url: 'https://github.com/bank20baht/kammacron/issues' },
   keywords: ['kanban', 'cron', 'scheduler', 'claude', 'codex', 'mcp', 'agents', 'self-hosted'],
-  dependencies: serverPkg.dependencies,
+  dependencies,
 }
-await writeFile(join(out, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`)
+await writeFile(join(out, PACKAGE_JSON), `${JSON.stringify(pkg, null, 2)}\n`)
 await cp(join(root, 'README.md'), join(out, 'README.md'))
 await cp(join(root, 'LICENSE'), join(out, 'LICENSE'))
 // the bin needs a shebang Bun reads

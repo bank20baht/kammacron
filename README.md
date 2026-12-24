@@ -54,6 +54,7 @@ bun install
 bun run dev        # server :7420 and ng serve :4200 (proxied to it)
 bun run check      # lint, format, styles, typecheck, madge, deps, knip, dup, build, test (pre-push)
 bun run pack       # dist/package: the npm package
+bun run smoke      # installs dist/package into an empty folder and starts it
 bun run compile    # dist/bin: the single-file binary
 ```
 

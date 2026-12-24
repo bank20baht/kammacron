@@ -551,7 +551,8 @@ export const createScheduler = (
           or(isNotNull(schedules.command), isNotNull(schedules.url)),
           eq(projects.archived, false),
           isNull(projects.paused_reason),
-          ne(projects.repo_path, ''),
+          // a command runs in the project's directory; a URL check needs none
+          or(isNotNull(schedules.url), ne(projects.repo_path, '')),
         ),
       )
       .orderBy(sql`${schedules.next_run_at} asc nulls first`, asc(schedules.id))

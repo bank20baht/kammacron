@@ -445,6 +445,57 @@ test('a URL job passes on the status expected and keeps how long the answer took
   }
 })
 
+test('a URL job needs no project directory; a command in the same project says why it waits', async () => {
+  const t = await testApp({ worker: true })
+  // a megabyte of a failing page: only its start is read
+  const page = `the reason is at the top\n${'x'.repeat(1024 * 1024)}`
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: (request) =>
+      new URL(request.url).pathname === '/ok'
+        ? new Response('fine')
+        : new Response(page, { status: 500 }),
+  })
+  try {
+    const { id } = await t.json<{ id: number }>('POST', '/api/projects', {
+      name: 'Only checks',
+      slug: 'only-checks',
+    })
+    const base = `http://127.0.0.1:${String(server.port)}`
+    const add = (body: Record<string, unknown>) =>
+      t.json<{ id: number }>('POST', `/api/projects/${String(id)}/schedules`, {
+        cron: '* * * * *',
+        ...body,
+      })
+    const up = await add({ name: 'Up', url: `${base}/ok` })
+    const down = await add({ name: 'Down', url: `${base}/down` })
+    const command = await add({ name: 'Needs a directory', command: 'true' })
+    await must(t.ctx.scheduler).start()
+    await t.json('POST', `/api/schedules/${String(up.id)}/run-now`)
+    await t.json('POST', `/api/schedules/${String(down.id)}/run-now`)
+    expect((await waitForRun(t, up.id)).last_result).toMatch(/^HTTP 200/)
+    await waitForRun(t, down.id, (r) => r.fail_streak === 1)
+    const [time] = await timesOf(t, down.id)
+    expect(must(time).output).toContain('the reason is at the top')
+    expect(must(time).output?.length).toBeLessThan(700)
+
+    const refused = await t.call('POST', `/api/schedules/${String(command.id)}/run-now`)
+    expect(await refused.json()).toMatchObject({ code: 'NO_REPO' })
+    const now = Date.now()
+    const range = `from=${new Date(now - 3_600_000).toISOString()}&to=${new Date(now + 3_600_000).toISOString()}`
+    const cal = await t.json<{ jobs: { name: string; off: string | null }[] }>(
+      'GET',
+      `/api/calendar?${range}`,
+    )
+    const off = Object.fromEntries(cal.jobs.map((job) => [job.name, job.off]))
+    expect(off).toMatchObject({ Up: null, Down: null, 'Needs a directory': 'no repo path' })
+  } finally {
+    await server.stop(true)
+    await t.close()
+  }
+})
+
 test('concurrent failures share the card, streak and notification', async () => {
   const t = await testApp({ worker: true })
   try {

@@ -152,17 +152,20 @@ const housekeepingJob = (status: LoopStatus): CronJob => {
   }
 }
 
-/** Why a project's schedules do not run now, or null: they need no worker switch, only a directory. */
+/**
+ * Why a project's schedules do not run now, or null: they need no worker switch, only a directory
+ * (and not even that for one that opens a card or checks a URL).
+ */
 const schedulesOff = (
   project: ProjectRow,
   allPaused: boolean,
   hasWorker: boolean,
-  card: boolean,
+  needsDir: boolean,
 ) => {
   if (!hasWorker) return 'worker not running in this process'
   if (allPaused) return 'all work paused'
   if (project.paused_reason) return `paused: ${project.paused_reason}`
-  if (!card && !project.repo_path) return 'no repo path'
+  if (needsDir && !project.repo_path) return 'no repo path'
   return null
 }
 
@@ -186,7 +189,7 @@ const listCronJobs = async (
       const p = byId.get(s.project_id)
       if (!p) return []
       const off = s.enabled
-        ? schedulesOff(p, settings.paused, status !== null, !!s.create_card)
+        ? schedulesOff(p, settings.paused, status !== null, !s.create_card && !s.url)
         : 'schedule off'
       return [scheduleJob(s, p, off, range)]
     },

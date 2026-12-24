@@ -141,6 +141,27 @@ const commandOnce = async (
 }
 
 /** One GET of the job's URL: passes on the status expected, else any from 200 to 399. */
+/** The start of a response body, without reading the rest: a failing page may be megabytes. */
+const startOf = async (response: Response, bytes = 16 * 1024) => {
+  const reader = response.body?.getReader()
+  if (!reader) return ''
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    while (size < bytes) {
+      const { done, value } = await reader.read()
+      if (done) break
+      chunks.push(value)
+      size += value.length
+    }
+  } catch {
+    // what came before the connection broke is still worth showing
+  } finally {
+    await reader.cancel().catch(() => undefined)
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks).subarray(0, bytes))
+}
+
 const urlOnce = async (
   schedule: Schedule,
   hold: (running: { stop: () => void; kill: () => void }) => void,
@@ -166,7 +187,7 @@ const urlOnce = async (
         ? status >= 200 && status < 400
         : status === schedule.expect_status
     // a page that fails often says why; one that passes is not read
-    const body = ok ? '' : (await response.text().catch(() => '')).trim().slice(0, 500)
+    const body = ok ? '' : (await startOf(response)).trim().slice(0, 500)
     if (ok) await response.body?.cancel().catch(() => undefined)
     return {
       ok,

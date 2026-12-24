@@ -236,7 +236,8 @@ export const scheduleService = {
       const settings = yield* Effect.promise(() => getSettings(ctx.db))
       if (settings.paused || project.archived || project.paused_reason)
         return yield* conflict('PAUSED', 'Resume the worker and project first')
-      if (!project.repo_path && !row.create_card)
+      // a card to open and a URL to check need no directory
+      if (!project.repo_path && !row.create_card && !row.url)
         return yield* conflict('NO_REPO', 'Set a project directory first')
       yield* Effect.promise(async () =>
         ctx.db.update(schedules).set({ next_run_at: new Date() }).where(eq(schedules.id, id)),

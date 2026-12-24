@@ -9,6 +9,7 @@ import {
   attachments,
   cards,
   comments,
+  projects,
   runEvents,
   runs,
   runSteps,
@@ -16,9 +17,10 @@ import {
   schedules,
 } from '../src/db/schema'
 import { addAlert } from '../src/services/alerts'
-import { addComment, moveCard } from '../src/services/cards'
+import { addComment, moveCard, pickableCards } from '../src/services/cards'
 import { createRun, endStep, startStep } from '../src/services/runs'
 import { runLogDir, type Retention } from '../src/services/retention'
+import { createScheduler } from '../src/worker/scheduler'
 import { must, testApp, type TestApp } from './helpers'
 
 let t: TestApp
@@ -262,8 +264,103 @@ describe('what only a person removes', () => {
     ).toBe(401)
     expect((await t.call('POST', '/api/data/clean', undefined, asRun)).status).toBe(401)
 
+    // a rule that started it (a card moved to doing) is off with it, not left naming a job that is gone
+    await t.json('PATCH', `/api/projects/${String(projectId)}`, { doing_schedule: job.id })
     await t.json('DELETE', `/api/schedules/${String(job.id)}`)
     expect(await t.ctx.db.select().from(schedules)).toHaveLength(0)
     expect((await t.ctx.db.select().from(runs))[0]?.schedule_id).toBeNull()
+    const [project] = await t.ctx.db.select().from(projects).where(eq(projects.id, projectId))
+    expect(project?.doing_schedule).toBeNull()
+  })
+})
+
+describe('an archived card another card waits on', () => {
+  const clean = () => t.json<Record<string, number>>('POST', '/api/data/clean')
+  /** "Build" archived unfinished long ago, and "Test" (open to agents) waiting on it. */
+  const waiting = async () => {
+    // the worker is on here: a card open to agents is one it would take
+    await t.ctx.db
+      .update(projects)
+      .set({ worker_enabled: true, repo_path: t.dataDir })
+      .where(eq(projects.id, projectId))
+    const build = await newCard('Build release')
+    const [made] = await t.json<{ id: number }[]>('POST', '/api/cards/batch', {
+      cards: [
+        { project_id: projectId, title: 'Test release', tags: ['auto-pilot'], waits_on: [build] },
+      ],
+    })
+    await t.ctx.db
+      .update(cards)
+      .set({ archived: true, archived_at: daysAgo(400) })
+      .where(eq(cards.id, build))
+    return { build, waiter: must(made).id }
+  }
+  const pickable = async () => (await pickableCards(t.ctx.db, projectId, 10)).map((card) => card.id)
+  const due = async () =>
+    (await t.json<Summary>('GET', '/api/data')).kinds.find(
+      (k) => k.key === 'archived_card_retention_days',
+    )?.due
+
+  test('is kept while it is unfinished, so the waiting card is not handed to an agent', async () => {
+    const { build, waiter } = await waiting()
+    expect(await due()).toBe(0)
+    expect((await clean())['archived_card_retention_days']).toBe(0)
+    expect(await t.ctx.db.select().from(cards).where(eq(cards.id, build))).toHaveLength(1)
+    expect(await pickable()).not.toContain(waiter)
+    // and it is the wait that holds it back, nothing else about the card
+    await t.json('PATCH', `/api/cards/${String(waiter)}`, { waits_on: [] })
+    expect(await pickable()).toContain(waiter)
+    expect((await clean())['archived_card_retention_days']).toBe(1)
+  })
+
+  test('goes once it is done, or once nothing on the board waits on it', async () => {
+    const { build, waiter } = await waiting()
+    // the waiting card is archived too: nobody is waiting any more
+    await t.ctx.db.update(cards).set({ archived: true }).where(eq(cards.id, waiter))
+    expect(await due()).toBe(1)
+    expect((await clean())['archived_card_retention_days']).toBe(1)
+    expect(await t.ctx.db.select().from(cards).where(eq(cards.id, build))).toHaveLength(0)
+
+    const second = await waiting()
+    await t.ctx.db.update(cards).set({ status: 'done' }).where(eq(cards.id, second.build))
+    expect((await clean())['archived_card_retention_days']).toBe(1)
+    expect(await pickable()).toContain(second.waiter)
+  })
+})
+
+describe('a part of the clean-up that fails', () => {
+  test('does not stop the others, and the pass says which part it was', async () => {
+    const done = await newCard('done long ago')
+    await moveCard(t.ctx.db, done, { status: 'done' })
+    await t.ctx.db
+      .update(cards)
+      .set({ done_at: daysAgo(400) })
+      .where(eq(cards.id, done))
+    const read = await addAlert(t.ctx.db, { level: 'info', message: 'old news' })
+    await t.ctx.db
+      .update(alerts)
+      .set({ read: true, created_at: daysAgo(400) })
+      .where(eq(alerts.id, read.id))
+    // the part before the last cannot run at all
+    await t.ctx.db.execute(sql`drop table oauth_kv`)
+
+    const answer = await t.call('POST', '/api/data/clean')
+    expect(answer.status).toBe(500)
+    expect(await answer.text()).toContain('expired OAuth rows')
+    // the parts before it did their work
+    expect((await t.ctx.db.select().from(cards).where(eq(cards.id, done)))[0]?.archived).toBe(true)
+    expect(await t.ctx.db.select().from(alerts).where(eq(alerts.id, read.id))).toHaveLength(0)
+  })
+
+  test('the daily pass tells the person, and the calendar does not call it done', async () => {
+    await t.ctx.db.execute(sql`drop table oauth_kv`)
+    const scheduler = createScheduler(t.ctx.worker)
+    await scheduler.start()
+    await scheduler.stop()
+    const status = await scheduler.status()
+    expect(status.housekeeping_at).not.toBeNull()
+    expect(status.housekeeping_error).toContain('expired OAuth rows')
+    const told = await t.ctx.db.select().from(alerts)
+    expect(told.map((a) => a.message).join()).toContain('housekeeping did not finish')
   })
 })

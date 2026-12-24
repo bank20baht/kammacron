@@ -11,7 +11,7 @@ import { getSettings } from './settings'
 export const HOUSEKEEPING_MINUTES = 24 * 60
 
 /** What the worker loop says of itself; null where it does not run. */
-type LoopStatus = { housekeeping_at: string | null } | null
+type LoopStatus = { housekeeping_at: string | null; housekeeping_error?: string | null } | null
 
 /** What runs on its own: a project's worker round, a project's schedule, the daily housekeeping. */
 type CronKind = 'worker' | 'schedule' | 'housekeeping'
@@ -143,7 +143,11 @@ const housekeepingJob = (status: LoopStatus): CronJob => {
     random_minutes: 0,
     next_at: last ? new Date(last.getTime() + HOUSEKEEPING_MINUTES * 60_000).toISOString() : null,
     last_at: iso(last),
-    last_result: last ? 'data past its retention (Settings → Data) and orphan files removed' : null,
+    last_result: !last
+      ? null
+      : status?.housekeeping_error
+        ? `failed: ${status.housekeeping_error}`
+        : 'data past its retention (Settings → Data) and orphan files removed',
     off: status === null ? 'worker not running in this process' : null,
   }
 }

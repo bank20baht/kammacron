@@ -37,6 +37,8 @@ export type SchedulerStatus = {
   last_tick: string | null
   /** When the daily housekeeping (old run events, orphan files, OAuth rows) last ran. */
   housekeeping_at: string | null
+  /** What stopped a part of it that time; null when all of it ran. */
+  housekeeping_error: string | null
 }
 
 /**
@@ -587,11 +589,22 @@ export const createScheduler = (
     return scanInFlight
   }
 
-  /** Once a day: what the retention lengths have passed goes, and orphan files. */
-  let housekept: Date | null = null
+  /**
+   * Once a day: what the retention lengths have passed goes, and orphan files. A pass that could
+   * not finish says so (the calendar, and an alert): the next one is a day away, and data that
+   * was to go is still there.
+   */
+  let housekept: { at: Date; error: string | null } | null = null
   const housekeeping = async () => {
-    housekept = new Date()
-    await cleanUp(env.db, env.dataDir)
+    const at = new Date()
+    try {
+      await cleanUp(env.db, env.dataDir)
+      housekept = { at, error: null }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      housekept = { at, error: message }
+      await addAlert(env.db, { level: 'warning', message }).catch(() => undefined)
+    }
   }
   let housekeepingTimer: ReturnType<typeof setInterval> | undefined
   let housekeepingInFlight: Promise<void> | undefined
@@ -748,7 +761,8 @@ export const createScheduler = (
         running,
         queued: [...queue],
         last_tick: lastTick?.toISOString() ?? null,
-        housekeeping_at: housekept?.toISOString() ?? null,
+        housekeeping_at: housekept?.at.toISOString() ?? null,
+        housekeeping_error: housekept?.error ?? null,
       }
     },
   }

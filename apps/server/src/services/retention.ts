@@ -95,9 +95,22 @@ const doneDue = (days: number) =>
     isNotNull(cards.done_at),
     older(cards.done_at, days),
   )
+/**
+ * An unfinished card that a card still on the board waits on. Removing it removes the wait with
+ * it, and the waiting card would then be open to agents with no word to anyone: it is kept until
+ * a person finishes it, or takes the wait away.
+ */
+const stillWaitedOn = sql`${cards.status} <> 'done' and exists (
+  select 1 from ${cardWaitsOn} w join ${cards} waiter on waiter.id = w.card_id
+  where w.waits_on_id = ${cards.id} and waiter.status <> 'done' and not waiter.archived)`
 /** Archived cards the removal length has passed. */
 const archivedDue = (days: number) =>
-  and(eq(cards.archived, true), isNotNull(cards.archived_at), older(cards.archived_at, days))
+  and(
+    eq(cards.archived, true),
+    isNotNull(cards.archived_at),
+    older(cards.archived_at, days),
+    sql`not (${stillWaitedOn})`,
+  )
 /** Finished runs the run length has passed; a running one is never let go. */
 const runDue = (days: number) =>
   and(isNotNull(runs.ended_at), sql`${runs.status} <> 'running'`, older(runs.started_at, days))
@@ -265,8 +278,32 @@ const removeOldEvents = async (db: Executor, days: number) => {
 
 export type Housekept = Record<RetentionKey, number>
 
+/**
+ * Runs one part of the clean-up. A part that fails is written down and the pass goes on: the
+ * parts do not depend on each other, and the vacuum at the end is the only thing that gives
+ * PGlite its space back.
+ */
+type Part = <T>(name: string, part: () => Promise<T>) => Promise<T | undefined>
+const parts = () => {
+  const failed: string[] = []
+  const part: Part = async (name, run) => {
+    try {
+      return await run()
+    } catch (error) {
+      failed.push(`${name}: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    }
+  }
+  return { part, failed }
+}
+
 /** Lets go of what the lengths have passed; says how many of each went. */
-const housekeep = async (db: Executor, dataDir: string, r: Retention): Promise<Housekept> => {
+const housekeep = async (
+  db: Executor,
+  dataDir: string,
+  r: Retention,
+  part: Part,
+): Promise<Housekept> => {
   const done: Housekept = {
     run_log_retention_days: 0,
     step_output_retention_days: 0,
@@ -275,84 +312,90 @@ const housekeep = async (db: Executor, dataDir: string, r: Retention): Promise<H
     archived_card_retention_days: 0,
     alert_retention_days: 0,
   }
-  if (r.done_card_archive_days !== null) {
-    const archived = await db
-      .update(cards)
-      .set({ archived: true, archived_at: new Date() })
-      .where(doneDue(r.done_card_archive_days))
-      .returning({ id: cards.id })
-    done.done_card_archive_days = archived.length
-  }
-  if (r.archived_card_retention_days !== null) {
-    const ids = await db
-      .select({ id: cards.id })
-      .from(cards)
-      .where(archivedDue(r.archived_card_retention_days))
-    done.archived_card_retention_days = await removeCards(
-      db,
-      ids.map((c) => c.id),
-    )
-  }
-  if (r.run_retention_days !== null) {
-    // a command schedule's times go with the runs' length (they are not counted apart)
-    await db
-      .delete(scheduleRuns)
-      .where(
-        and(
-          sql`${scheduleRuns.status} <> 'running'`,
-          older(scheduleRuns.started_at, r.run_retention_days),
-        ),
+  const doneDays = r.done_card_archive_days
+  if (doneDays !== null)
+    await part('done cards', async () => {
+      const archived = await db
+        .update(cards)
+        .set({ archived: true, archived_at: new Date() })
+        .where(doneDue(doneDays))
+        .returning({ id: cards.id })
+      done.done_card_archive_days = archived.length
+    })
+  const archivedDays = r.archived_card_retention_days
+  if (archivedDays !== null)
+    await part('archived cards', async () => {
+      const ids = await db.select({ id: cards.id }).from(cards).where(archivedDue(archivedDays))
+      done.archived_card_retention_days = await removeCards(
+        db,
+        ids.map((c) => c.id),
       )
-    const ids = await db.select({ id: runs.id }).from(runs).where(runDue(r.run_retention_days))
-    done.run_retention_days = await removeRuns(
-      db,
-      dataDir,
-      ids.map((x) => x.id),
-    )
-  }
-  if (r.step_output_retention_days !== null) {
-    const cleared = await db
-      .update(runSteps)
-      .set({ output: null })
-      .where(
-        and(isNotNull(runSteps.output), older(runSteps.created_at, r.step_output_retention_days)),
+    })
+  const runDays = r.run_retention_days
+  if (runDays !== null)
+    await part('runs', async () => {
+      // a command schedule's times go with the runs' length (they are not counted apart)
+      await db
+        .delete(scheduleRuns)
+        .where(
+          and(sql`${scheduleRuns.status} <> 'running'`, older(scheduleRuns.started_at, runDays)),
+        )
+      const ids = await db.select({ id: runs.id }).from(runs).where(runDue(runDays))
+      done.run_retention_days = await removeRuns(
+        db,
+        dataDir,
+        ids.map((x) => x.id),
       )
-      .returning({ id: runSteps.id })
-    done.step_output_retention_days = cleared.length
-    // what a command or URL job printed goes with it (its time stays, for the calendar)
-    await db
-      .update(scheduleRuns)
-      .set({ output: null })
-      .where(
-        and(
-          isNotNull(scheduleRuns.output),
-          older(scheduleRuns.started_at, r.step_output_retention_days),
-        ),
+    })
+  const outputDays = r.step_output_retention_days
+  if (outputDays !== null)
+    await part('step output', async () => {
+      const cleared = await db
+        .update(runSteps)
+        .set({ output: null })
+        .where(and(isNotNull(runSteps.output), older(runSteps.created_at, outputDays)))
+        .returning({ id: runSteps.id })
+      done.step_output_retention_days = cleared.length
+      // what a command or URL job printed goes with it (its time stays, for the calendar)
+      await db
+        .update(scheduleRuns)
+        .set({ output: null })
+        .where(and(isNotNull(scheduleRuns.output), older(scheduleRuns.started_at, outputDays)))
+    })
+  const logDays = r.run_log_retention_days
+  if (logDays !== null)
+    await part('run logs', async () => {
+      done.run_log_retention_days = await removeOldEvents(db, logDays)
+      const stale = (await logFiles(dataDir)).filter((f) => dueFile(f, logDays))
+      // The row first, then its file: a file that will not go is tried again the next day, where a
+      // file gone with its row still naming it would be a link to nothing that no pass repairs.
+      await inChunks(
+        stale.flatMap((f) => (f.runId === null ? [] : [f.runId])),
+        (ids) => db.update(runs).set({ log_path: null }).where(inArray(runs.id, ids)),
       )
-  }
-  if (r.run_log_retention_days !== null) {
-    const days = r.run_log_retention_days
-    const events = await removeOldEvents(db, days)
-    const stale = (await logFiles(dataDir)).filter((f) => dueFile(f, days))
-    for (const f of stale) await rm(f.path, { force: true })
-    const ids = stale.flatMap((f) => (f.runId === null ? [] : [f.runId]))
-    if (ids.length) await db.update(runs).set({ log_path: null }).where(inArray(runs.id, ids))
-    done.run_log_retention_days = events
-  }
-  if (r.alert_retention_days !== null) {
-    const gone = await db
-      .delete(alerts)
-      .where(and(eq(alerts.read, true), older(alerts.created_at, r.alert_retention_days)))
-      .returning({ id: alerts.id })
-    done.alert_retention_days = gone.length
-  }
+      for (const f of stale) await rm(f.path, { force: true }).catch(() => undefined)
+    })
+  const alertDays = r.alert_retention_days
+  if (alertDays !== null)
+    await part('read alerts', async () => {
+      const gone = await db
+        .delete(alerts)
+        .where(and(eq(alerts.read, true), older(alerts.created_at, alertDays)))
+        .returning({ id: alerts.id })
+      done.alert_retention_days = gone.length
+    })
   return done
 }
 
-/** A cron job, removed by a person: its runs stay, no longer pointing at it. */
+/**
+ * A cron job, removed by a person: its runs stay, no longer pointing at it, and a project's rule
+ * that started it (a card moved to doing, or to review) is off, not left naming a job that is gone.
+ */
 export const removeSchedule = async (db: Executor, id: number) =>
   db.transaction(async (tx) => {
     await tx.update(runs).set({ schedule_id: null }).where(eq(runs.schedule_id, id))
+    await tx.update(projects).set({ doing_schedule: null }).where(eq(projects.doing_schedule, id))
+    await tx.update(projects).set({ review_schedule: null }).where(eq(projects.review_schedule, id))
     const [gone] = await tx.delete(schedules).where(eq(schedules.id, id)).returning()
     return gone ?? null
   })
@@ -375,12 +418,17 @@ export const removeProject = async (db: Executor, dataDir: string, id: number) =
     return gone ?? null
   })
 
-/** The daily housekeeping, and Clean now: the lengths in force, then orphan files and OAuth rows. */
+/**
+ * The daily housekeeping, and Clean now: the lengths in force, then orphan files and OAuth rows.
+ * Every part is tried; if any failed, it throws once the rest is done, naming them.
+ */
 export const cleanUp = async (db: Executor, dataDir: string) => {
-  const done = await housekeep(db, dataDir, await retentionOf(db))
-  await purgeOrphans(db, join(dataDir, 'files'))
-  await purgeOAuth(db)
+  const { part, failed } = parts()
+  const done = await housekeep(db, dataDir, await retentionOf(db), part)
+  await part('orphan files', () => purgeOrphans(db, join(dataDir, 'files')))
+  await part('expired OAuth rows', async () => purgeOAuth(db))
   await vacuum(db)
+  if (failed.length > 0) throw new Error(`housekeeping did not finish: ${failed.join('; ')}`)
   return done
 }
 

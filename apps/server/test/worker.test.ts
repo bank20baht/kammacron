@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 
 import {
+  alerts,
   attachments,
   cards,
   projects,
@@ -790,6 +791,70 @@ describe('when kammacron itself breaks', () => {
     const after = await getCard(t.ctx.db, card.id)
     expect(after.status).toBe('review')
     expect(after.review_reason).toContain('stuck in doing twice')
+  })
+})
+
+describe('a card in doing with no run', () => {
+  /** In doing since two hours ago, as a person's drag or their own MCP client's take leaves it. */
+  const heldSince = async (title: string, tags: string[], change: Record<string, unknown> = {}) => {
+    const card = await newCard(title, tags)
+    await t.ctx.db
+      .update(cards)
+      .set({ status: 'doing', updated_at: new Date(Date.now() - 2 * 60 * 60_000), ...change })
+      .where(eq(cards.id, card.id))
+    return card.id
+  }
+  const round = async () => {
+    const scheduler = createScheduler(t.ctx.worker)
+    scheduler.runNow(projectId)
+    await scheduler.idle()
+  }
+  const alertsOf = async (id: number) =>
+    (await t.ctx.db.select().from(alerts).where(eq(alerts.card_id, id))).map((a) => a.message)
+
+  test('past the stale time it stays where it is, no agent starts on it, and the person is told once', async () => {
+    await mkdir(join(t.dataDir, 'logs'), { recursive: true })
+    // open to agents: taken back to todo, the worker would start a second agent on it
+    const id = await heldSince('taken by my own client', ['auto-pilot'])
+    await round()
+    await round()
+    const after = await getCard(t.ctx.db, id)
+    expect([after.status, after.stale_count, after.claimed_by_run]).toEqual(['doing', 0, null])
+    expect(await t.ctx.db.select().from(runs)).toHaveLength(0)
+    const told = await alertsOf(id)
+    expect(told).toHaveLength(1)
+    expect(told[0]).toContain('in Doing for 60 minutes')
+  })
+
+  test('an edit starts the count again, and so another warning when it is passed', async () => {
+    await mkdir(join(t.dataDir, 'logs'), { recursive: true })
+    const id = await heldSince('still mine', [])
+    await round()
+    // the person edits it: not stale now, and nothing more is said
+    await t.json('PATCH', `/api/cards/${String(id)}`, { title: 'still mine, renamed' })
+    await round()
+    expect(await alertsOf(id)).toHaveLength(1)
+    // two hours on with no edit since: the warning of three hours ago was about the stretch before
+    const ago = (hours: number) => new Date(Date.now() - hours * 60 * 60_000)
+    await t.ctx.db
+      .update(alerts)
+      .set({ created_at: ago(3) })
+      .where(eq(alerts.card_id, id))
+    await t.ctx.db
+      .update(cards)
+      .set({ updated_at: ago(2) })
+      .where(eq(cards.id, id))
+    await round()
+    expect(await alertsOf(id)).toHaveLength(2)
+    expect((await getCard(t.ctx.db, id)).status).toBe('doing')
+  })
+
+  test('a card marked as a person’s is left alone without a word', async () => {
+    await mkdir(join(t.dataDir, 'logs'), { recursive: true })
+    const id = await heldSince('mine', [], { human: true })
+    await round()
+    expect((await getCard(t.ctx.db, id)).status).toBe('doing')
+    expect(await alertsOf(id)).toHaveLength(0)
   })
 })
 

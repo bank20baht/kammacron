@@ -1,6 +1,6 @@
-import { and, asc, eq, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm'
 
-import { cards, PLAYBOOK_TAG, projects, runs, scheduleRuns, schedules } from '../db/schema'
+import { alerts, cards, PLAYBOOK_TAG, projects, runs, scheduleRuns, schedules } from '../db/schema'
 
 type Schedule = typeof schedules.$inferSelect
 import { addAlert } from '../services/alerts'
@@ -76,6 +76,25 @@ export const createScheduler = (
   const going = new Map<number, number>()
   const jobsInFlight = new Set<Promise<void>>()
 
+  /**
+   * A card with no run that sat in doing past the stale time: the person is told, once for each
+   * stretch (an edit, or the card leaving doing and coming back, starts another).
+   */
+  const warnHeld = async (card: typeof cards.$inferSelect, minutes: number) => {
+    const [told] = await env.db
+      .select({ id: alerts.id })
+      .from(alerts)
+      .where(and(eq(alerts.card_id, card.id), gt(alerts.created_at, card.updated_at)))
+      .limit(1)
+    if (told) return
+    await addAlert(env.db, {
+      level: 'warning',
+      project_id: card.project_id,
+      card_id: card.id,
+      message: `card #${String(card.id)} "${card.title}" has been in Doing for ${String(minutes)} minutes with no run and no edit; move it back to To do if nobody is on it`,
+    })
+  }
+
   /** Cards in `doing` whose run is gone: back to todo, and to review the second time. */
   const sweepStale = async (projectId: number) => {
     const settings = await getSettings(env.db)
@@ -88,15 +107,19 @@ export const createScheduler = (
     for (const card of doing) {
       const runId = card.claimed_by_run
       if (runId !== null && live.has(runId)) continue
-      // a card a person moved to doing (no run) is theirs, unless it sat there past the stale time
-      if (runId === null && (card.human || card.updated_at > cutoff)) continue
+      // A card with no run is a person's, or their own MCP client's. Nothing here can tell whether
+      // they are still on it, so it is never taken back: handed to the worker while that client
+      // still works, it would have two agents in one directory.
+      if (runId === null) {
+        if (!card.human && card.updated_at <= cutoff) await warnHeld(card, settings.stale_minutes)
+        continue
+      }
       const staleCount = card.stale_count + 1
       await env.db.update(cards).set({ stale_count: staleCount }).where(eq(cards.id, card.id))
-      if (runId !== null)
-        await env.db
-          .update(runs)
-          .set({ status: 'stale', ended_at: new Date() })
-          .where(and(eq(runs.id, runId), eq(runs.status, 'running')))
+      await env.db
+        .update(runs)
+        .set({ status: 'stale', ended_at: new Date() })
+        .where(and(eq(runs.id, runId), eq(runs.status, 'running')))
       if (staleCount >= 2)
         await moveCard(env.db, card.id, {
           status: 'review',

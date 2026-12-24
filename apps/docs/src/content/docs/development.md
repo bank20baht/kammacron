@@ -25,6 +25,6 @@ The worker tests use a fake `claude` (`apps/server/test/fixtures/fake-claude.ts`
 
 ## Words on the page
 
-All text in the web app comes from catalogs in `apps/web/src/app/core/i18n/`: English (`en/`, one file per page) is the source. A component reads it with `t = inject(I18n).t`, as in `t('board.newCard')` or `t('review.count', { count })`. Keys are type-checked, and plurals go through `Intl.PluralRules`. Forms, table columns, dates, durations, money (`@20baht/formats`) and the library's validation messages follow the locale. The server's output (alerts, run summaries, error messages) is not translated.
+All text in the web app comes from catalogs in `apps/web/src/app/core/i18n/`: English (`en/`, one file per page) is the source. A component reads it with `t = inject(I18n).t`, as in `t('board.newCard')` or `t('review.count', { count })`. Keys are type-checked, and plurals go through `Intl.PluralRules`. Forms, table columns, dates, durations, money (`@20baht/std/formats`) and the library's validation messages follow the locale. The server's output (alerts, run summaries, error messages) is not translated.
 
 To add a language, write a catalog shaped like `en/` (`ShapeOf<typeof en>`, so a missing key fails the build) and add it to `CATALOGS` and `ENGINE_LOCALE` in `i18n.service.ts`. It then appears under **Settings → This machine → Language**.

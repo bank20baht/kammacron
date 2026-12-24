@@ -55,7 +55,7 @@ kammacron คือเว็บแอปบน localhost ที่รวม Kanb
 - **OAuth:** เปิดเมื่อตั้ง `public_url` (URL ของ tunnel) ใน Settings แล้ว restart ส่วน API token เดิมยังใช้กับ `/mcp` ได้
 - **ตารางที่เพิ่ม:** `alerts`, `schedules` (schedule ที่สร้างการ์ดเมื่อคำสั่งล้ม) และ `oauth_kv`
 - **ไลบรารี:**
-  - `@20baht/formats` ไม่มีรูปแบบเวลาหรือเงิน เลยใช้ `Intl` แทน
+  - `@20baht/std/formats` ไม่มีรูปแบบเวลาหรือเงิน เลยใช้ `Intl` แทน
   - `@20baht/dashboard` ใช้ผ่าน chart element ของ `@20baht/ui`
 - **ข้อบกพร่องที่หาเจอจากการใช้จริง:**
   - Elysia เติมค่าแรกให้ `t.Optional(t.UnionEnum)` ที่ไม่ได้ส่งมา
@@ -387,7 +387,7 @@ MCP สร้างจาก OpenAPI ของ `/api` ด้วย `@20baht/elys
 
 ## UI
 
-ใช้ Angular + `@20baht/ui` + `@20baht/angular` + `@20baht/ngx-eden` ตามที่ `20baht create` สร้างให้ build เป็นไฟล์ static แล้วใส่ไว้ใน package เดียวกับ server มี 4 หน้า และมีแถบบนสุดที่แสดงสถานะระบบทุกหน้า: ทำงานอยู่หรือ pause, run ที่กำลังทำ และจำนวนการ์ดใน review
+ใช้ Angular + `@20baht/ui` + `@20baht/angular` + `@20baht/angular/eden` ตามที่ `20baht create` สร้างให้ build เป็นไฟล์ static แล้วใส่ไว้ใน package เดียวกับ server มี 4 หน้า และมีแถบบนสุดที่แสดงสถานะระบบทุกหน้า: ทำงานอยู่หรือ pause, run ที่กำลังทำ และจำนวนการ์ดใน review
 
 | หน้า          | มีอะไร                                                                                                                                                                                                                 |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -493,16 +493,16 @@ Auto-revert มีความเสี่ยง 2 ข้อ: test ที่ fla
 | `@20baht/cli`                                             | ใช้ (เฟส 1)         | `20baht create` สร้างโครง Angular + Elysia                                                                                                  |
 | `@20baht/ui`                                              | ใช้ (เฟส 1)         | ทุกหน้า: ฟอร์มตั้งค่า, dialog การ์ด, ตาราง run (คอลัมน์ลากย้ายอาจต้องเขียนเอง)                                                                         |
 | `@20baht/angular`                                         | ใช้ (เฟส 1)         | directive แบบ typed ครอบ `<baht-*>`                                                                                                        |
-| `@20baht/ngx-eden`                                        | ใช้ (เฟส 1)         | client แบบ typed จากหน้าเว็บไป API                                                                                                           |
+| `@20baht/angular/eden`                                    | ใช้ (เฟส 1)         | client แบบ typed จากหน้าเว็บไป API                                                                                                           |
 | `@20baht/live`                                            | ใช้ (เฟส 1)         | Board, แถบสถานะ และ event สดของ run ผ่าน LISTEN/NOTIFY ของ PGlite (`pgliteListener`) มี optimistic edit ตอนลากการ์ด                           |
 | `@20baht/elysia-openapi-mcp`                              | ใช้ (เฟส 1)         | สร้าง MCP จาก API ใช้ส่วน OAuth ตอนเฟส 3                                                                                                      |
 | `@20baht/elysia-idempotency`                              | ใช้ (เฟส 1)         | endpoint สร้างการ์ด กัน Claude สร้างซ้ำตอน retry                                                                                                |
-| `@20baht/formats`                                         | ใช้ (เฟส 1)         | เวลาแบบสัมพัทธ์, ระยะเวลา run, cost                                                                                                           |
+| `@20baht/std/formats`                                     | ใช้ (เฟส 1)         | เวลาแบบสัมพัทธ์, ระยะเวลา run, cost                                                                                                           |
 | `@20baht/table-query`                                     | ใช้ (เฟส 2)         | หน้า Runs ที่ค้นหา/กรอง/keyset page ได้ และมุมมองตารางของการ์ด                                                                                    |
 | `@20baht/dashboard`                                       | ใช้ (เฟส 2)         | หน้าสถิติ: การ์ดที่เสร็จ, อัตราไป review, cost ต่อสัปดาห์                                                                                             |
 | bahtui + `@20baht/validator`                              | ใช้ได้ถ้าอยาก dogfood | ฟอร์มตั้งค่าโปรเจกต์จาก JSON schema ตัวเดียว ตรวจทั้ง browser และ server ซ้ำกับ `t` ของ Elysia บางส่วน                                                 |
 | `@20baht/elysia-oauth-provider`, `elysia-resource-server` | เฟส 3              | เฉพาะตอนต่อจาก claude.ai หรือ Claude Desktop ผ่าน tunnel เฟสแรกใช้ bearer token พอ                                                             |
 | `@20baht/runs`                                            | ฝืนใส่ (ตอนนี้)        | run ของ worker คือ process ที่ปล่อย event ออกมา ไม่ใช่ workflow หลายขั้น ส่วน review ก็เป็นแค่สถานะของการ์ด ค่อยกลับมาดูถ้าวงจรการ์ดกลายเป็น workflow ที่ตั้งค่าได้ |
 | `@20baht/definitions`                                     | ฝืนใส่               | ไม่มีฟอร์มหรือ workflow ที่ผู้ใช้ออกแบบเองและต้องมี version                                                                                           |
-| `@20baht/export`                                          | ฝืนใส่               | ยังไม่มีคนต้องการ CSV ของการ์ดหรือ run                                                                                                           |
-| `@20baht/workdays`                                        | ฝืนใส่ (ตอนนี้)        | ใช้ได้ถ้าอยากให้ worker รันเฉพาะวันหรือช่วงเวลาที่กำหนด ซึ่งยังไม่มีใน spec                                                                               |
+| `@20baht/std/export`                                      | ฝืนใส่               | ยังไม่มีคนต้องการ CSV ของการ์ดหรือ run                                                                                                           |
+| `@20baht/std/workdays`                                    | ฝืนใส่ (ตอนนี้)        | ใช้ได้ถ้าอยากให้ worker รันเฉพาะวันหรือช่วงเวลาที่กำหนด ซึ่งยังไม่มีใน spec                                                                               |

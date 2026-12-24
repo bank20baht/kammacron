@@ -1,7 +1,7 @@
 import { ago, cost, duration, stamp } from './format'
 
 describe('format', () => {
-  it('ago: past and future, through @20baht/formats', () => {
+  it('ago: past and future, through @20baht/std/formats', () => {
     expect(ago(new Date(Date.now() - 3 * 60_000))).toContain('3 minutes ago')
     expect(ago(new Date(Date.now() + 2 * 60 * 60_000 + 5000))).toContain('in 2 hours')
     expect(ago(null)).toBe('—')

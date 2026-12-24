@@ -1,4 +1,4 @@
-import { duration as span, money, relativeTime } from '@20baht/formats'
+import { duration as span, money, relativeTime } from '@20baht/std/formats'
 
 import { currentLocale } from '../core/i18n/i18n.service'
 

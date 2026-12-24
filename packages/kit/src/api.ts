@@ -1,5 +1,5 @@
 import { Injectable, InjectionToken, inject } from '@angular/core'
-import { createEden } from '@20baht/ngx-eden'
+import { createEden } from '@20baht/angular/eden'
 import type { App } from 'server'
 
 /**

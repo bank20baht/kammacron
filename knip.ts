@@ -19,7 +19,6 @@ export default knip({
     // apps/docs: imported only by the scripts of .astro components, which knip does not read
     '@20baht/stickers',
     // apps/web compiles packages/kit, which imports it: a fresh install must put it in reach
-    '@20baht/ngx-eden',
   ],
   // publish.yml runs the bin of the package it has just installed
   ignoreBinaries: ['kammacron'],

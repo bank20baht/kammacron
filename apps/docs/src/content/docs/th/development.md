@@ -25,6 +25,6 @@ bun run compile    # dist/bin: the single-file binary
 
 ## ข้อความบนหน้าจอ
 
-ข้อความทั้งหมดในเว็บแอปมาจาก catalog ใน `apps/web/src/app/core/i18n/`: ภาษาอังกฤษ (`en/` หนึ่งไฟล์ต่อหน้า) เป็นต้นฉบับ component อ่านด้วย `t = inject(I18n).t` เช่น `t('board.newCard')` หรือ `t('review.count', { count })` key ถูกตรวจ type และรูปพหูพจน์ผ่าน `Intl.PluralRules` ฟอร์ม คอลัมน์ตาราง วันที่ ระยะเวลา เงิน (`@20baht/formats`) และข้อความตรวจสอบของไลบรารีเป็นไปตาม locale ส่วน output ของเซิร์ฟเวอร์ (alert, สรุป run, ข้อความ error) ไม่ถูกแปล
+ข้อความทั้งหมดในเว็บแอปมาจาก catalog ใน `apps/web/src/app/core/i18n/`: ภาษาอังกฤษ (`en/` หนึ่งไฟล์ต่อหน้า) เป็นต้นฉบับ component อ่านด้วย `t = inject(I18n).t` เช่น `t('board.newCard')` หรือ `t('review.count', { count })` key ถูกตรวจ type และรูปพหูพจน์ผ่าน `Intl.PluralRules` ฟอร์ม คอลัมน์ตาราง วันที่ ระยะเวลา เงิน (`@20baht/std/formats`) และข้อความตรวจสอบของไลบรารีเป็นไปตาม locale ส่วน output ของเซิร์ฟเวอร์ (alert, สรุป run, ข้อความ error) ไม่ถูกแปล
 
 ถ้าจะเพิ่มภาษา ให้เขียน catalog ที่มีรูปร่างเหมือน `en/` (`ShapeOf<typeof en>` ถ้าขาด key บิลด์จะล้มเหลว) แล้วเพิ่มใน `CATALOGS` และ `ENGINE_LOCALE` ใน `i18n.service.ts` จากนั้นจะปรากฏใน **Settings → This machine → Language**

@@ -9,7 +9,18 @@ import { runScopeOf, type AuthState } from '../auth'
 import type { AppContext } from '../context'
 import { AUTOPILOT_TAG, CARD_STATUSES, idempotencyKeys, type CommentAuthor } from '../db/schema'
 import { runService } from '../effect/run'
-import { cardService, type Move } from '../services/cards'
+import {
+  addComment,
+  archiveCard,
+  createCards,
+  getCard,
+  listCards,
+  moveCard,
+  sendBack,
+  takeCard,
+  updateCard,
+  type Move,
+} from '../services/cards'
 import { invalid } from '../services/errors'
 import { idParams, oneOf, whole } from './params'
 
@@ -47,51 +58,56 @@ const authorOf = (
  * A worker round's run writes to the card it holds, and to no other card that exists; an agent
  * schedule's run, to the cards of its own project.
  */
-const onlyItsCard = (ctx: AppContext, request: Request, id: number) =>
-  Effect.gen(function* () {
-    const run = isToolCall(request) ? runScopeOf(request, ctx.auth) : undefined
-    if (!run) return
-    if ('cardId' in run) {
-      if (run.cardId !== id)
-        return yield* invalid(
-          'NOT_YOUR_CARD',
-          `this run works on card #${String(run.cardId)} only, not #${String(id)}`,
-        )
-      return
-    }
-    const card = yield* cardService.get(ctx.db, id)
-    if (card.project_id !== run.projectId)
-      return yield* invalid('NOT_YOUR_CARD', `card #${String(id)} is not in this run's project`)
-  })
+const onlyItsCard = Effect.fn('routes.cards.onlyItsCard')(function* (
+  ctx: AppContext,
+  request: Request,
+  id: number,
+) {
+  const run = isToolCall(request) ? runScopeOf(request, ctx.auth) : undefined
+  if (!run) return
+  if ('cardId' in run) {
+    if (run.cardId !== id)
+      return yield* invalid(
+        'NOT_YOUR_CARD',
+        `this run works on card #${String(run.cardId)} only, not #${String(id)}`,
+      )
+    return
+  }
+  const card = yield* getCard(ctx.db, id)
+  if (card.project_id !== run.projectId)
+    return yield* invalid('NOT_YOUR_CARD', `card #${String(id)} is not in this run's project`)
+})
 
 /**
  * A run makes cards in its own project only: the one its card is in, or the one its schedule is
  * in. A card tagged for agents in another project would be another project's worker's to run.
  */
-const onlyItsProject = (ctx: AppContext, request: Request, cards: { project_id: number }[]) =>
-  Effect.gen(function* () {
-    const run = isToolCall(request) ? runScopeOf(request, ctx.auth) : undefined
-    if (!run) return
-    const own =
-      'cardId' in run ? (yield* cardService.get(ctx.db, run.cardId)).project_id : run.projectId
-    const other = cards.find((card) => card.project_id !== own)
-    if (other)
-      return yield* invalid(
-        'NOT_YOUR_PROJECT',
-        `this run makes cards in project ${String(own)} only, not in ${String(other.project_id)}`,
-      )
-  })
+const onlyItsProject = Effect.fn('routes.cards.onlyItsProject')(function* (
+  ctx: AppContext,
+  request: Request,
+  cards: { project_id: number }[],
+) {
+  const run = isToolCall(request) ? runScopeOf(request, ctx.auth) : undefined
+  if (!run) return
+  const own = 'cardId' in run ? (yield* getCard(ctx.db, run.cardId)).project_id : run.projectId
+  const other = cards.find((card) => card.project_id !== own)
+  if (other)
+    return yield* invalid(
+      'NOT_YOUR_PROJECT',
+      `this run makes cards in project ${String(own)} only, not in ${String(other.project_id)}`,
+    )
+})
 
 /**
  * A tool call that moves a card to doing takes it, and is refused when someone has it. Not a
  * worker round's run, which was given its card, nor the owner, who may put a card anywhere.
  */
 const moveOrTake = (ctx: AppContext, request: Request, id: number, move: Move) => {
-  if (!isToolCall(request)) return cardService.move(ctx.db, id, move, true)
+  if (!isToolCall(request)) return moveCard(ctx.db, id, move, true)
   const run = runScopeOf(request, ctx.auth)
   return move.status !== 'doing' || (run && 'cardId' in run)
-    ? cardService.move(ctx.db, id, move)
-    : cardService.take(ctx.db, id, move.position, run?.runId ?? null)
+    ? moveCard(ctx.db, id, move)
+    : takeCard(ctx.db, id, move.position, run?.runId ?? null)
 }
 
 const NewCard = t.Object({
@@ -120,26 +136,25 @@ export const cardRoutes = (ctx: AppContext) => {
    * What a tool call may not do to a card, whoever makes it: end a review (the person's decision,
    * so Claude cannot pass its own work) or take back a card a person holds.
    */
-  const toolWrite = (
+  const toolWrite = Effect.fn('routes.cards.toolWrite')(function* (
     request: Request,
     id: number,
     change: { leavesReview?: boolean; human?: boolean | undefined },
-  ) =>
-    Effect.gen(function* () {
-      if (!isToolCall(request)) return
-      yield* onlyItsCard(ctx, request, id)
-      const card = yield* cardService.get(ctx.db, id)
-      if (change.leavesReview && card.status === 'review')
-        return yield* invalid(
-          'REVIEW_IS_THE_PERSONS',
-          `card #${String(id)} is in review; the owner decides`,
-        )
-      if (change.human === false && card.human)
-        return yield* invalid(
-          'HELD_BY_A_PERSON',
-          `card #${String(id)} is a person's; only they hand it back`,
-        )
-    })
+  ) {
+    if (!isToolCall(request)) return
+    yield* onlyItsCard(ctx, request, id)
+    const card = yield* getCard(ctx.db, id)
+    if (change.leavesReview && card.status === 'review')
+      return yield* invalid(
+        'REVIEW_IS_THE_PERSONS',
+        `card #${String(id)} is in review; the owner decides`,
+      )
+    if (change.human === false && card.human)
+      return yield* invalid(
+        'HELD_BY_A_PERSON',
+        `card #${String(id)} is a person's; only they hand it back`,
+      )
+  })
 
   return (
     new Elysia()
@@ -159,7 +174,7 @@ export const cardRoutes = (ctx: AppContext) => {
           // asks for more; get_card has one card in full.
           const tool = isToolCall(request)
           return runService(
-            cardService.list(ctx.db, {
+            listCards(ctx.db, {
               ...query,
               lean: query.lean ?? tool,
               limit: query.limit ?? (tool ? TOOL_CARDS : undefined),
@@ -202,7 +217,7 @@ export const cardRoutes = (ctx: AppContext) => {
           },
         },
       )
-      .get('/cards/:id', ({ params }) => runService(cardService.get(ctx.db, Number(params.id))), {
+      .get('/cards/:id', ({ params }) => runService(getCard(ctx.db, Number(params.id))), {
         params: Id,
         live: liveRoute(ctx.live, {
           topics: ({ params }) => {
@@ -229,7 +244,7 @@ export const cardRoutes = (ctx: AppContext) => {
           runService(
             Effect.gen(function* () {
               yield* onlyItsProject(ctx, request, body.cards)
-              return yield* cardService.create(ctx.db, body.cards)
+              return yield* createCards(ctx.db, body.cards)
             }),
           ),
         {
@@ -256,7 +271,7 @@ export const cardRoutes = (ctx: AppContext) => {
           runService(
             Effect.gen(function* () {
               yield* toolWrite(request, Number(params.id), { human: body.human })
-              return yield* cardService.update(ctx.db, Number(params.id), body)
+              return yield* updateCard(ctx.db, Number(params.id), body)
             }),
           ),
         {
@@ -315,7 +330,7 @@ export const cardRoutes = (ctx: AppContext) => {
           runService(
             Effect.gen(function* () {
               yield* onlyItsCard(ctx, request, Number(params.id))
-              return yield* cardService.comment(ctx.db, Number(params.id), {
+              return yield* addComment(ctx.db, Number(params.id), {
                 ...authorOf(request, ctx.auth),
                 body: body.body,
               })
@@ -335,7 +350,7 @@ export const cardRoutes = (ctx: AppContext) => {
           runService(
             Effect.gen(function* () {
               yield* toolWrite(request, Number(params.id), { leavesReview: true })
-              return yield* cardService.archive(ctx.db, Number(params.id))
+              return yield* archiveCard(ctx.db, Number(params.id))
             }),
           ),
         {
@@ -349,7 +364,7 @@ export const cardRoutes = (ctx: AppContext) => {
       )
       .post(
         '/cards/:id/unarchive',
-        ({ params }) => runService(cardService.archive(ctx.db, Number(params.id), false)),
+        ({ params }) => runService(archiveCard(ctx.db, Number(params.id), false)),
         {
           params: Id,
           detail: { operationId: 'unarchive_card', summary: 'Bring an archived card back' },
@@ -358,8 +373,7 @@ export const cardRoutes = (ctx: AppContext) => {
       // Review decisions are the person's: never tools, so Claude cannot pass its own work.
       .post(
         '/cards/:id/send-back',
-        ({ params, body }) =>
-          runService(cardService.sendBack(ctx.db, Number(params.id), body.comment)),
+        ({ params, body }) => runService(sendBack(ctx.db, Number(params.id), body.comment)),
         {
           params: Id,
           body: t.Object({ comment: t.String({ minLength: 1 }) }),

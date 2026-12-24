@@ -5,6 +5,7 @@ import { cards, runEvents, type Agent } from '../db/schema'
 import { addComment, moveCard } from '../services/cards'
 import type { WorkerEnv } from './env'
 import { gitIn } from './git'
+import { dual } from '../effect/bridge'
 
 /** How many lines of each git list, and how much of the last thing the agent said, a note keeps. */
 const NOTE_LINES = 20
@@ -25,16 +26,16 @@ const block = (title: string, lines: string[] | null) =>
 
 /** The commit checked out in the directory when a run begins; null outside a repository or before its first. */
 export const headOf = async (dir: string, env: Record<string, string>) => {
-  const r = await gitIn(dir, env).run('rev-parse', '--verify', '-q', 'HEAD')
+  const r = await dual(gitIn(dir, env).run('rev-parse', '--verify', '-q', 'HEAD'))
   return r.code === 0 ? r.stdout.trim() : null
 }
 
 /** What git says of the directory: commits made since the run began, and what is not committed. */
 const gitState = async (dir: string, began: string | null, env: Record<string, string>) => {
   const git = gitIn(dir, env)
-  const status = await git.run('status', '--short')
+  const status = await dual(git.run('status', '--short'))
   if (status.code !== 0) return [] // not a repository: nothing to say
-  const log = await git.run('log', '--oneline', ...(began ? [`${began}..HEAD`] : []))
+  const log = await dual(git.run('log', '--oneline', ...(began ? [`${began}..HEAD`] : [])))
   const commits = log.code === 0 ? listed(log.stdout) : null
   const open = listed(status.stdout)
   if (!commits && !open) return ['The directory has no change from this run.']
@@ -117,7 +118,7 @@ export const releaseRunClaims = (
       .for('update')
     for (const { id } of held) {
       if (ids && !ids.includes(id)) continue
-      if (body) await addComment(tx, id, { author: 'claude-worker', body, run_id: runId })
-      await moveCard(tx, id, { status: 'todo' })
+      if (body) await dual(addComment(tx, id, { author: 'claude-worker', body, run_id: runId }))
+      await dual(moveCard(tx, id, { status: 'todo' }))
     }
   })

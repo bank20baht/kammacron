@@ -2,6 +2,7 @@ import { HOOK_TYPES } from '../db/schema'
 import { choice, numberOf, projectOf, type Context } from './context'
 import { print } from './output'
 import { usage } from './errors'
+import { dual } from '../effect/bridge'
 
 export const integration = async (ctx: Context) => {
   const {
@@ -13,20 +14,20 @@ export const integration = async (ctx: Context) => {
   if (key === 'card link') {
     print(
       v,
-      await request('post', 'cards/:id/link', { id: numberOf(first), body: { url: second } }),
+      await dual(request('post', 'cards/:id/link', { id: numberOf(first), body: { url: second } })),
     )
     return
   }
-  const { id } = await projectOf(ctx)
+  const { id } = await dual(projectOf(ctx))
   if (key === 'hook create' || key === 'hook disable') {
     const provider = key === 'hook create' ? choice(first, HOOK_TYPES) : null
-    print(v, await request('post', 'projects/:id/hook', { id, body: { provider } }))
+    print(v, await dual(request('post', 'projects/:id/hook', { id, body: { provider } })))
     return
   }
   const field = choice(first, ['create', 'doing', 'review'] as const)
   const value = second === 'off' ? null : second
   const target = field !== 'create' && value ? numberOf(value) : null
-  if (target && (await request('get', 'schedules/:id', { id: target })).project_id !== id)
+  if (target && (await dual(request('get', 'schedules/:id', { id: target }))).project_id !== id)
     return usage('Choose a schedule from this project')
   const body =
     field === 'create'
@@ -34,6 +35,6 @@ export const integration = async (ctx: Context) => {
       : field === 'doing'
         ? { doing_schedule: target }
         : { review_schedule: target }
-  await request('patch', 'projects/:id', { id, body })
+  await dual(request('patch', 'projects/:id', { id, body }))
   print(v, body)
 }

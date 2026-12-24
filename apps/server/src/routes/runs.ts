@@ -8,12 +8,13 @@ import { runService } from '../effect/run'
 import { executions, jobById } from '../services/executions'
 import { runsService } from '../services/runs'
 import { idParams, oneOf, whole } from './params'
+import { dual } from '../effect/bridge'
 
 /** Runs as a person and an agent read them: the list, the searched table, one run with its events. */
 export const runRoutes = (ctx: AppContext) =>
   new Elysia()
     .use(liveMacro(ctx.live))
-    .get('/executions', ({ query }) => executions(ctx.db, query), {
+    .get('/executions', ({ query }) => dual(executions(ctx.db, query)), {
       query: t.Object({
         project_id: t.Optional(whole()),
         schedule_id: t.Optional(whole()),
@@ -24,7 +25,7 @@ export const runRoutes = (ctx: AppContext) =>
     .get(
       '/jobs/:id',
       async ({ params }) => ({
-        ...(await jobById(ctx.db, Number(params.id))),
+        ...(await dual(jobById(ctx.db, Number(params.id)))),
         live: ctx.scheduler?.jobTail(Number(params.id)) ?? null,
       }),
       { params: idParams() },

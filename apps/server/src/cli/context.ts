@@ -4,6 +4,7 @@ import type { Args } from './args'
 import type { Client } from './client'
 import { CliError, usage } from './errors'
 import { clean, print, table } from './output'
+import { dual } from '../effect/bridge'
 
 export type Context = Args & Client & { dataDir: string }
 
@@ -18,7 +19,7 @@ export const choice = <T extends string>(input: string | undefined, choices: rea
 
 const selected = (ctx: Context) => join(ctx.dataDir, 'current-project')
 export const projectOf = async (ctx: Context, slug?: string) => {
-  const all = await ctx.request('get', 'projects')
+  const all = await dual(ctx.request('get', 'projects'))
   const wanted =
     slug ??
     ctx.values.project ??
@@ -60,11 +61,11 @@ const createProject = async (ctx: Context) => {
   }
   const existing =
     ctx.key === 'init'
-      ? (await ctx.request('get', 'projects')).find((p) => p.slug === slug)
+      ? (await dual(ctx.request('get', 'projects'))).find((p) => p.slug === slug)
       : undefined
   if (existing && existing.repo_path !== path)
     throw new CliError(6, 'That slug points to another directory')
-  const p = existing ?? (await ctx.request('post', 'projects', { body }))
+  const p = existing ?? (await dual(ctx.request('post', 'projects', { body })))
   if (ctx.key === 'init') await writeFile(selected(ctx), p.slug, { mode: 0o600 })
   print(ctx.values, p, clean(p.slug + '  ' + path), p.id)
 }
@@ -72,7 +73,7 @@ export const projects = async (ctx: Context) => {
   const { request, key, args, values: v } = ctx
   if (key === 'project add' || key === 'init') return createProject(ctx)
   if (key === 'project list') {
-    const rows = await request('get', 'projects', { query: { archived: !!v.archived } })
+    const rows = await dual(request('get', 'projects', { query: { archived: !!v.archived } }))
     print(
       v,
       rows,
@@ -92,7 +93,7 @@ export const projects = async (ctx: Context) => {
       return
     }
     if (!v.yes) return usage('Pass --yes to archive ' + p.slug)
-    await request('patch', 'projects/:id', { id: p.id, body: { archived: true } })
+    await dual(request('patch', 'projects/:id', { id: p.id, body: { archived: true } }))
     if (
       (await Bun.file(selected(ctx))
         .text()

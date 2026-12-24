@@ -31,7 +31,7 @@ import { schedulerTriggers } from './scheduler-events'
 /** Either driver: PGlite in the data dir (the default) or Postgres at DATABASE_URL. */
 export type Db = PgDatabase<PgQueryResultHKT, typeof schema>
 /** A drizzle transaction of `Db`: what services take when they join a caller's transaction. */
-type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
+export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 /** Either: a service call works alone (`db`) or inside one (`tx`). */
 export type Executor = Db | Tx
 

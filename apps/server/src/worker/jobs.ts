@@ -7,6 +7,7 @@ import { nextScheduleRun } from '../services/cron'
 import { childEnv, passedSecrets, type WorkerEnv } from './env'
 import { redact } from './redact'
 import { spawnShell } from './shell'
+import { dual } from '../effect/bridge'
 
 /*
  * Jobs: the schedules that run a command or fetch a URL. They touch no card and need no agent, so
@@ -112,7 +113,7 @@ const commandOnce = async (
       dockerImage: schedule.docker_image,
       command: schedule.command ?? 'true',
       cwd: dir,
-      env: await childEnv(env),
+      env: await dual(childEnv(env)),
       timeoutMs: minutes * 60_000,
       secrets: [env.apiToken(), ...passedSecrets()].filter(Boolean),
       onChunk,
@@ -280,19 +281,21 @@ const failing = async (
       .orderBy(desc(comments.id))
       .limit(1)
     if (rolling) await env.db.update(comments).set({ body }).where(eq(comments.id, rolling.id))
-    else await addComment(env.db, open.id, { author: WORKER, body })
+    else await dual(addComment(env.db, open.id, { author: WORKER, body }))
     return open.id
   }
-  const [created] = await createCards(env.db, [
-    {
-      project_id: project.id,
-      title: `${schedule.name} fails`,
-      body: `Opened by the schedule "${schedule.name}": make it pass again.\n\n${failed} What it printed is in the comments.`,
-      tags: schedule.card_tags,
-    },
-  ])
+  const [created] = await dual(
+    createCards(env.db, [
+      {
+        project_id: project.id,
+        title: `${schedule.name} fails`,
+        body: `Opened by the schedule "${schedule.name}": make it pass again.\n\n${failed} What it printed is in the comments.`,
+        tags: schedule.card_tags,
+      },
+    ]),
+  )
   if (!created) return null
-  await addComment(env.db, created.id, { author: WORKER, body: printed })
+  await dual(addComment(env.db, created.id, { author: WORKER, body: printed }))
   // once, when it starts failing; and without the output, which may hold anything
   env.notify(
     `${schedule.name} fails`,
@@ -315,12 +318,14 @@ const recovered = async (
   const open = await openCard(env, schedule.last_card_id)
   let cardId = schedule.last_card_id
   if (open) {
-    await addComment(env.db, open.id, {
-      author: WORKER,
-      body: `Passing again (${minute()}) after ${times}.`,
-    })
+    await dual(
+      addComment(env.db, open.id, {
+        author: WORKER,
+        body: `Passing again (${minute()}) after ${times}.`,
+      }),
+    )
     if (open.status === 'todo' && !open.human) {
-      await moveCard(env.db, open.id, { status: 'done' })
+      await dual(moveCard(env.db, open.id, { status: 'done' }))
       cardId = null
     }
   }
@@ -438,7 +443,7 @@ const settle = async (
       })
       .where(eq(schedules.id, fresh.id))
   })
-  for (const [title, message] of pending) await env.notify(title, message)
+  for (const [title, message] of pending) await dual(env.notify(title, message))
 }
 
 /**

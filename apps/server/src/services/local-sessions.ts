@@ -16,6 +16,7 @@ import {
   record,
 } from './agent-files'
 import { conflict, notFound } from './errors'
+import { dual } from '../effect/bridge'
 
 /**
  * The Claude Code and Codex sessions open on this machine, whoever started them: a terminal, an
@@ -105,7 +106,7 @@ const PROC_FIELDS = ['eww', '-o', 'pid=,ppid=,lstart=,command=', '-p']
  * it say nothing of the others either: then each is asked alone, and only that one is lost.
  */
 const psRows = async (pids: readonly number[]): Promise<string> => {
-  const r = await ps([...PROC_FIELDS, pids.join(',')])
+  const r = await dual(ps([...PROC_FIELDS, pids.join(',')]))
   if (r.stderr.trim() === '' || pids.length < 2) return r.stdout
   return (await Promise.all(pids.map((pid) => psRows([pid])))).join('\n')
 }
@@ -265,7 +266,7 @@ const turnBefore = async (file: FileHandle, end: number): Promise<number | null>
   let stop = end
   while (stop > 0 && end - stop < BACK_BYTES) {
     const start = Math.max(0, stop - TAIL_BYTES)
-    const part = await linesBetween(file, start, stop, start === 0)
+    const part = await dual(linesBetween(file, start, stop, start === 0))
     for (const text of part.lines.reverse()) {
       // most lines are a tool's output, megabytes of it: only one that names a turn is parsed
       const turn = TURN_WORDS.test(text) ? turnOf(lineOf(text) ?? {}) : undefined
@@ -296,7 +297,7 @@ const readOn = async (
   const tail = on ? { ...on.tail, turns: [...on.tail.turns] } : emptyTail()
   const file = await open(path, 'r')
   try {
-    const part = await linesBetween(file, start, info.size, on ? on.aligned : start === 0)
+    const part = await dual(linesBetween(file, start, info.size, on ? on.aligned : start === 0))
     let turn = false
     for (const text of part.lines) {
       const line = lineOf(text)
@@ -363,7 +364,7 @@ const claudeEntries = async (home: string): Promise<ClaudeEntry[]> => {
   for (const name of names) {
     // Claude Code writes its file again at each change of status: one caught half written does
     // not read, and is left out this once while the others stay
-    const d = record(await readJson(join(dir, name)))
+    const d = record(await dual(readJson(join(dir, name))))
     const pid = d['pid']
     const sessionId = str(d['sessionId'])
     // the pids go to `ps` in one list, which takes whole numbers above 0 and nothing else
@@ -448,10 +449,12 @@ const LSOF_TIMEOUT_MS = 5000
  */
 const cwdOf = async (pid: number): Promise<string | null> => {
   if (process.platform === 'linux') return readlink(`/proc/${String(pid)}/cwd`).catch(() => null)
-  const r = await exec(['lsof', '-a', '-p', String(pid), '-d', 'cwd', '-Fn'], {
-    cwd: '/',
-    timeoutMs: LSOF_TIMEOUT_MS,
-  }).catch(() => null)
+  const r = await dual(
+    exec(['lsof', '-a', '-p', String(pid), '-d', 'cwd', '-Fn'], {
+      cwd: '/',
+      timeoutMs: LSOF_TIMEOUT_MS,
+    }),
+  ).catch(() => null)
   return (r && /^n(.+)$/m.exec(r.stdout)?.[1]) ?? null
 }
 
@@ -461,7 +464,7 @@ const cwdOf = async (pid: number): Promise<string | null> => {
  */
 const codexProcesses = async () => {
   // no answer from `ps`: no process is known, and a conversation with a turn going is listed still
-  const r = await ps(['-Ao', 'pid=,command=']).catch(() => null)
+  const r = await dual(ps(['-Ao', 'pid=,command='])).catch(() => null)
   const pids: number[] = []
   for (const line of (r?.stdout ?? '').split('\n')) {
     const m = /^\s*(\d+)\s+(\S+)(.*)$/.exec(line)
@@ -476,7 +479,7 @@ const codexProcesses = async () => {
 
 /** How Codex is signed in: `auth.json`'s mode (a ChatGPT plan, or an API key). */
 const codexSignIn = async (home: string): Promise<Billing> => {
-  const auth = record(await readJson(join(home, 'auth.json')))
+  const auth = record(await dual(readJson(join(home, 'auth.json'))))
   const mode = str(auth['auth_mode'])
   if (mode === 'chatgpt') return 'subscription'
   if (mode === 'apikey' || str(auth['OPENAI_API_KEY'])) return 'api'
@@ -502,7 +505,7 @@ const codexMeta = async (path: string, scan: Scan): Promise<CodexMeta | null> =>
   const kept = metas.get(path)
   if (kept) return kept
   // the first line only: the file after it is megabytes, and this is asked every few seconds
-  const head = lineOf(await firstLine(path).catch(() => null)) ?? {}
+  const head = lineOf(await dual(firstLine(path)).catch(() => null)) ?? {}
   const meta = record(head['payload'])
   const id = str(meta['id'])
   const cwd = str(meta['cwd'])
@@ -552,7 +555,7 @@ const codexSession = async (
 
 const codexSessions = async (scan: Scan) => {
   const home = codexHome()
-  const files = (await recentSessions(join(home, 'sessions'))).filter(
+  const files = (await dual(recentSessions(join(home, 'sessions')))).filter(
     (f) => scan.now - f.mtime < 24 * HOUR,
   )
   const running = await codexProcesses()
@@ -655,7 +658,7 @@ const alive = async (pid: number) => {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EPERM') return false
   }
-  const r = await ps(['-o', 'stat=', '-p', String(pid)]).catch(() => null)
+  const r = await dual(ps(['-o', 'stat=', '-p', String(pid)])).catch(() => null)
   // `ps` answers 1 for a pid that is gone; when it did not answer at all, nothing says it is
   if (!r || (r.code !== 0 && r.code !== 1)) return true
   const state = r.stdout.trim()

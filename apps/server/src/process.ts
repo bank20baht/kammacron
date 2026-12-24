@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 
 import { exec } from './worker/git'
+import { dual } from './effect/bridge'
 
 /** Is a process with this id there? Another account's counts too. */
 const isAlive = (pid: number) => {
@@ -18,11 +19,13 @@ const isAlive = (pid: number) => {
  * that a change of time zone does not move it, and never waited on for long.
  */
 export const ps = (args: readonly string[]) =>
-  exec(['ps', ...args], {
-    cwd: '/',
-    env: { PATH: process.env['PATH'], LC_ALL: 'C', TZ: 'UTC' },
-    timeoutMs: 5000,
-  })
+  dual(
+    exec(['ps', ...args], {
+      cwd: '/',
+      env: { PATH: process.env['PATH'], LC_ALL: 'C', TZ: 'UTC' },
+      timeoutMs: 5000,
+    }),
+  )
 
 /**
  * When the process with this id began, in words only ever compared with themselves: a pid is handed

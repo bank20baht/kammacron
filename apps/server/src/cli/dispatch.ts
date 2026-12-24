@@ -10,14 +10,15 @@ import { integration } from './integrations'
 import { runs } from './run'
 import { print } from './output'
 import type { Args } from './args'
+import { dual } from '../effect/bridge'
 
 const doctor = async (ctx: Context) => {
   const { request } = ctx
   const [system, status, installed, all] = await Promise.all([
-    request('get', 'system'),
-    request('get', 'status'),
-    serviceInstalled(),
-    request('get', 'projects'),
+    dual(request('get', 'system')),
+    dual(request('get', 'status')),
+    dual(serviceInstalled()),
+    dual(request('get', 'projects')),
   ])
   const directories = await Promise.all(
     all.map(async (p) => ({
@@ -33,21 +34,25 @@ const doctor = async (ctx: Context) => {
 const worker = async (ctx: Context) => {
   const { request, key, values: v } = ctx
   if (key === 'worker limits') {
-    print(v, await request('get', 'limits'))
+    print(v, await dual(request('get', 'limits')))
     return
   }
-  const id = (await projectOf(ctx)).id
+  const id = (await dual(projectOf(ctx))).id
   if (key === 'worker configure')
-    await request('patch', 'projects/:id', {
-      id,
-      body: { job_limit: numberOf(v['job-limit'], 1, 16) },
-    })
-  else if (key === 'worker run-now') await request('post', 'projects/:id/run-now', { id })
+    await dual(
+      request('patch', 'projects/:id', {
+        id,
+        body: { job_limit: numberOf(v['job-limit'], 1, 16) },
+      }),
+    )
+  else if (key === 'worker run-now') await dual(request('post', 'projects/:id/run-now', { id }))
   else
-    await request('patch', 'projects/:id', {
-      id,
-      body: { worker_enabled: key === 'worker enable' },
-    })
+    await dual(
+      request('patch', 'projects/:id', {
+        id,
+        body: { worker_enabled: key === 'worker enable' },
+      }),
+    )
   print(v, { id, action: key }, key + ' #' + String(id), id)
 }
 export const dispatch = async (input: Args, dataDir: string) => {
@@ -60,17 +65,17 @@ export const dispatch = async (input: Args, dataDir: string) => {
     explain(input)
     return
   }
-  if (key === 'validate') return validateFile(input)
-  const ctx = { ...input, dataDir, ...(await connect(dataDir)) }
+  if (key === 'validate') return dual(validateFile(input))
+  const ctx = { ...input, dataDir, ...(await dual(connect(dataDir))) }
   const group = key.split(' ')[0]
-  if (['plan', 'apply', 'export'].includes(key)) return configuration(ctx)
+  if (['plan', 'apply', 'export'].includes(key)) return dual(configuration(ctx))
   if (key === 'doctor') return doctor(ctx)
-  if (group === 'hook' || group === 'rule' || key === 'card link') return integration(ctx)
-  if (group === 'project' || group === 'init') return projects(ctx)
-  if (key === 'tui' || v.watch) return terminal(ctx)
-  if (group === 'card' || group === 'board') return cards(ctx)
-  if (group === 'run' || key === 'stop' || key === 'cron history') return runs(ctx)
-  if (group === 'cron') return cron(ctx)
+  if (group === 'hook' || group === 'rule' || key === 'card link') return dual(integration(ctx))
+  if (group === 'project' || group === 'init') return dual(projects(ctx))
+  if (key === 'tui' || v.watch) return dual(terminal(ctx))
+  if (group === 'card' || group === 'board') return dual(cards(ctx))
+  if (group === 'run' || key === 'stop' || key === 'cron history') return dual(runs(ctx))
+  if (group === 'cron') return dual(cron(ctx))
   if (['pause', 'resume', 'worker pause', 'worker resume'].includes(key)) {
     return pause(ctx)
   }
@@ -80,7 +85,7 @@ export const dispatch = async (input: Args, dataDir: string) => {
 const pause = async (ctx: Context) => {
   const { key, values: v } = ctx
   const paused = key.endsWith('pause')
-  await ctx.request('patch', 'settings', { body: { paused } })
-  const stopped = v['stop-running'] ? await ctx.request('post', 'executions/stop') : {}
+  await dual(ctx.request('patch', 'settings', { body: { paused } }))
+  const stopped = v['stop-running'] ? await dual(ctx.request('post', 'executions/stop')) : {}
   print(v, { paused, ...stopped }, paused ? 'Paused' : 'Resumed')
 }

@@ -17,6 +17,7 @@ import { buildApp } from './app'
 import { buildContext } from './bootstrap'
 import { openDatabase, openPostgres } from './db'
 import { processStart, stillRunning } from './process'
+import { dual } from './effect/bridge'
 
 export type ServerOptions = {
   host?: string | undefined
@@ -74,7 +75,7 @@ export const clientHost = (host: string) => {
 export const readLock = async (dataDir: string): Promise<ServerLock | null> => {
   try {
     const lock = JSON.parse(await readFile(lockPath(dataDir), 'utf8')) as ServerLock
-    return (await stillRunning(lock.pid, lock.process_start)) ? lock : null
+    return (await dual(stillRunning(lock.pid, lock.process_start))) ? lock : null
   } catch {
     return null
   }
@@ -119,12 +120,12 @@ const reserve = async (dataDir: string) => {
   const lock = join(dataDir, '.owner')
   const temp = await mkdtemp(join(dataDir, '.starting-'))
   const marker = String(process.pid) + '-' + crypto.randomUUID()
-  await writeFile(join(temp, marker), (await processStart(process.pid)) ?? '')
+  await writeFile(join(temp, marker), (await dual(processStart(process.pid))) ?? '')
   try {
     const [old] = await readdir(lock).catch(() => [])
     if (old) {
       const began = await readFile(join(lock, old), 'utf8').catch(() => '')
-      if (!(await stillRunning(Number(old.split('-')[0]), began)))
+      if (!(await dual(stillRunning(Number(old.split('-')[0]), began))))
         await rm(join(lock, old), { force: true })
     }
     await rename(temp, lock)
@@ -147,17 +148,21 @@ const listen = async (
 ) => {
   // DATABASE_URL: Postgres; otherwise PGlite in the data dir
   const url = options.databaseUrl ?? process.env['DATABASE_URL']
-  const database = url ? await openPostgres(url) : await openDatabase(join(dataDir, 'db'))
+  const database = url
+    ? await dual(openPostgres(url))
+    : await dual(openDatabase(join(dataDir, 'db')))
   try {
     const listening: { port?: number } = {} // filled once listening
-    const ctx = await buildContext({
-      database,
-      dataDir,
-      worker: options.worker,
-      webDir: await findWebDir(options.webDir),
-      serverUrl: () => `http://${clientHost(host)}:${String(listening.port ?? port)}`,
-      bindHost: new URL(`http://${clientHost(host)}`).hostname,
-    })
+    const ctx = await dual(
+      buildContext({
+        database,
+        dataDir,
+        worker: options.worker,
+        webDir: await findWebDir(options.webDir),
+        serverUrl: () => `http://${clientHost(host)}:${String(listening.port ?? port)}`,
+        bindHost: new URL(`http://${clientHost(host)}`).hostname,
+      }),
+    )
 
     // the largest honest request is a 10 MB image as base64; anyone can send a body
     const app = buildApp(ctx).listen({
@@ -175,7 +180,7 @@ const listen = async (
       host,
       port: actualPort,
       started_at: new Date().toISOString(),
-      process_start: await processStart(process.pid),
+      process_start: await dual(processStart(process.pid)),
     }
     await writeFile(lockPath(dataDir), JSON.stringify(lock), { mode: 0o600 })
 
@@ -200,13 +205,13 @@ const listen = async (
           ctx.live.close()
         })
         await Bun.sleep(100) // a live run that was mid-query sees the hub closed before the DB goes
-        await quietly(() => database.close())
+        await quietly(() => dual(database.close()))
         await rm(lockPath(dataDir), { force: true })
         await release()
       },
     }
   } catch (error) {
-    await database.close()
+    await dual(database.close())
     throw error
   }
 }

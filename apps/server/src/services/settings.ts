@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm'
 import { firstRow, type Executor } from '../db'
 import { settings } from '../db/schema'
 import { hashToken, newToken, readSecrets, writeSecrets, type Secrets } from '../secrets'
+import { dual } from '../effect/bridge'
 
 export type Settings = typeof settings.$inferSelect
 
@@ -18,14 +19,14 @@ export const getSettings = async (db: Executor): Promise<Settings> => {
  * checks they still agree (a restored DB with another install's secrets would lock the user out).
  */
 export const ensureSecrets = async (db: Executor, path: string): Promise<Secrets> => {
-  const stored = await readSecrets(path)
+  const stored = await dual(readSecrets(path))
   const secrets: Secrets = {
     api_token: stored?.api_token ?? newToken(),
     session_secret: stored?.session_secret ?? newToken(),
     // webhook secrets were made from the API token: kept, those already given out still work
     hook_key: stored?.hook_key ?? stored?.api_token ?? newToken(),
   }
-  if (!stored?.hook_key) await writeSecrets(path, secrets)
+  if (!stored?.hook_key) await dual(writeSecrets(path, secrets))
   const hash = hashToken(secrets.api_token)
   const [row] = await db.select().from(settings).where(eq(settings.id, 1))
   if (!row) await db.insert(settings).values({ id: 1, api_token_hash: hash })
@@ -41,7 +42,7 @@ export const rotateToken = async (
   current: Secrets,
 ): Promise<Secrets> => {
   const next: Secrets = { ...current, api_token: newToken(), session_secret: newToken() }
-  await writeSecrets(path, next)
+  await dual(writeSecrets(path, next))
   await db
     .update(settings)
     .set({ api_token_hash: hashToken(next.api_token) })

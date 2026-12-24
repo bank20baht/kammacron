@@ -3,6 +3,7 @@ import { identityProof } from '../auth'
 import { newToken, readSecrets, sameSecret, secretsPath } from '../secrets'
 import { clientHost, readLock, type ServerLock } from '../server'
 import { CliError } from './errors'
+import { dual } from '../effect/bridge'
 
 export const urlOf = (lock: ServerLock) => `http://${clientHost(lock.host)}:${String(lock.port)}`
 
@@ -57,13 +58,13 @@ const exitCode = (status: number) => {
 
 /** Verify the listener before sending a credential, including after a restart during --watch. */
 export const connect = async (dataDir: string) => {
-  const lock = await readLock(dataDir)
+  const lock = await dual(readLock(dataDir))
   if (!lock)
     throw new CliError(
       3,
       `kammacron is not running (data dir ${dataDir}). Run kammacron start or setup`,
     )
-  const secrets = await readSecrets(secretsPath(dataDir))
+  const secrets = await dual(readSecrets(secretsPath(dataDir)))
   if (!secrets) throw new CliError(5, 'No local credentials in ' + dataDir)
   const url = urlOf(lock)
   const token = secrets.api_token

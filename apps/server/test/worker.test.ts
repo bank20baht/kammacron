@@ -24,6 +24,7 @@ import type { HaltedBy } from '../src/worker/env'
 import { runCard } from '../src/worker/runner'
 import { createScheduler } from '../src/worker/scheduler'
 import { must, testApp, type TestApp } from './helpers'
+import { dual } from '../src/effect/bridge'
 
 const FAKE = join(import.meta.dir, 'fixtures', 'fake-claude.ts')
 let t: TestApp
@@ -34,22 +35,27 @@ let repo: string
 let projectId: number
 
 const git = async (cwd: string, ...args: string[]) => {
-  const r = await exec(['git', ...args], {
-    cwd,
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 't',
-      GIT_AUTHOR_EMAIL: 't@x',
-      GIT_COMMITTER_NAME: 't',
-      GIT_COMMITTER_EMAIL: 't@x',
-    },
-  })
+  const r = await dual(
+    exec(['git', ...args], {
+      cwd,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 't',
+        GIT_AUTHOR_EMAIL: 't@x',
+        GIT_COMMITTER_NAME: 't',
+        GIT_COMMITTER_EMAIL: 't@x',
+      },
+    }),
+  )
   if (r.code !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`)
   return r.stdout.trim()
 }
 const remoteHas = async (ref: string, file: string) =>
-  (await exec(['git', '--git-dir', remote, 'cat-file', '-e', `${ref}:${file}`], { cwd: root }))
-    .code === 0
+  (
+    await dual(
+      exec(['git', '--git-dir', remote, 'cat-file', '-e', `${ref}:${file}`], { cwd: root }),
+    )
+  ).code === 0
 
 beforeAll(() => {
   process.env['KAMMACRON_PASS_ENV'] = 'FAKE_SCENARIO,FAKE_RESETS_AT'
@@ -102,7 +108,7 @@ const newCard = async (title = 'fix it', tags = ['auto-pilot']) => {
 
 const run = async (scenario: string, cardId: number) => {
   process.env['FAKE_SCENARIO'] = scenario
-  return runCard(t.ctx.worker, await getProject(t.ctx.db, projectId), cardId)
+  return dual(runCard(t.ctx.worker, await dual(getProject(t.ctx.db, projectId)), cardId))
 }
 
 /** Waits until a run's step has a process to stop. */
@@ -139,18 +145,18 @@ const playbook = (steps: PlaybookStep[], others: Record<string, PlaybookStep[]> 
     .where(eq(projects.id, projectId))
 
 const stepsOf = async (runId: number) =>
-  (await getRunWithEvents(t.ctx.db, runId)).steps.map((s) => [s.name, s.status])
+  (await dual(getRunWithEvents(t.ctx.db, runId))).steps.map((s) => [s.name, s.status])
 
 describe('the default playbook: one Claude step', () => {
   test('Claude does the work its own way (here: commit and push); the card is done', async () => {
     const card = await newCard()
     const { run: r } = await run('push', card.id)
-    const done = await getCard(t.ctx.db, card.id)
+    const done = await dual(getCard(t.ctx.db, card.id))
     expect(done.status).toBe('done')
     expect(must(r).status).toBe('succeeded')
     expect(await remoteHas('main', 'fixed.txt')).toBe(true)
     expect(done.comments.map((c) => [c.author, c.run_id])).toEqual([['claude-worker', must(r).id]])
-    const withEvents = await getRunWithEvents(t.ctx.db, must(r).id)
+    const withEvents = await dual(getRunWithEvents(t.ctx.db, must(r).id))
     expect(withEvents.events.map((e) => e.type)).toContain('tool_use')
     expect(withEvents.summary).toBe(`DONE card=#${String(card.id)}`)
     expect(withEvents.steps.map((s) => [s.kind, s.status])).toEqual([['claude', 'succeeded']])
@@ -169,7 +175,7 @@ describe('the default playbook: one Claude step', () => {
   test('Claude hands the card to a person: review, and the run says so', async () => {
     const card = await newCard()
     const { run: r } = await run('review', card.id)
-    const after = await getCard(t.ctx.db, card.id)
+    const after = await dual(getCard(t.ctx.db, card.id))
     expect([after.status, after.review_reason]).toEqual(['review', 'needs a person'])
     expect(must(r).status).toBe('review')
   })
@@ -177,7 +183,7 @@ describe('the default playbook: one Claude step', () => {
   test('a run that ends without moving the card sends it to review', async () => {
     const card = await newCard()
     const { run: r } = await run('silent', card.id)
-    const after = await getCard(t.ctx.db, card.id)
+    const after = await dual(getCard(t.ctx.db, card.id))
     expect(after.status).toBe('review')
     expect(after.review_reason).toContain('without moving the card')
     expect(must(r).status).toBe('failed')
@@ -187,11 +193,11 @@ describe('the default playbook: one Claude step', () => {
     const card = await newCard()
     const { run: r } = await run('auth', card.id)
     expect(must(r).error_kind).toBe('auth')
-    expect((await getCard(t.ctx.db, card.id)).status).toBe('todo')
-    expect((await getCard(t.ctx.db, card.id)).stale_count).toBe(0)
+    expect((await dual(getCard(t.ctx.db, card.id))).status).toBe('todo')
+    expect((await dual(getCard(t.ctx.db, card.id))).stale_count).toBe(0)
     const [row] = await t.ctx.db.select().from(settings)
     expect(must(row).paused).toBe(false)
-    expect((await listAlerts(t.ctx.db)).map((a) => a.level)).toEqual(['error'])
+    expect((await dual(listAlerts(t.ctx.db))).map((a) => a.level)).toEqual(['error'])
   })
 
   test('while Claude cannot run, command cards still do, and the person is told once', async () => {
@@ -208,29 +214,29 @@ describe('the default playbook: one Claude step', () => {
     process.env['FAKE_SCENARIO'] = 'auth'
     const scheduler = createScheduler(t.ctx.worker)
     scheduler.runNow(projectId)
-    await scheduler.idle()
-    expect((await getCard(t.ctx.db, forShell.id)).status).toBe('done')
-    expect((await getCard(t.ctx.db, forClaude.id)).status).toBe('todo')
+    await dual(scheduler.idle())
+    expect((await dual(getCard(t.ctx.db, forShell.id))).status).toBe('done')
+    expect((await dual(getCard(t.ctx.db, forClaude.id))).status).toBe('todo')
 
     // the next round on its own leaves the Claude card where it is
     await t.ctx.db.update(projects).set({ next_run_at: null })
-    await scheduler.tick()
-    await scheduler.idle()
-    expect((await getCard(t.ctx.db, forClaude.id)).last_run?.id).toBe(1)
-    expect((await getProject(t.ctx.db, projectId)).last_check_result).toContain(
+    await dual(scheduler.tick())
+    await dual(scheduler.idle())
+    expect((await dual(getCard(t.ctx.db, forClaude.id))).last_run?.id).toBe(1)
+    expect((await dual(getProject(t.ctx.db, projectId))).last_check_result).toContain(
       'Claude is not signed in',
     )
 
     // Run now tries again, without telling the person again
     scheduler.runNow(projectId)
-    await scheduler.idle()
+    await dual(scheduler.idle())
     expect(told).toEqual(['kammacron: Claude is not signed in'])
   })
 
   test('a usage limit holds Claude for an hour without counting against the card', async () => {
     const card = await newCard()
     await run('rate', card.id)
-    const back = await getCard(t.ctx.db, card.id)
+    const back = await dual(getCard(t.ctx.db, card.id))
     expect(back.status).toBe('todo')
     expect(back.stale_count).toBe(0)
     expect(must(t.ctx.worker.claude.hold).until).toBeGreaterThan(Date.now() + 55 * 60_000)
@@ -244,7 +250,7 @@ describe('the default playbook: one Claude step', () => {
   test('a limit said only in words holds Claude until the time it names', async () => {
     const card = await newCard()
     await run('limit-words', card.id)
-    expect((await getCard(t.ctx.db, card.id)).status).toBe('todo')
+    expect((await dual(getCard(t.ctx.db, card.id))).status).toBe('todo')
     const three = new Date()
     three.setHours(3, 0, 0, 0)
     if (three.getTime() <= Date.now()) three.setDate(three.getDate() + 1)
@@ -254,7 +260,7 @@ describe('the default playbook: one Claude step', () => {
   test('a stream that says its windows are rejected is a usage limit', async () => {
     const card = await newCard()
     await run('rejected', card.id)
-    const back = await getCard(t.ctx.db, card.id)
+    const back = await dual(getCard(t.ctx.db, card.id))
     expect(back.status).toBe('todo')
     expect(back.last_run?.error_kind).toBe('rate_limit')
     expect(must(t.ctx.worker.claude.hold).reason).toBe('Claude usage limit reached')
@@ -265,13 +271,13 @@ describe('the default playbook: one Claude step', () => {
     process.env['FAKE_RESETS_AT'] = String(resetsAt)
     const card = await newCard()
     await run('rate-spent', card.id)
-    expect((await getCard(t.ctx.db, card.id)).status).toBe('todo')
+    expect((await dual(getCard(t.ctx.db, card.id))).status).toBe('todo')
     expect(must(t.ctx.worker.claude.hold).until).toBe(resetsAt * 1000)
     // the limits bar says until when
     const limits = await t.json<{ claude_hold: { until: number } | null }>('GET', '/api/limits')
     expect(limits.claude_hold?.until).toBe(resetsAt * 1000)
     const when = new Date(resetsAt * 1000).toLocaleString('sv-SE').slice(0, 16)
-    expect((await listAlerts(t.ctx.db)).map((a) => a.message)).toEqual([
+    expect((await dual(listAlerts(t.ctx.db))).map((a) => a.message)).toEqual([
       `Demo: Claude usage limit reached; cards that need it try again at ${when}`,
     ])
   })
@@ -301,12 +307,12 @@ describe('the default playbook: one Claude step', () => {
     process.env['FAKE_SCENARIO'] = 'push'
     const scheduler = createScheduler(t.ctx.worker)
     scheduler.runNow(projectId)
-    await scheduler.idle()
-    const after = await getCard(t.ctx.db, card.id)
+    await dual(scheduler.idle())
+    const after = await dual(getCard(t.ctx.db, card.id))
     expect(after.status).toBe('todo')
     expect(after.stale_count).toBe(0)
     expect(after.last_run).toBeNull()
-    expect((await getProject(t.ctx.db, projectId)).last_check_result).toContain(
+    expect((await dual(getProject(t.ctx.db, projectId))).last_check_result).toContain(
       'claude weekly pace: 60% used, 20% allowed',
     )
   })
@@ -315,13 +321,15 @@ describe('the default playbook: one Claude step', () => {
     const card = await newCard()
     const scheduler = createScheduler(t.ctx.worker)
     process.env['FAKE_SCENARIO'] = 'sleep'
-    const pending = runCard(t.ctx.worker, await getProject(t.ctx.db, projectId), card.id)
+    const pending = dual(
+      runCard(t.ctx.worker, await dual(getProject(t.ctx.db, projectId)), card.id),
+    )
     await stepGoing()
     const [runId] = [...t.ctx.worker.handles.keys()]
     expect(scheduler.stopRun(must(runId))).toBe(true)
     const { run: r } = await pending
     expect(must(r).status).toBe('stopped')
-    const after = await getCard(t.ctx.db, card.id)
+    const after = await dual(getCard(t.ctx.db, card.id))
     expect([after.status, after.stale_count]).toEqual(['todo', 1])
   })
 
@@ -334,7 +342,7 @@ describe('the default playbook: one Claude step', () => {
     const outcome = await run('done', card.id)
     expect(outcome.run).toBeNull()
     expect(outcome.skipped).toContain('does not exist')
-    expect((await getCard(t.ctx.db, card.id)).status).toBe('todo')
+    expect((await dual(getCard(t.ctx.db, card.id))).status).toBe('todo')
   })
 })
 
@@ -352,7 +360,7 @@ describe('a playbook of steps', () => {
     const card = await newCard('ship the thing')
     const { run: r } = await run('done', card.id)
     expect(must(r).status).toBe('succeeded')
-    const steps = (await getRunWithEvents(t.ctx.db, must(r).id)).steps
+    const steps = (await dual(getRunWithEvents(t.ctx.db, must(r).id))).steps
     expect(steps.map((s) => [s.name, s.status, s.exit_code])).toEqual([
       ['Read the card', 'succeeded', 0],
       ['Claude', 'succeeded', null],
@@ -360,7 +368,7 @@ describe('a playbook of steps', () => {
     ])
     expect(steps[0]?.output).toBe(`ship the thing\n# #${String(card.id)} ship the thing\n`)
     expect(steps[2]?.output?.trim()).toEndWith('repo')
-    expect((await getCard(t.ctx.db, card.id)).status).toBe('done')
+    expect((await dual(getCard(t.ctx.db, card.id))).status).toBe('done')
     // the run's folder (card file, attachments) is gone afterwards
     expect(await Bun.file(join(t.dataDir, 'runs', String(must(r).id), 'card.md')).exists()).toBe(
       false,
@@ -372,7 +380,7 @@ describe('a playbook of steps', () => {
     const card = await newCard()
     const { run: r } = await run('sleep', card.id)
     expect(must(r).status).toBe('succeeded')
-    const after = await getCard(t.ctx.db, card.id)
+    const after = await dual(getCard(t.ctx.db, card.id))
     expect(after.status).toBe('done')
     expect(after.comments.at(-1)?.body).toContain('The playbook passed: Test')
   })
@@ -392,7 +400,7 @@ describe('a playbook of steps', () => {
       ['Test', 'failed'],
       ['Deploy', 'skipped'],
     ])
-    const after = await getCard(t.ctx.db, card.id)
+    const after = await dual(getCard(t.ctx.db, card.id))
     expect(after.status).toBe('review')
     expect(after.review_reason).toBe('step "Test" failed: exit 3')
     expect(after.comments.at(-1)?.body).toContain('2 tests failed')
@@ -437,7 +445,7 @@ describe('a playbook of steps', () => {
     expect(Date.now() - started).toBeLessThan(5000)
     expect(must(r).status).toBe('stopped')
     expect(await stepsOf(must(r).id)).toEqual([['Long', 'stopped']])
-    expect((await getCard(t.ctx.db, card.id)).status).toBe('todo')
+    expect((await dual(getCard(t.ctx.db, card.id))).status).toBe('todo')
   })
 
   test('kammacron stopping is not counted against the card, however often', async () => {
@@ -445,11 +453,11 @@ describe('a playbook of steps', () => {
     const card = await newCard()
     for (let time = 1; time <= 3; time++) {
       const scheduler = createScheduler(t.ctx.worker)
-      await scheduler.start()
+      await dual(scheduler.start())
       scheduler.runNow(projectId)
       await stepGoing()
-      await scheduler.stop()
-      const after = await getCard(t.ctx.db, card.id)
+      await dual(scheduler.stop())
+      const after = await dual(getCard(t.ctx.db, card.id))
       expect([after.status, after.stale_count, after.claimed_by_run]).toEqual(['todo', 0, null])
       expect(must(after.last_run)).toMatchObject({
         status: 'stopped',
@@ -473,7 +481,7 @@ describe('a playbook of steps', () => {
       ['Two', 'skipped'],
     ])
     expect(await Bun.file(join(repo, 'two')).exists()).toBe(false)
-    const after = await getCard(t.ctx.db, card.id)
+    const after = await dual(getCard(t.ctx.db, card.id))
     expect([after.status, after.stale_count]).toEqual(['todo', 1])
     expect(t.ctx.worker.handles.size).toBe(0)
   })
@@ -491,7 +499,7 @@ describe('a playbook of steps', () => {
       ['Deploy', 'skipped'],
     ])
     expect(await Bun.file(join(repo, 'deployed')).exists()).toBe(false)
-    const after = await getCard(t.ctx.db, card.id)
+    const after = await dual(getCard(t.ctx.db, card.id))
     expect([after.status, after.review_reason]).toEqual([
       'review',
       'kammacron stopped while it ran, before the rest of the playbook passed',
@@ -505,7 +513,7 @@ describe('a playbook of steps', () => {
       { kind: 'run', name: 'Deploy', command: "ssh app './deploy.sh'" },
     ]
     const rules = workerRules({
-      project: await getProject(t.ctx.db, projectId),
+      project: await dual(getProject(t.ctx.db, projectId)),
       cardId: 1,
       projectRules: null,
       attachmentsDir: null,
@@ -538,7 +546,7 @@ describe('several playbooks', () => {
     await newCard('nightly backup', ['playbook:backup'])
     const scheduler = createScheduler(t.ctx.worker)
     scheduler.runNow(projectId)
-    await scheduler.idle()
+    await dual(scheduler.idle())
     expect(await Bun.file(join(repo, 'backed-up')).exists()).toBe(true)
   })
 
@@ -546,7 +554,7 @@ describe('several playbooks', () => {
     const card = await newCard('x', ['playbook:nope'])
     const { run: r } = await run('done', card.id)
     expect(must(r).status).toBe('failed')
-    const after = await getCard(t.ctx.db, card.id)
+    const after = await dual(getCard(t.ctx.db, card.id))
     expect(after.status).toBe('review')
     expect(after.review_reason).toContain('no playbook "nope"')
   })
@@ -587,7 +595,7 @@ describe('a schedule that runs a playbook', () => {
     })
     const scheduler = createScheduler(t.ctx.worker)
     scheduler.runNow(projectId)
-    await scheduler.idle()
+    await dual(scheduler.idle())
     const opened = await t.ctx.db.select().from(cards).where(eq(cards.project_id, projectId))
     expect(opened).toHaveLength(1)
     expect(opened[0]?.tags).toEqual(['playbook:report'])
@@ -597,7 +605,7 @@ describe('a schedule that runs a playbook', () => {
     // due again while that card is still open: no new card
     await t.ctx.db.update(schedules).set({ next_run_at: new Date(0) })
     scheduler.runNow(projectId)
-    await scheduler.idle()
+    await dual(scheduler.idle())
     expect(await t.ctx.db.select().from(cards).where(eq(cards.project_id, projectId))).toHaveLength(
       1,
     )
@@ -633,12 +641,12 @@ describe('the scheduler', () => {
     await newCard('one')
     await newCard('two')
     scheduler.runNow(projectId)
-    await scheduler.idle()
+    await dual(scheduler.idle())
     const all = await t.ctx.db.select().from(cards).where(eq(cards.project_id, projectId))
     expect(all.map((c) => c.status)).toEqual(['done', 'done'])
     scheduler.runNow(projectId)
-    await scheduler.idle()
-    const project = await getProject(t.ctx.db, projectId)
+    await dual(scheduler.idle())
+    const project = await dual(getProject(t.ctx.db, projectId))
     expect(project.last_check_result).toBe('no cards')
     expect(must(project.next_run_at).getTime()).toBeGreaterThan(Date.now())
   })
@@ -652,13 +660,15 @@ describe('the scheduler', () => {
     const scheduler = createScheduler(t.ctx.worker)
     for (let i = 0; i < 2; i++) {
       scheduler.runNow(projectId)
-      await scheduler.idle()
+      await dual(scheduler.idle())
     }
-    const project = await getProject(t.ctx.db, projectId)
+    const project = await dual(getProject(t.ctx.db, projectId))
     expect(project.last_check_result).toBe(
       `skipped: the directory ${join(root, 'gone')} does not exist`,
     )
-    const skips = (await listAlerts(t.ctx.db)).filter((a) => a.message.includes('round skipped'))
+    const skips = (await dual(listAlerts(t.ctx.db))).filter((a) =>
+      a.message.includes('round skipped'),
+    )
     expect(skips).toHaveLength(1)
   })
 })
@@ -679,7 +689,7 @@ describe('when kammacron itself breaks', () => {
     expect(outcome.run?.status).toBe('failed')
     expect(outcome.run?.error_kind).toBe('crash')
     expect(outcome.run?.error).toContain('the run broke')
-    const after = await getCard(t.ctx.db, card.id)
+    const after = await dual(getCard(t.ctx.db, card.id))
     expect(after.status).toBe('todo')
     expect(after.stale_count).toBe(1)
     expect(t.ctx.worker.runTokens.size).toBe(0)
@@ -692,18 +702,20 @@ describe('when kammacron itself breaks', () => {
     const scheduler = createScheduler(t.ctx.worker)
     for (let i = 0; i < 3; i++) {
       scheduler.runNow(projectId)
-      await scheduler.idle()
+      await dual(scheduler.idle())
     }
-    const project = await getProject(t.ctx.db, projectId)
+    const project = await dual(getProject(t.ctx.db, projectId))
     expect(project.last_check_result).toStartWith('failed: ')
     expect(must(project.next_run_at).getTime()).toBeGreaterThan(Date.now())
-    const failures = (await listAlerts(t.ctx.db)).filter((a) => a.message.includes('round failed'))
+    const failures = (await dual(listAlerts(t.ctx.db))).filter((a) =>
+      a.message.includes('round failed'),
+    )
     expect(failures).toHaveLength(1)
     // a tick does not start it again before its time
-    await scheduler.tick()
-    await scheduler.idle()
+    await dual(scheduler.tick())
+    await dual(scheduler.idle())
     expect(
-      (await listAlerts(t.ctx.db)).filter((a) => a.message.includes('round failed')),
+      (await dual(listAlerts(t.ctx.db))).filter((a) => a.message.includes('round failed')),
     ).toHaveLength(1)
   })
 
@@ -719,15 +731,15 @@ describe('when kammacron itself breaks', () => {
       .where(eq(cards.id, card.id))
     await t.ctx.db.update(settings).set({ paused: true }).where(eq(settings.id, 1))
     const scheduler = createScheduler(t.ctx.worker)
-    await scheduler.start()
-    await scheduler.stop()
+    await dual(scheduler.start())
+    await dual(scheduler.stop())
     const [gone] = await t.ctx.db
       .select()
       .from(runs)
       .where(eq(runs.id, must(left).id))
     expect(gone?.status).toBe('stale')
     expect(gone?.error_kind).toBe('crash')
-    expect((await getCard(t.ctx.db, card.id)).status).toBe('todo')
+    expect((await dual(getCard(t.ctx.db, card.id))).status).toBe('todo')
   })
 
   test('on boot, a Claude window the last runs used up holds Claude until it resets', async () => {
@@ -744,8 +756,8 @@ describe('when kammacron itself breaks', () => {
     const resets = Date.now() + 2 * 60 * 60_000
     await t.ctx.db.update(settings).set(window(resets)).where(eq(settings.id, 1))
     const scheduler = createScheduler(t.ctx.worker)
-    await scheduler.start()
-    await scheduler.stop()
+    await dual(scheduler.start())
+    await dual(scheduler.stop())
     expect(t.ctx.worker.claude.hold).toEqual({
       until: resets,
       reason: 'Claude usage limit reached',
@@ -758,8 +770,8 @@ describe('when kammacron itself breaks', () => {
       .set(window(Date.now() - 60_000))
       .where(eq(settings.id, 1))
     const again = createScheduler(t.ctx.worker)
-    await again.start()
-    await again.stop()
+    await dual(again.start())
+    await dual(again.stop())
     expect(t.ctx.worker.claude.hold).toBeNull()
   })
 
@@ -781,14 +793,14 @@ describe('when kammacron itself breaks', () => {
     const scheduler = createScheduler(t.ctx.worker)
     const first = await stick()
     scheduler.runNow(projectId)
-    await scheduler.idle()
-    expect((await getCard(t.ctx.db, card.id)).status).toBe('todo')
+    await dual(scheduler.idle())
+    expect((await dual(getCard(t.ctx.db, card.id))).status).toBe('todo')
     const [swept] = await t.ctx.db.select().from(runs).where(eq(runs.id, first))
     expect(swept?.status).toBe('stale')
     await stick()
     scheduler.runNow(projectId)
-    await scheduler.idle()
-    const after = await getCard(t.ctx.db, card.id)
+    await dual(scheduler.idle())
+    const after = await dual(getCard(t.ctx.db, card.id))
     expect(after.status).toBe('review')
     expect(after.review_reason).toContain('stuck in doing twice')
   })
@@ -807,7 +819,7 @@ describe('a card in doing with no run', () => {
   const round = async () => {
     const scheduler = createScheduler(t.ctx.worker)
     scheduler.runNow(projectId)
-    await scheduler.idle()
+    await dual(scheduler.idle())
   }
   const alertsOf = async (id: number) =>
     (await t.ctx.db.select().from(alerts).where(eq(alerts.card_id, id))).map((a) => a.message)
@@ -818,7 +830,7 @@ describe('a card in doing with no run', () => {
     const id = await heldSince('taken by my own client', ['auto-pilot'])
     await round()
     await round()
-    const after = await getCard(t.ctx.db, id)
+    const after = await dual(getCard(t.ctx.db, id))
     expect([after.status, after.stale_count, after.claimed_by_run]).toEqual(['doing', 0, null])
     expect(await t.ctx.db.select().from(runs)).toHaveLength(0)
     const told = await alertsOf(id)
@@ -846,14 +858,14 @@ describe('a card in doing with no run', () => {
       .where(eq(cards.id, id))
     await round()
     expect(await alertsOf(id)).toHaveLength(2)
-    expect((await getCard(t.ctx.db, id)).status).toBe('doing')
+    expect((await dual(getCard(t.ctx.db, id))).status).toBe('doing')
   })
 
   test('a card marked as a person’s is left alone without a word', async () => {
     await mkdir(join(t.dataDir, 'logs'), { recursive: true })
     const id = await heldSince('mine', [], { human: true })
     await round()
-    expect((await getCard(t.ctx.db, id)).status).toBe('doing')
+    expect((await dual(getCard(t.ctx.db, id))).status).toBe('doing')
     expect(await alertsOf(id)).toHaveLength(0)
   })
 })
@@ -891,7 +903,7 @@ describe('a schedule that runs a command', () => {
     for (let round = 0; round < 2; round++) {
       await t.ctx.db.update(schedules).set({ next_run_at: null })
       scheduler.runNow(projectId)
-      await scheduler.idle()
+      await dual(scheduler.idle())
     }
     const open = await t.json<Card[]>('GET', '/api/cards')
     expect(open.map((c) => [c.title, c.tags, c.status])).toEqual([['health fails', [], 'todo']])
@@ -908,13 +920,13 @@ test('a retry claims only the requested card and leaves ineligible cards in revi
   await db.update(cards).set({ status: 'review' }).where(eq(cards.id, requested.id))
   await db.update(cards).set({ status: 'review', human: true }).where(eq(cards.id, blocked.id))
   const scheduler = createScheduler(t.ctx.worker)
-  await scheduler.retryCard(requested)
-  await scheduler.idle()
-  expect((await getCard(db, requested.id)).status).toBe('done')
-  expect((await getCard(db, other.id)).status).toBe('todo')
-  expect(await scheduler.retryCard(blocked).catch((e: unknown) => String(e))).toContain(
+  await dual(scheduler.retryCard(requested))
+  await dual(scheduler.idle())
+  expect((await dual(getCard(db, requested.id))).status).toBe('done')
+  expect((await dual(getCard(db, other.id))).status).toBe('todo')
+  expect(await dual(scheduler.retryCard(blocked)).catch((e: unknown) => String(e))).toContain(
     'unavailable',
   )
-  expect((await getCard(db, blocked.id)).status).toBe('review')
-  expect((await getCard(db, blocked.id)).comments).toHaveLength(0)
+  expect((await dual(getCard(db, blocked.id))).status).toBe('review')
+  expect((await dual(getCard(db, blocked.id))).comments).toHaveLength(0)
 })

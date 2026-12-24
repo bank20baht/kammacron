@@ -1,18 +1,158 @@
-import { Cause, Effect, Exit } from 'effect'
+import { randomUUID } from 'node:crypto'
 
-import { ServiceError } from '../services/errors'
+import { Cause, Context, Effect, Exit } from 'effect'
 
-const isServiceError = (error: unknown): error is ServiceError => error instanceof ServiceError
+import type { Executor, Tx } from '../db'
+import { DataError, DbError, Fault, FileError, NetError, ProcessError } from './errors'
 
-/** Keep a Promise-based operation (such as a Drizzle transaction) intact at the Effect boundary. */
-export const fromServicePromise = <A>(run: () => PromiseLike<A>): Effect.Effect<A, ServiceError> =>
-  Effect.tryPromise({ try: run, catch: (error) => error }).pipe(
-    Effect.catch((error) => (isServiceError(error) ? Effect.fail(error) : Effect.die(error))),
-  )
+/**
+ * Where kammacron meets what is not Effect, in both directions.
+ *
+ * Going in (`tryDb`, `transaction`, `tryFile`, `tryChild`, `tryNet`, `tryParse`, `tryCall`): a promise from
+ * the database, the disk, a child process, the network or a library becomes an Effect whose
+ * failure has a name (effect/errors.ts) and says what was being done. Nothing else in `src` turns
+ * a promise into an Effect, so no failure arrives without a name.
+ *
+ * Going out (`runService`, `orLog`, `explain`): Elysia, a timer and the CLI get a promise back,
+ * and a failure nobody handled is written once, with the names of the functions it passed.
+ */
 
-/** Elysia and Promise callers receive the original error, with the existing HTTP hook handling it. */
+/** One query. `op` is the function and what it does there: `cards.insert`, `runs.byId`. */
+export const tryDb = <A>(op: string, run: () => PromiseLike<A>): Effect.Effect<A, DbError> =>
+  Effect.tryPromise({ try: run, catch: (cause) => new DbError({ op, cause }) })
+
+/** What a transaction's callback throws to roll back: the failure of its body, whole. */
+class RolledBack extends Error {
+  constructor(readonly failure: Cause.Cause<unknown>) {
+    super('rolled back')
+  }
+}
+
+/**
+ * `body` in one transaction (a savepoint, when `db` is one already): committed when it succeeds,
+ * rolled back when it fails or is interrupted, and its failure comes out as it was.
+ */
+export const transaction = <A, E>(
+  db: Executor,
+  op: string,
+  body: (tx: Tx) => Effect.Effect<A, E>,
+): Effect.Effect<A, E | DbError> =>
+  Effect.gen(function* () {
+    // the fiber's context goes in with the body, so its failures keep the trace that led here
+    const context = yield* Effect.context()
+    const run = Effect.runPromiseExitWith(context)
+    return yield* Effect.tryPromise({
+      try: (signal): Promise<A> =>
+        db.transaction(async (tx) => {
+          const exit = await run(body(tx), { signal })
+          if (Exit.isSuccess(exit)) return exit.value
+          throw new RolledBack(exit.cause)
+        }),
+      catch: (thrown) => thrown,
+    }).pipe(
+      Effect.catch((thrown): Effect.Effect<never, E | DbError> =>
+        thrown instanceof RolledBack
+          ? Effect.failCause(thrown.failure as Cause.Cause<E>)
+          : Effect.fail(new DbError({ op, cause: thrown })),
+      ),
+    )
+  })
+
+/** One call on a file or a folder. `op` is the verb: `read`, `write`, `list`, `stat`, `remove`. */
+export const tryFile = <A>(
+  op: string,
+  path: string,
+  run: () => PromiseLike<A>,
+): Effect.Effect<A, FileError> =>
+  Effect.tryPromise({ try: run, catch: (cause) => new FileError({ op, path, cause }) })
+
+/** Starting a program and waiting for it. A non-zero exit is a result, not a failure of this. */
+export const tryChild = <A>(
+  command: string,
+  run: (signal: AbortSignal) => PromiseLike<A>,
+): Effect.Effect<A, ProcessError> =>
+  Effect.tryPromise({ try: run, catch: (cause) => new ProcessError({ command, cause }) })
+
+/** One request. An HTTP status is a result; no answer at all is the failure. */
+export const tryNet = <A>(
+  url: string,
+  run: (signal: AbortSignal) => PromiseLike<A>,
+): Effect.Effect<A, NetError> =>
+  Effect.tryPromise({ try: run, catch: (cause) => new NetError({ url, cause }) })
+
+/** Reading a value out of text (JSON, a number, a date) that may not hold one. */
+export const tryParse = <A>(what: string, read: () => A): Effect.Effect<A, DataError> =>
+  Effect.try({ try: read, catch: (cause) => new DataError({ what, cause }) })
+
+/** A library's promise that is none of the above. `what` is the doing: `verifying a token`. */
+export const tryCall = <A>(what: string, run: () => PromiseLike<A>): Effect.Effect<A, Fault> =>
+  Effect.tryPromise({ try: run, catch: (cause) => new Fault({ what, cause }) })
+
+/** The failure a thrown error came from, for the boundary that reports it. */
+const causes = new WeakMap<object, Cause.Cause<unknown>>()
+
+/** The whole failure behind an error `runService` threw; undefined for any other error. */
+export const causeOf = (thrown: unknown): Cause.Cause<unknown> | undefined =>
+  typeof thrown === 'object' && thrown !== null ? causes.get(thrown) : undefined
+
+/**
+ * An Effect as a promise, for Elysia, a timer, a test: the error it rejects with is the one that
+ * failed (a `ServiceError`, a `DbError`, what a bug threw), and `causeOf` gives its trace back.
+ */
 export const runService = async <A, E>(effect: Effect.Effect<A, E>): Promise<A> => {
   const exit = await Effect.runPromiseExit(effect)
   if (Exit.isSuccess(exit)) return exit.value
-  throw Cause.squash(exit.cause)
+  const thrown = Cause.squash(exit.cause)
+  if (typeof thrown === 'object' && thrown !== null) causes.set(thrown, exit.cause)
+  throw thrown
 }
+
+/** The named functions a failure passed, outermost first: `runner.runCard › shell.run`. */
+const pathOf = (cause: Cause.Cause<unknown>): string => {
+  const [reason] = cause.reasons
+  if (!reason) return ''
+  const names: string[] = []
+  let frame = Context.getOrUndefined(Cause.reasonAnnotations(reason), Cause.StackTrace)
+  while (frame) {
+    // each function is there twice: where it was called, and where it is written
+    if (!frame.name.endsWith(' (definition)')) names.unshift(frame.name)
+    frame = frame.parent
+  }
+  return names.join(' › ')
+}
+
+/**
+ * A failure as words: `message` for a person (what failed), `where` for whoever looks for it
+ * (the functions it passed), `trace` for the log (all of it, with files and lines).
+ */
+export const explain = (cause: Cause.Cause<unknown>) => {
+  const thrown = Cause.squash(cause)
+  return {
+    message: thrown instanceof Error ? thrown.message : String(thrown),
+    where: pathOf(cause),
+    trace: Cause.pretty(cause),
+  }
+}
+
+/**
+ * Writes a failure to stderr (the service's `logs/server.log`), whole and once, under a short
+ * `ref`: the same `ref` goes where a person sees the failure, so one search finds the other.
+ */
+export const logFailure = (what: string, cause: Cause.Cause<unknown>): string => {
+  const ref = randomUUID().slice(0, 8)
+  console.error(
+    `[${new Date().toISOString()}] kammacron: ${what} failed (ref ${ref})\n${Cause.pretty(cause)}`,
+  )
+  return ref
+}
+
+/** For work nobody waits for (a timer's tick): its failure is logged, and it ends without one. */
+export const orLog =
+  (what: string) =>
+  <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A | undefined> =>
+    Effect.catchCause(effect, (cause) =>
+      Effect.sync(() => {
+        logFailure(what, cause)
+        return undefined
+      }),
+    )

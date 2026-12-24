@@ -19,6 +19,7 @@ import { runAgentSchedule } from './agent'
 import { claimJob, JOB_RUNNING, runJob, skipJob, type Jobs } from './jobs'
 import { conflict } from '../services/errors'
 import { needsClaude, prepareCard, runCard } from './runner'
+import { dual } from '../effect/bridge'
 
 const RECONCILE_MS = 5 * 60_000
 const RETRY_MS = 30_000
@@ -89,17 +90,19 @@ export const createScheduler = (
       .where(and(eq(alerts.card_id, card.id), gt(alerts.created_at, card.updated_at)))
       .limit(1)
     if (told) return
-    await addAlert(env.db, {
-      level: 'warning',
-      project_id: card.project_id,
-      card_id: card.id,
-      message: `card #${String(card.id)} "${card.title}" has been in Doing for ${String(minutes)} minutes with no run and no edit; move it back to To do if nobody is on it`,
-    })
+    await dual(
+      addAlert(env.db, {
+        level: 'warning',
+        project_id: card.project_id,
+        card_id: card.id,
+        message: `card #${String(card.id)} "${card.title}" has been in Doing for ${String(minutes)} minutes with no run and no edit; move it back to To do if nobody is on it`,
+      }),
+    )
   }
 
   /** Cards in `doing` whose run is gone: back to todo, and to review the second time. */
   const sweepStale = async (projectId: number) => {
-    const settings = await getSettings(env.db)
+    const settings = await dual(getSettings(env.db))
     const cutoff = new Date(Date.now() - settings.stale_minutes * 60_000)
     const doing = await env.db
       .select()
@@ -123,11 +126,13 @@ export const createScheduler = (
         .set({ status: 'stale', ended_at: new Date() })
         .where(and(eq(runs.id, runId), eq(runs.status, 'running')))
       if (staleCount >= 2)
-        await moveCard(env.db, card.id, {
-          status: 'review',
-          reason: 'stuck in doing twice; a person should look',
-        })
-      else await moveCard(env.db, card.id, { status: 'todo' })
+        await dual(
+          moveCard(env.db, card.id, {
+            status: 'review',
+            reason: 'stuck in doing twice; a person should look',
+          }),
+        )
+      else await dual(moveCard(env.db, card.id, { status: 'todo' }))
     }
   }
 
@@ -144,8 +149,8 @@ export const createScheduler = (
    * next one that does without it.
    */
   const nextCard = async (project: Project) => {
-    const held = claudeHeld(env) ?? (await quotaHeld(env.db, 'claude'))
-    const pickable = await pickableCards(env.db, project.id, held ? 10_000 : 1)
+    const held = claudeHeld(env) ?? (await dual(quotaHeld(env.db, 'claude')))
+    const pickable = await dual(pickableCards(env.db, project.id, held ? 10_000 : 1))
     const card = held ? pickable.find((c) => !needsClaude(project, c)) : pickable[0]
     return { card, waiting: card === undefined && pickable.length > 0 ? held : null }
   }
@@ -157,12 +162,12 @@ export const createScheduler = (
   const runCards = async (project: Project) => {
     let done = 0
     for (; done < project.max_cards_per_run; done++) {
-      if (stopping || (await getSettings(env.db)).paused) break
-      const fresh = await getProject(env.db, project.id)
+      if (stopping || (await dual(getSettings(env.db))).paused) break
+      const fresh = await dual(getProject(env.db, project.id))
       if (!runnable(fresh)) break
       const { card, waiting } = await nextCard(fresh)
       if (!card) return { done, skipped: null, waiting }
-      const outcome = await runCard(env, fresh, card.id)
+      const outcome = await dual(runCard(env, fresh, card.id))
       // Stop put the card back in todo: going on would pick it up again at once
       if (outcome.errorKind === 'stopped') return { done: done + 1, skipped: null, waiting: null }
       if (outcome.skipped && outcome.skipped !== 'claimed by someone else')
@@ -187,8 +192,8 @@ export const createScheduler = (
 
   /** Only the schedules that are due; and the cards a playbook schedule just opened. */
   const scheduleRound = async (projectId: number) => {
-    const settings = await getSettings(env.db)
-    const project = await getProject(env.db, projectId)
+    const settings = await dual(getSettings(env.db))
+    const project = await dual(getProject(env.db, projectId))
     if (settings.paused || !schedulable(project)) return
     const opened = await runSchedules(project)
     if (opened && runnable(project)) await runCards(project)
@@ -196,8 +201,8 @@ export const createScheduler = (
 
   /** One round of a project: stale sweep, its due schedules, then up to max cards. */
   const round = async (projectId: number) => {
-    const settings = await getSettings(env.db)
-    const project = await getProject(env.db, projectId)
+    const settings = await dual(getSettings(env.db))
+    const project = await dual(getProject(env.db, projectId))
     if (settings.paused || !runnable(project)) return
     await sweepStale(project.id)
     await runSchedules(project)
@@ -205,11 +210,13 @@ export const createScheduler = (
     const result = checkResult(outcome.done, outcome.skipped, outcome.waiting)
     // said once, not every round it stays so
     if (outcome.skipped && result !== project.last_check_result)
-      await addAlert(env.db, {
-        level: 'warning',
-        project_id: project.id,
-        message: `${project.name}: round skipped: ${outcome.skipped}`,
-      })
+      await dual(
+        addAlert(env.db, {
+          level: 'warning',
+          project_id: project.id,
+          message: `${project.name}: round skipped: ${outcome.skipped}`,
+        }),
+      )
     await env.db
       .update(projects)
       .set({
@@ -249,15 +256,15 @@ export const createScheduler = (
     let opened = false
     if (due.length === 0) return opened
     for (const candidate of due) {
-      if (stopping || (await getSettings(env.db)).paused) return opened
-      const fresh = await getProject(env.db, project.id)
+      if (stopping || (await dual(getSettings(env.db))).paused) return opened
+      const fresh = await dual(getProject(env.db, project.id))
       if (!schedulable(fresh)) return opened
       const schedule = await dueSchedule(candidate.id, fresh)
       if (!schedule) continue
       const started = new Date()
-      if (await skipMissed(env.db, schedule, started)) continue
+      if (await dual(skipMissed(env.db, schedule, started))) continue
       if (schedule.create_card) {
-        await recurringCard(env.db, schedule.id, started)
+        await dual(recurringCard(env.db, schedule.id, started))
         continue
       }
       // the next time first: a run that takes long does not make the next tick start it again
@@ -278,7 +285,7 @@ export const createScheduler = (
   /** One schedule's time, by what it runs; what to write on its row after. */
   const runSchedule = async (project: Project, schedule: Schedule) => {
     if (schedule.agent) {
-      const outcome = await runAgentSchedule(env, project, schedule)
+      const outcome = await dual(runAgentSchedule(env, project, schedule))
       return {
         last_card_id: schedule.last_card_id,
         last_run_id: outcome.run?.id ?? schedule.last_run_id,
@@ -306,16 +313,18 @@ export const createScheduler = (
   const playbookCard = async (project: Project, schedule: Schedule) => {
     const open = await openCard(schedule.last_card_id)
     if (open) return open.id
-    const [created] = await createCards(env.db, [
-      {
-        project_id: project.id,
-        // local time, as the app shows it ('sv-SE' writes 2026-11-25 23:51)
-        title: `${schedule.name} (${new Date().toLocaleString('sv-SE').slice(0, 16)})`,
-        body: `Opened by the schedule "${schedule.name}": run the playbook "${schedule.playbook ?? ''}".`,
-        tags: [`${PLAYBOOK_TAG}${schedule.playbook ?? ''}`],
-        priority: 1,
-      },
-    ])
+    const [created] = await dual(
+      createCards(env.db, [
+        {
+          project_id: project.id,
+          // local time, as the app shows it ('sv-SE' writes 2026-11-25 23:51)
+          title: `${schedule.name} (${new Date().toLocaleString('sv-SE').slice(0, 16)})`,
+          body: `Opened by the schedule "${schedule.name}": run the playbook "${schedule.playbook ?? ''}".`,
+          tags: [`${PLAYBOOK_TAG}${schedule.playbook ?? ''}`],
+          priority: 1,
+        },
+      ]),
+    )
     return created?.id ?? null
   }
 
@@ -328,11 +337,13 @@ export const createScheduler = (
     const result = `failed: ${message}`
     const [project] = await env.db.select().from(projects).where(eq(projects.id, projectId))
     if (!full || project?.last_check_result !== result)
-      await addAlert(env.db, {
-        level: 'error',
-        project_id: project ? projectId : null,
-        message: `round failed: ${message}`,
-      })
+      await dual(
+        addAlert(env.db, {
+          level: 'error',
+          project_id: project ? projectId : null,
+          message: `round failed: ${message}`,
+        }),
+      )
     if (full && project)
       await env.db
         .update(projects)
@@ -353,7 +364,7 @@ export const createScheduler = (
   const pump = () => {
     if (pumping || queue.length === 0) return
     pumping = (async () => {
-      const settings = await getSettings(env.db)
+      const settings = await dual(getSettings(env.db))
       while (!stopping && queue.length > 0 && active.size < Math.max(1, settings.concurrency)) {
         const index = queue.findIndex((id) => !active.has(id))
         if (index < 0) return
@@ -420,7 +431,7 @@ export const createScheduler = (
   const scan = async () => {
     lastTick = new Date()
     const fallbackAt = lastTick.getTime() + RECONCILE_MS
-    const settings = await getSettings(env.db)
+    const settings = await dual(getSettings(env.db))
     if (settings.paused || stopping) return fallbackAt
 
     // If a round completes during these reads, its finally block requests a fresh scan. A
@@ -486,10 +497,10 @@ export const createScheduler = (
     schedule: Schedule,
   ) => {
     const started = new Date()
-    if (!(await claimJob(env, schedule, started))) return
+    if (!(await dual(claimJob(env, schedule, started)))) return
     byProject.set(project.id, (byProject.get(project.id) ?? 0) + 1)
     going.set(schedule.id, (going.get(schedule.id) ?? 0) + 1)
-    const job: Promise<void> = runJob(env, jobs, project, schedule, started, finished)
+    const job: Promise<void> = dual(runJob(env, jobs, project, schedule, started, finished))
       .catch(async (error: unknown) => {
         const message = (error instanceof Error ? error.message : String(error)).slice(0, 500)
         await env.db
@@ -497,11 +508,13 @@ export const createScheduler = (
           .set({ last_result: `failed: ${message}` })
           .where(and(eq(schedules.id, schedule.id), eq(schedules.last_result, JOB_RUNNING)))
           .catch(() => undefined)
-        await addAlert(env.db, {
-          level: 'error',
-          project_id: project.id,
-          message: `${schedule.name}: ${message}`,
-        }).catch(() => undefined)
+        await dual(
+          addAlert(env.db, {
+            level: 'error',
+            project_id: project.id,
+            message: `${schedule.name}: ${message}`,
+          }),
+        ).catch(() => undefined)
       })
       .finally(() => {
         const left = (going.get(schedule.id) ?? 1) - 1
@@ -528,7 +541,7 @@ export const createScheduler = (
     if (stopping) return
     const running = going.get(schedule.id) ?? 0
     if (running > 0 && schedule.overlap === 'queue') return
-    if (running > 0 && schedule.overlap === 'skip') await skipJob(env, schedule)
+    if (running > 0 && schedule.overlap === 'skip') await dual(skipJob(env, schedule))
     else if (jobsInFlight.size < MAX_JOBS && (byProject.get(project.id) ?? 0) < project.job_limit)
       await startJob(project, schedule)
   }
@@ -565,8 +578,8 @@ export const createScheduler = (
         nextWake = Math.min(nextWake, at)
         continue
       }
-      if ((await getSettings(env.db)).paused) break
-      if (await skipMissed(env.db, schedule, new Date())) continue
+      if ((await dual(getSettings(env.db))).paused) break
+      if (await dual(skipMissed(env.db, schedule, new Date()))) continue
       await dispatchJob(schedule, project)
     }
     return nextWake
@@ -599,12 +612,12 @@ export const createScheduler = (
   const housekeeping = async () => {
     const at = new Date()
     try {
-      await cleanUp(env.db, env.dataDir)
+      await dual(cleanUp(env.db, env.dataDir))
       housekept = { at, error: null }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       housekept = { at, error: message }
-      await addAlert(env.db, { level: 'warning', message }).catch(() => undefined)
+      await dual(addAlert(env.db, { level: 'warning', message })).catch(() => undefined)
     }
   }
   let housekeepingTimer: ReturnType<typeof setInterval> | undefined
@@ -628,7 +641,7 @@ export const createScheduler = (
       if (started) return
       stopping = false
       env.stopping = false
-      const until = resumeAt((await claudeLimits(env.db)).windows)
+      const until = resumeAt((await dual(claudeLimits(env.db))).windows)
       if (until !== null) env.claude.hold = { until, reason: 'Claude usage limit reached' }
       // a command that was going when the last process stopped: its time stays, as stale
       await env.db
@@ -639,13 +652,13 @@ export const createScheduler = (
         .update(schedules)
         .set({ last_result: 'stale' })
         .where(eq(schedules.last_result, JOB_RUNNING))
-      await markInterruptedRuns(env.db)
+      await dual(markInterruptedRuns(env.db))
       // Including agent runs with no direct card and crashes just after the run ended.
       const orphaned = await env.db
         .selectDistinct({ id: cards.claimed_by_run })
         .from(cards)
         .where(and(isNotNull(cards.claimed_by_run), eq(cards.status, 'doing')))
-      for (const { id } of orphaned) if (id !== null) await releaseRunClaims(env.db, id)
+      for (const { id } of orphaned) if (id !== null) await dual(releaseRunClaims(env.db, id))
       started = true
       unlisten = listenForChanges?.(wake)
       housekeepingTimer = setInterval(runHousekeeping, HOUSEKEEPING_MINUTES * 60_000)
@@ -680,12 +693,15 @@ export const createScheduler = (
       retryAfter.clear()
     },
     retryCard: async (card: typeof cards.$inferSelect) => {
-      const project = await getProject(env.db, card.project_id)
+      const project = await dual(getProject(env.db, card.project_id))
       if (!runnable(project))
         throw conflict('UNAVAILABLE', 'Enable the project worker and check its directory')
-      if (needsClaude(project, card) && (claudeHeld(env) ?? (await quotaHeld(env.db, 'claude'))))
+      if (
+        needsClaude(project, card) &&
+        (claudeHeld(env) ?? (await dual(quotaHeld(env.db, 'claude'))))
+      )
         throw conflict('HELD', 'Claude is on hold')
-      const settings = await getSettings(env.db)
+      const settings = await dual(getSettings(env.db))
       if (stopping || settings.paused) throw conflict('PAUSED', 'The worker is paused')
       if (
         active.has(project.id) ||
@@ -694,12 +710,12 @@ export const createScheduler = (
       )
         throw conflict('BUSY', 'The worker is busy, try again later')
       // Reserve capacity through the claim and the run. Only wait for the claim at the HTTP boundary.
-      const ready = prepareCard(env, project, card.id, true)
+      const ready = dual(prepareCard(env, project, card.id, true))
       scannedWhileBusy?.add(project.id)
       const job = ready
         .then(
           async (result) => {
-            if (result.start) await result.start().catch(loopError('retrying a card'))
+            if (result.start) await dual(result.start()).catch(loopError('retrying a card'))
           },
           () => undefined,
         )

@@ -21,6 +21,7 @@ import { classifyCodex, codexEventsOf } from '../src/worker/codex'
 import { exec } from '../src/worker/git'
 import { createScheduler } from '../src/worker/scheduler'
 import { must, testApp, type TestApp } from './helpers'
+import { dual } from '../src/effect/bridge'
 
 const FAKE_CODEX = join(import.meta.dir, 'fixtures', 'fake-codex.ts')
 const FAKE_CLAUDE = join(import.meta.dir, 'fixtures', 'fake-claude.ts')
@@ -83,7 +84,7 @@ describe('Claude Code agents and the models on offer', () => {
       join(home, 'claude', 'settings.json'),
       JSON.stringify({ enabledPlugins: { 'tidy@market': true, 'off@market': false } }),
     )
-    const agents = await claudeAgents(project)
+    const agents = await dual(claudeAgents(project))
     expect(agents.map((a) => `${a.source}:${a.name}`)).toEqual([
       'project:rev', // the project's wins over the person's of the same name
       'user:mine',
@@ -97,7 +98,7 @@ describe('Claude Code agents and the models on offer', () => {
     // a folder named like an agent file, and a link whose target is gone
     await mkdir(join(agents, 'notes.md'))
     await symlink(join(project, 'moved-away.md'), join(agents, 'gone.md'))
-    expect((await claudeAgents(project)).map((a) => a.name)).toEqual(['rev'])
+    expect((await dual(claudeAgents(project))).map((a) => a.name)).toEqual(['rev'])
   })
 
   test("Codex's usage windows on the first of January: December's are still read", async () => {
@@ -119,13 +120,13 @@ describe('Claude Code agents and the models on offer', () => {
     )
     // the year's first session has begun and said nothing of the limits yet
     await Bun.write(join(sessions, '2027', '01', '01', 'rollout-first.jsonl'), '{"type":"other"}\n')
-    const limits = await codexLimits()
+    const limits = await dual(codexLimits())
     expect(limits.as_of).toBe('2026-12-31T23:50:00.000Z')
     expect(limits.windows.map((w) => [w.key, w.used])).toEqual([['primary', 0.4]])
   })
 
   test("Codex's usage windows from its newest session file; none without one", async () => {
-    expect((await codexLimits()).windows).toEqual([])
+    expect((await dual(codexLimits())).windows).toEqual([])
     const day = join(home, 'codex', 'sessions', '2026', '11', '26')
     const line = (used: number) =>
       JSON.stringify({
@@ -141,7 +142,7 @@ describe('Claude Code agents and the models on offer', () => {
         },
       })
     await Bun.write(join(day, 'rollout-a.jsonl'), `${line(10)}\n{"type":"other"}\n${line(20)}\n`)
-    expect(await codexLimits()).toEqual({
+    expect(await dual(codexLimits())).toEqual({
       windows: [
         { key: 'primary', minutes: 10080, used: 0.2, resets_at: '2026-11-30T05:26:39.000Z' },
       ],
@@ -168,7 +169,7 @@ describe('Claude Code agents and the models on offer', () => {
   })
 
   test("Codex's models from its cache, hidden ones left out; none without one", async () => {
-    expect(await codexModels()).toEqual([])
+    expect(await dual(codexModels())).toEqual([])
     await Bun.write(
       join(home, 'codex', 'models_cache.json'),
       JSON.stringify({
@@ -179,7 +180,7 @@ describe('Claude Code agents and the models on offer', () => {
         ],
       }),
     )
-    expect((await codexModels()).map((m) => m.id)).toEqual(['a', 'b'])
+    expect((await dual(codexModels())).map((m) => m.id)).toEqual(['a', 'b'])
   })
 })
 
@@ -494,8 +495,8 @@ describe('agent schedules', () => {
     process.env['FAKE_SCENARIO'] = scenario
     await t.ctx.db.update(schedules).set({ next_run_at: new Date(Date.now() - 1000) })
     const scheduler = createScheduler(t.ctx.worker)
-    await scheduler.tick()
-    await scheduler.idle()
+    await dual(scheduler.tick())
+    await dual(scheduler.idle())
   }
 
   test('Codex takes an auto-pilot card through MCP and writes the result on it', async () => {
@@ -504,12 +505,12 @@ describe('agent schedules', () => {
     const s = await schedule({})
     await fire('take')
 
-    const done = await getCard(t.ctx.db, mine.id)
+    const done = await dual(getCard(t.ctx.db, mine.id))
     expect(done.status).toBe('done')
     expect(done.comments.map((c) => [c.author, c.body])).toEqual([
       ['claude-worker', `codex did #${String(mine.id)}`],
     ])
-    const [run] = await listRuns(t.ctx.db, { project_id: projectId })
+    const [run] = await dual(listRuns(t.ctx.db, { project_id: projectId }))
     expect(run).toMatchObject({
       agent: 'codex',
       card_id: null,
@@ -519,7 +520,7 @@ describe('agent schedules', () => {
       session_id: 'fake-thread',
       summary: `took #${String(mine.id)}`,
     })
-    const full = await getRunWithEvents(t.ctx.db, must(run).id)
+    const full = await dual(getRunWithEvents(t.ctx.db, must(run).id))
     expect(full.steps.map((step) => [step.kind, step.status])).toEqual([['codex', 'succeeded']])
     expect(full.events.some((e) => e.summary === 'mcp__kammacron__move_card')).toBe(true)
 
@@ -536,7 +537,7 @@ describe('agent schedules', () => {
     await card('fix the typo', ['auto-pilot'])
     await schedule({ use_board: false, prompt: 'Update the changelog.' })
     await fire('echo')
-    const [run] = await listRuns(t.ctx.db, { project_id: projectId })
+    const [run] = await dual(listRuns(t.ctx.db, { project_id: projectId }))
     expect(run?.summary).toContain('Update the changelog.')
     expect(run?.summary).not.toContain('fix the typo')
   })
@@ -545,7 +546,7 @@ describe('agent schedules', () => {
     await card('fix the typo', ['auto-pilot'])
     await schedule({})
     await fire('echo')
-    const [run] = await listRuns(t.ctx.db, { project_id: projectId })
+    const [run] = await dual(listRuns(t.ctx.db, { project_id: projectId }))
     expect(run?.summary).toContain('fix the typo')
   })
 
@@ -558,8 +559,8 @@ describe('agent schedules', () => {
     process.env['FAKE_CARD'] = String(theirs.id)
     await schedule({})
     await fire('other-card')
-    expect((await getCard(t.ctx.db, theirs.id)).comments).toEqual([])
-    const [run] = await listRuns(t.ctx.db, { project_id: projectId })
+    expect((await dual(getCard(t.ctx.db, theirs.id))).comments).toEqual([])
+    const [run] = await dual(listRuns(t.ctx.db, { project_id: projectId }))
     expect(run?.summary).toContain('NOT_YOUR_CARD')
   })
 
@@ -571,14 +572,17 @@ describe('agent schedules', () => {
       await t.json('PATCH', '/api/settings', { paused: true })
     }
     await fire('take-crash')
-    expect(await listRuns(t.ctx.db, { project_id: projectId })).toHaveLength(1)
-    expect(await getCard(t.ctx.db, mine.id)).toMatchObject({ status: 'todo', claimed_by_run: null })
+    expect(await dual(listRuns(t.ctx.db, { project_id: projectId }))).toHaveLength(1)
+    expect(await dual(getCard(t.ctx.db, mine.id))).toMatchObject({
+      status: 'todo',
+      claimed_by_run: null,
+    })
   })
 
   test('a failed run is recorded as failed, with what Codex said', async () => {
     await schedule({})
     await fire('fail')
-    const [run] = await listRuns(t.ctx.db, { project_id: projectId })
+    const [run] = await dual(listRuns(t.ctx.db, { project_id: projectId }))
     expect(run).toMatchObject({ status: 'failed', error_kind: 'crash' })
     expect(run?.error).toContain('stream disconnected')
   })
@@ -610,7 +614,7 @@ describe('agent schedules', () => {
       })
       const s = await schedule({})
       await fire('take')
-      expect(await listRuns(t.ctx.db, { project_id: projectId })).toEqual([])
+      expect(await dual(listRuns(t.ctx.db, { project_id: projectId }))).toEqual([])
       const [row] = await t.ctx.db.select().from(schedules).where(eq(schedules.id, s.id))
       expect(row?.last_result).toBe('waits: codex weekly pace: 60% used, 20% allowed so far')
     } finally {
@@ -622,7 +626,7 @@ describe('agent schedules', () => {
   test('at its usage limit Codex is held for an hour, and its next time waits', async () => {
     const s = await schedule({})
     await fire('limit')
-    const [run] = await listRuns(t.ctx.db, { project_id: projectId })
+    const [run] = await dual(listRuns(t.ctx.db, { project_id: projectId }))
     expect(run).toMatchObject({ agent: 'codex', status: 'failed', error_kind: 'rate_limit' })
     const hold = must(t.ctx.worker.codex.hold)
     expect(hold.reason).toBe('Codex usage limit reached')
@@ -631,7 +635,7 @@ describe('agent schedules', () => {
     expect(limits.codex_hold?.reason).toBe('Codex usage limit reached')
 
     await fire('take')
-    expect(await listRuns(t.ctx.db, { project_id: projectId })).toHaveLength(1)
+    expect(await dual(listRuns(t.ctx.db, { project_id: projectId }))).toHaveLength(1)
     const [row] = await t.ctx.db.select().from(schedules).where(eq(schedules.id, s.id))
     expect(row?.last_result).toBe('waits: Codex usage limit reached')
   })
@@ -653,19 +657,19 @@ describe('agent schedules', () => {
     )
     const s = await schedule({})
     await fire('take')
-    expect(await listRuns(t.ctx.db, { project_id: projectId })).toEqual([])
+    expect(await dual(listRuns(t.ctx.db, { project_id: projectId }))).toEqual([])
     const [row] = await t.ctx.db.select().from(schedules).where(eq(schedules.id, s.id))
     const when = new Date(resets * 1000).toLocaleString('sv-SE').slice(0, 16)
     expect(row?.last_result).toBe(`waits: codex usage limit reached, until ${when}`)
   })
 
   test('a card the run held at its limit goes back to todo with where it stopped', async () => {
-    await exec(['git', 'init', '-q'], { cwd: dir })
+    await dual(exec(['git', 'init', '-q'], { cwd: dir }))
     const mine = await card('fix the typo', ['auto-pilot'])
     await schedule({})
     await fire('take-limit')
 
-    const back = await getCard(t.ctx.db, mine.id)
+    const back = await dual(getCard(t.ctx.db, mine.id))
     expect(back.status).toBe('todo')
     expect(back.stale_count).toBe(0) // the agent's limit is not the card's fault
     const [note] = back.comments
@@ -684,7 +688,7 @@ describe('agent schedules', () => {
     const s = await schedule({ agent: 'claude', fallback_agent: 'codex', model: 'opus' })
     await fire('echo')
 
-    const [run] = await listRuns(t.ctx.db, { project_id: projectId })
+    const [run] = await dual(listRuns(t.ctx.db, { project_id: projectId }))
     expect(run).toMatchObject({ agent: 'codex', status: 'succeeded' })
     expect(run?.summary).toContain('## Taking over')
     expect(run?.summary).toContain("This job is claude's")
@@ -702,7 +706,7 @@ describe('agent schedules', () => {
     const alone = await schedule({ agent: 'claude' })
     const paired = await schedule({ name: 'paired', agent: 'claude', fallback_agent: 'codex' })
     await fire('echo')
-    expect(await listRuns(t.ctx.db, { project_id: projectId })).toEqual([])
+    expect(await dual(listRuns(t.ctx.db, { project_id: projectId }))).toEqual([])
     const results = await t.ctx.db.select().from(schedules)
     const result = (id: number) => results.find((r) => r.id === id)?.last_result
     expect(result(alone.id)).toBe('waits: Claude is not signed in')
@@ -716,7 +720,7 @@ describe('agent schedules', () => {
     process.env['FAKE_CODEX_SCENARIO'] = 'take-limit'
     await fire('silent')
 
-    const runs = await listRuns(t.ctx.db, { project_id: projectId })
+    const runs = await dual(listRuns(t.ctx.db, { project_id: projectId }))
     const codexRun = must(runs.find((r) => r.agent === 'codex'))
     const claudeRun = must(runs.find((r) => r.agent === 'claude'))
     expect(codexRun).toMatchObject({ status: 'failed', error_kind: 'rate_limit' })
@@ -724,7 +728,7 @@ describe('agent schedules', () => {
     const [row] = await t.ctx.db.select().from(schedules).where(eq(schedules.id, s.id))
     expect(row?.last_result).toBe(`claude for codex: run ${String(claudeRun.id)} succeeded`)
     expect(row?.last_run_id).toBe(claudeRun.id)
-    const back = await getCard(t.ctx.db, mine.id)
+    const back = await dual(getCard(t.ctx.db, mine.id))
     expect(back.comments[0]?.body).toContain('**Handover:** Codex stopped')
   })
 
@@ -773,12 +777,12 @@ describe('agent schedules', () => {
     await codexWindow(70, 30)
     await fire('take')
     expect(await result()).toBe("waits: codex's 5-hour window: 30% left, less than 50%")
-    expect(await listRuns(t.ctx.db, { project_id: projectId })).toEqual([])
+    expect(await dual(listRuns(t.ctx.db, { project_id: projectId }))).toEqual([])
 
     // close to the reset with half or more unspent: it runs
     await codexWindow(40, 30)
     await fire('take')
-    expect((await getCard(t.ctx.db, mine.id)).status).toBe('done')
+    expect((await dual(getCard(t.ctx.db, mine.id))).status).toBe('done')
     expect(await result()).toMatch(/^run \d+ succeeded$/)
   })
 
@@ -849,7 +853,7 @@ describe('agent schedules', () => {
     expect((await post({ claude_agent: 'rev' })).status).toBe(200)
 
     await fire('args')
-    const [run] = await listRuns(t.ctx.db, { project_id: projectId })
+    const [run] = await dual(listRuns(t.ctx.db, { project_id: projectId }))
     const said = JSON.parse(must(run).summary ?? '{}') as {
       agent: string
       agents: Record<string, { prompt: string; tools: string[]; model: string }>
@@ -873,7 +877,7 @@ describe('agent schedules', () => {
     // the agent's file gone: the run fails and says why
     await rm(join(dir, '.claude'), { recursive: true })
     await fire('args')
-    const [failed] = await listRuns(t.ctx.db, { project_id: projectId })
+    const [failed] = await dual(listRuns(t.ctx.db, { project_id: projectId }))
     expect(must(failed).status).toBe('failed')
     expect(must(failed).error).toContain('no Claude Code agent "rev"')
   })

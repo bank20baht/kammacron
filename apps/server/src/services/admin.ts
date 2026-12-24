@@ -9,13 +9,14 @@ import { runs } from '../db/schema'
 import { childEnv } from '../worker/env'
 import { exec } from '../worker/git'
 import { getSettings } from './settings'
+import { dual } from '../effect/bridge'
 
 /** Where a tool is on the worker's PATH, and its version line. */
 const locate = async (name: string, env: Record<string, string>) => {
-  const where = await exec(['sh', '-c', `command -v ${name}`], { cwd: homedir(), env })
+  const where = await dual(exec(['sh', '-c', `command -v ${name}`], { cwd: homedir(), env }))
   if (where.code !== 0) return { name, path: null, version: null }
   const path = where.stdout.trim()
-  const version = await exec([path, '--version'], { cwd: homedir(), env, timeoutMs: 10_000 })
+  const version = await dual(exec([path, '--version'], { cwd: homedir(), env, timeoutMs: 10_000 }))
   return { name, path, version: (version.stdout || version.stderr).trim().split('\n')[0] ?? null }
 }
 
@@ -24,8 +25,8 @@ type SystemContext = Pick<AppContext, 'db' | 'scheduler' | 'worker'>
 export const adminService = {
   system: (ctx: SystemContext) =>
     Effect.gen(function* () {
-      const env = yield* Effect.promise(() => childEnv(ctx.worker))
-      const settings = yield* Effect.promise(() => getSettings(ctx.db))
+      const env = yield* Effect.promise(() => dual(childEnv(ctx.worker)))
+      const settings = yield* Effect.promise(() => dual(getSettings(ctx.db)))
       const tools = yield* Effect.promise(() =>
         Promise.all(['claude', 'codex', 'git', 'bun'].map((name) => locate(name, env))),
       )

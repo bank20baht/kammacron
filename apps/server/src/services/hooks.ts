@@ -7,6 +7,7 @@ import { sameSecret } from '../secrets'
 import { createCards, moveCard } from './cards'
 import { conflict, invalid, notFound } from './errors'
 import { getProject } from './projects'
+import { dual } from '../effect/bridge'
 
 type Provider = (typeof HOOK_TYPES)[number]
 const secret = (ctx: AppContext, id: number, generation: string) =>
@@ -15,7 +16,7 @@ const secret = (ctx: AppContext, id: number, generation: string) =>
     .digest('base64url')
 
 export const configureHook = async (ctx: AppContext, id: number, provider: Provider | null) => {
-  await getProject(ctx.db, id)
+  await dual(getProject(ctx.db, id))
   if (!provider) {
     await ctx.db.delete(webhooks).where(eq(webhooks.project_id, id))
     return { enabled: false as const }
@@ -108,7 +109,7 @@ const complete = async (db: Executor, id: number, url: string) => {
     card.status === 'done'
   )
     return { ignored: true }
-  await moveCard(db, card.id, { status: 'done' })
+  await dual(moveCard(db, card.id, { status: 'done' }))
   await db
     .delete(hookLinks)
     .where(and(eq(hookLinks.project_id, id), eq(hookLinks.external_key, link.external_key)))
@@ -124,9 +125,9 @@ const deliver = async (db: Executor, id: number, event: Event) => {
     .from(hookLinks)
     .where(and(eq(hookLinks.project_id, id), eq(hookLinks.external_key, event.key)))
   if (prior) return { card_id: prior.card_id, duplicate: true }
-  const [card] = await createCards(db, [
-    { project_id: id, title: event.title, body: event.body, human: true },
-  ])
+  const [card] = await dual(
+    createCards(db, [{ project_id: id, title: event.title, body: event.body, human: true }]),
+  )
   if (!card) throw conflict('NO_CARD', 'No card created')
   await db.insert(hookLinks).values({ project_id: id, external_key: event.key, card_id: card.id })
   return { card_id: card.id }

@@ -6,6 +6,7 @@ import { dirname } from 'node:path'
 
 import { authGuard, isOwner, runScopeOf } from './auth'
 import type { AppContext } from './context'
+import { causeOf, explain, logFailure } from './effect/run'
 import { OAUTH_SCOPE } from './oauth'
 import { sameSecret } from './secrets'
 import { hookRoutes } from './routes/hooks'
@@ -70,13 +71,27 @@ export const buildApp = (ctx: AppContext) => {
     .use(livePlugin(ctx.live))
     // global, and by `instanceof`: the route modules are plugins, where neither a local hook nor
     // a code registered with `.error()` on this instance would reach
-    .onError({ as: 'global' }, ({ error }) => {
-      if (!(error instanceof ServiceError)) return undefined
-      // `instanceof` leaves the class's `Code` as `any`
-      const refusal = error as ServiceError
+    .onError({ as: 'global' }, ({ error, request }) => {
+      if (error instanceof ServiceError) {
+        // `instanceof` leaves the class's `Code` as `any`
+        const refusal = error as ServiceError
+        return Response.json(
+          { code: refusal.code, message: refusal.message },
+          { status: refusal.httpStatus },
+        )
+      }
+      // a failure of kammacron's own (the database, the disk, a bug), not a refusal: the whole of
+      // it goes to the log under a ref, and the answer carries the ref. Elysia's own errors
+      // (a body that does not fit, no such route) never passed `runService`, and stay Elysia's.
+      const cause = causeOf(error)
+      if (!cause) return undefined
+      const ref = logFailure(`${request.method} ${new URL(request.url).pathname}`, cause)
       return Response.json(
-        { code: refusal.code, message: refusal.message },
-        { status: refusal.httpStatus },
+        {
+          code: 'INTERNAL',
+          message: `${explain(cause).message.slice(0, 300)} (ref ${ref}: the trace is in the server log)`,
+        },
+        { status: 500 },
       )
     })
     .use(ctx.oauth?.plugin ?? new Elysia({ name: 'kammacron-no-oauth' }))

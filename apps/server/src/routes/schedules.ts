@@ -7,6 +7,7 @@ import { syncConfig } from '../services/config'
 import { runService } from '../effect/run'
 import { scheduleService } from '../services/schedules'
 import { idParams, whole } from './params'
+import { dual } from '../effect/bridge'
 
 const Id = idParams()
 
@@ -16,7 +17,7 @@ export const scheduleRoutes = (ctx: AppContext) =>
     .use(liveMacro(ctx.live))
     .post(
       '/projects/:id/config',
-      ({ params, body }) => syncConfig(ctx.db, Number(params.id), body.config, body.apply),
+      ({ params, body }) => dual(syncConfig(ctx.db, Number(params.id), body.config, body.apply)),
       {
         params: Id,
         body: t.Object({ config: t.Unknown(), apply: t.Boolean() }),

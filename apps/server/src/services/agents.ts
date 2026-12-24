@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { readJson, record } from './agent-files'
+import { dual } from '../effect/bridge'
 
 /**
  * What a project's cron job may run: which agent CLIs this machine has, the Claude Code agents
@@ -96,7 +97,7 @@ const agentsIn = async (dir: string, source: ClaudeAgent['source'], prefix = '')
 
 /** The plugin keys (`name@marketplace`) a settings file turns on. */
 const enabledIn = async (path: string) =>
-  Object.entries(record(record(await readJson(path))['enabledPlugins']))
+  Object.entries(record(record(await dual(readJson(path)))['enabledPlugins']))
     .filter(([, on]) => on === true)
     .map(([key]) => key)
 
@@ -111,7 +112,7 @@ const pluginAgents = async (projectDir: string | null) => {
       ]
     : []
   const installed = record(
-    record(await readJson(join(home, 'plugins', 'installed_plugins.json')))['plugins'],
+    record(await dual(readJson(join(home, 'plugins', 'installed_plugins.json'))))['plugins'],
   )
   const found: ClaudeAgent[] = []
   for (const key of new Set([...userOn, ...projectOn])) {
@@ -146,7 +147,7 @@ export const claudeAgents = async (projectDir: string | null): Promise<ClaudeAge
  * in its own order; none when Codex never ran here or the cache reads otherwise.
  */
 export const codexModels = async (): Promise<AgentModel[]> => {
-  const models = record(await readJson(join(codexHome(), 'models_cache.json')))['models']
+  const models = record(await dual(readJson(join(codexHome(), 'models_cache.json'))))['models']
   if (!Array.isArray(models)) return []
   return models
     .map(record)

@@ -4,7 +4,7 @@ import { Elysia, t } from 'elysia'
 
 import type { AppContext } from '../context'
 import { runService } from '../effect/run'
-import { alertService } from '../services/alerts'
+import { listAlerts, markAlertsRead } from '../services/alerts'
 import { calendarService } from '../services/calendar'
 import { statusService } from '../services/status'
 
@@ -30,14 +30,14 @@ export const statusRoutes = (ctx: AppContext) =>
     })
     .get(
       '/alerts',
-      ({ query }) => runService(alertService.list(ctx.db, { unread: query.unread ?? false })),
+      ({ query }) => runService(listAlerts(ctx.db, { unread: query.unread ?? false })),
       {
         query: t.Object({ unread: t.Optional(t.BooleanString()) }),
         live: liveRoute(ctx.live, { topics: () => ['alerts'], key: 'id' }),
         detail: { operationId: 'list_alerts', summary: 'What the program wants you to see' },
       },
     )
-    .post('/alerts/read', ({ body }) => runService(alertService.markRead(ctx.db, body.ids)), {
+    .post('/alerts/read', ({ body }) => runService(markAlertsRead(ctx.db, body.ids)), {
       body: t.Object({ ids: t.Array(t.Integer()) }),
       detail: { operationId: 'read_alerts', summary: 'Mark alerts read' },
     })

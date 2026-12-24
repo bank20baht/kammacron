@@ -1,9 +1,15 @@
 import { isToolCall } from '@20baht/elysia-openapi-mcp'
+import { Effect } from 'effect'
 import { Elysia, t } from 'elysia'
 
 import type { AppContext } from '../context'
-import { runService } from '../effect/run'
-import { attachmentPath, attachmentService, MAX_ATTACHMENT_BYTES } from '../services/attachments'
+import { runService, tryCall, tryFile } from '../effect/run'
+import {
+  attachmentPath,
+  getAttachment,
+  MAX_ATTACHMENT_BYTES,
+  storeAttachment,
+} from '../services/attachments'
 
 const view = (row: { id: string; filename: string; mime: string; size: number }) => ({
   id: row.id,
@@ -19,15 +25,18 @@ export const fileApiRoutes = (ctx: AppContext) =>
   new Elysia()
     .post(
       '/files',
-      async ({ body }) =>
-        view(
-          await runService(
-            attachmentService.store(ctx.db, ctx.filesDir, {
-              bytes: new Uint8Array(await body.file.arrayBuffer()),
-              filename: body.file.name,
-              uploaded_by: 'user',
-            }),
-          ),
+      ({ body }) =>
+        runService(
+          Effect.gen(function* () {
+            const bytes = yield* tryCall('reading the uploaded file', () => body.file.arrayBuffer())
+            return view(
+              yield* storeAttachment(ctx.db, ctx.filesDir, {
+                bytes: new Uint8Array(bytes),
+                filename: body.file.name,
+                uploaded_by: 'user',
+              }),
+            )
+          }),
         ),
       {
         body: t.Object({ file: t.File({ maxSize: MAX_ATTACHMENT_BYTES }) }),
@@ -39,16 +48,14 @@ export const fileApiRoutes = (ctx: AppContext) =>
     )
     .post(
       '/files/base64',
-      async ({ body, request }) => {
+      ({ body, request }) => {
         const bytes = Buffer.from(body.data, 'base64')
-        return view(
-          await runService(
-            attachmentService.store(ctx.db, ctx.filesDir, {
-              bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-              filename: body.filename,
-              uploaded_by: isToolCall(request) ? 'mcp' : 'user',
-            }),
-          ),
+        return runService(
+          storeAttachment(ctx.db, ctx.filesDir, {
+            bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+            filename: body.filename,
+            uploaded_by: isToolCall(request) ? 'mcp' : 'user',
+          }).pipe(Effect.map(view)),
         )
       },
       {
@@ -72,20 +79,24 @@ export const fileApiRoutes = (ctx: AppContext) =>
 export const fileRoutes = (ctx: AppContext) =>
   new Elysia().get(
     '/files/:id',
-    async ({ params }) => {
-      const row = await runService(attachmentService.get(ctx.db, params.id))
-      const file = Bun.file(attachmentPath(ctx.filesDir, row))
-      if (!(await file.exists()))
-        return Response.json({ code: 'NOT_FOUND', message: 'file is gone' }, { status: 404 })
-      return new Response(file, {
-        headers: {
-          'content-type': row.mime, // the type we found in its bytes, never one the uploader sent
-          'x-content-type-options': 'nosniff',
-          'content-security-policy': "sandbox; default-src 'none'",
-          'cache-control': 'private, max-age=31536000, immutable',
-          'content-disposition': `inline; filename="${encodeURIComponent(row.filename)}"`,
-        },
-      })
-    },
+    ({ params }) =>
+      runService(
+        Effect.gen(function* () {
+          const row = yield* getAttachment(ctx.db, params.id)
+          const path = attachmentPath(ctx.filesDir, row)
+          const file = Bun.file(path)
+          if (!(yield* tryFile('stat', path, () => file.exists())))
+            return Response.json({ code: 'NOT_FOUND', message: 'file is gone' }, { status: 404 })
+          return new Response(file, {
+            headers: {
+              'content-type': row.mime, // the type we found in its bytes, never one the uploader sent
+              'x-content-type-options': 'nosniff',
+              'content-security-policy': "sandbox; default-src 'none'",
+              'cache-control': 'private, max-age=31536000, immutable',
+              'content-disposition': `inline; filename="${encodeURIComponent(row.filename)}"`,
+            },
+          })
+        }),
+      ),
     { params: t.Object({ id: t.String() }), detail: { hide: true } },
   )

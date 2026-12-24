@@ -7,6 +7,7 @@ import { runService } from '../effect/run'
 import { projectService } from '../services/projects'
 import { childEnv } from '../worker/env'
 import { idParams, oneOf } from './params'
+import { dual } from '../effect/bridge'
 
 const Id = idParams()
 
@@ -128,7 +129,9 @@ export const projectRoutes = (ctx: AppContext) => {
       .get(
         '/projects/:id/git',
         ({ params }) =>
-          runService(projectService.git(ctx.db, Number(params.id), () => childEnv(ctx.worker))),
+          runService(
+            projectService.git(ctx.db, Number(params.id), () => dual(childEnv(ctx.worker))),
+          ),
         {
           params: Id,
           detail: {

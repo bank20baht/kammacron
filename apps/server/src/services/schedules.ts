@@ -11,6 +11,7 @@ import { conflict, invalid, notFound } from './errors'
 import { projectService, type Project } from './projects'
 import { getSettings } from './settings'
 import { removeSchedule } from './retention'
+import { dual } from '../effect/bridge'
 
 type NewSchedule = Omit<typeof schedules.$inferInsert, 'project_id'>
 
@@ -81,7 +82,7 @@ export const checkSchedule = (project: Project, s: ScheduleShape) =>
     if (s.claude_agent) {
       if (s.agent !== 'claude')
         return yield* invalid('BAD_SCHEDULE', 'only a Claude cron job runs as a Claude Code agent')
-      const agents = yield* Effect.promise(() => claudeAgents(project.repo_path))
+      const agents = yield* Effect.promise(() => dual(claudeAgents(project.repo_path)))
       if (!agents.some((a) => a.name === s.claude_agent))
         return yield* invalid(
           'BAD_SCHEDULE',
@@ -140,13 +141,13 @@ export const scheduleService = {
   agents: (ctx: Pick<AppContext, 'db' | 'worker'>, id: number) =>
     Effect.gen(function* () {
       const project = yield* projectService.get(ctx.db, id)
-      const path = (yield* Effect.promise(() => childEnv(ctx.worker)))['PATH'] ?? ''
+      const path = (yield* Effect.promise(() => dual(childEnv(ctx.worker))))['PATH'] ?? ''
       const claude = hasCli(ctx.worker.claudeBin, path)
       const codex = hasCli(ctx.worker.codexBin, path)
       return {
         claude: claude
           ? {
-              agents: (yield* Effect.promise(() => claudeAgents(project.repo_path))).map(
+              agents: (yield* Effect.promise(() => dual(claudeAgents(project.repo_path)))).map(
                 ({ name, description, source, model, tools }) => ({
                   name,
                   description,
@@ -158,7 +159,7 @@ export const scheduleService = {
               models: CLAUDE_MODELS,
             }
           : null,
-        codex: codex ? { models: yield* Effect.promise(() => codexModels()) } : null,
+        codex: codex ? { models: yield* Effect.promise(() => dual(codexModels())) } : null,
       }
     }),
 
@@ -233,7 +234,7 @@ export const scheduleService = {
         return yield* conflict('NO_WORKER', 'the worker is not running in this process')
       if (!row.enabled) return yield* conflict('SCHEDULE_OFF', 'turn the cron job on first')
       const project = yield* projectService.get(ctx.db, row.project_id)
-      const settings = yield* Effect.promise(() => getSettings(ctx.db))
+      const settings = yield* Effect.promise(() => dual(getSettings(ctx.db)))
       if (settings.paused || project.archived || project.paused_reason)
         return yield* conflict('PAUSED', 'Resume the worker and project first')
       // a card to open and a URL to check need no directory
@@ -256,7 +257,7 @@ export const scheduleService = {
 
   remove: (db: Executor, id: number) =>
     Effect.gen(function* () {
-      const gone = yield* Effect.promise(() => removeSchedule(db, id))
+      const gone = yield* Effect.promise(() => dual(removeSchedule(db, id)))
       if (!gone) return yield* notFound('schedule', id)
       return gone
     }),

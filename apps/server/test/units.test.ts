@@ -21,6 +21,7 @@ import type { Project } from '../src/services/projects'
 import { classify, eventsOf, redact, spawnJsonLines } from '../src/worker/claude'
 import { checkDir, exec, gitIn, localGit } from '../src/worker/git'
 import { addUsage, toolLists } from '../src/worker/runner'
+import { dual } from '../src/effect/bridge'
 
 const project = (patch: Partial<Project> = {}) =>
   ({
@@ -328,15 +329,15 @@ describe('checkDir', () => {
   test('a missing directory fails; any directory passes, git or not, and says what it found', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'kammacron-dir-'))
     try {
-      expect((await checkDir(join(dir, 'nope'))).ok).toBe(false)
-      const plain = await checkDir(dir)
+      expect((await dual(checkDir(join(dir, 'nope')))).ok).toBe(false)
+      const plain = await dual(checkDir(dir))
       expect(plain.ok).toBe(true)
       expect(plain.checks.find((c) => c.name === 'git')?.detail).toContain('not a git repository')
-      expect((await localGit(gitIn(dir))).repo).toBe(false)
-      await exec(['git', 'init', '-q', '-b', 'main', dir], { cwd: dir })
-      expect(await localGit(gitIn(dir))).toMatchObject({ repo: true, branch: 'main' })
+      expect((await dual(localGit(gitIn(dir)))).repo).toBe(false)
+      await dual(exec(['git', 'init', '-q', '-b', 'main', dir], { cwd: dir }))
+      expect(await dual(localGit(gitIn(dir)))).toMatchObject({ repo: true, branch: 'main' })
       await Bun.write(join(dir, 'CLAUDE.md'), '# rules\n')
-      const repo = await checkDir(dir)
+      const repo = await dual(checkDir(dir))
       expect(repo.checks.find((c) => c.name === 'git')?.detail).toContain('on main')
       expect(repo.checks.find((c) => c.name === 'project instructions')?.detail).toBe('CLAUDE.md')
     } finally {
@@ -498,17 +499,21 @@ describe('an agent process', () => {
 describe('exec', () => {
   test('the timeout ends what the command started, not only the shell', async () => {
     const t0 = Date.now()
-    const r = await exec(['sh', '-c', 'sleep 30; echo late'], { cwd: tmpdir(), timeoutMs: 300 })
+    const r = await dual(
+      exec(['sh', '-c', 'sleep 30; echo late'], { cwd: tmpdir(), timeoutMs: 300 }),
+    )
     expect(Date.now() - t0).toBeLessThan(5000)
     expect(r.code).not.toBe(0)
     expect(r.stdout).not.toContain('late')
   })
 
   test('keeps only the tail when asked', async () => {
-    const r = await exec(['sh', '-c', 'yes line | head -n 50000; echo END'], {
-      cwd: tmpdir(),
-      tail: 50,
-    })
+    const r = await dual(
+      exec(['sh', '-c', 'yes line | head -n 50000; echo END'], {
+        cwd: tmpdir(),
+        tail: 50,
+      }),
+    )
     expect(r.stdout.length).toBe(50)
     expect(r.stdout.trim().endsWith('END')).toBe(true)
   })
@@ -580,13 +585,15 @@ describe('the CLI spinner', () => {
 
   test('writes nothing into a pipe, and gives what the work gave', async () => {
     const out = stream(false)
-    expect(await spin('Installing', () => Promise.resolve(7), out)).toBe(7)
+    expect(await dual(spin('Installing', () => Promise.resolve(7), out))).toBe(7)
     expect(out.wrote).toEqual([])
   })
 
   test('at a terminal it shows the text, turns, and wipes its line at the end', async () => {
     const out = stream(true)
-    expect(await spin('Installing', () => Bun.sleep(200).then(() => 'done'), out)).toBe('done')
+    expect(await dual(spin('Installing', () => Bun.sleep(200).then(() => 'done'), out))).toBe(
+      'done',
+    )
     expect(out.wrote[0]).toContain('Installing')
     expect(new Set(out.wrote.slice(0, -1)).size).toBeGreaterThan(1)
     expect(out.wrote.at(-1)).toBe('\r\u001B[2K')
@@ -594,7 +601,7 @@ describe('the CLI spinner', () => {
 
   test('work that throws still wipes the line', async () => {
     const out = stream(true)
-    const said = await spin('Installing', () => Promise.reject(new Error('no')), out).catch(
+    const said = await dual(spin('Installing', () => Promise.reject(new Error('no')), out)).catch(
       (error: unknown) => String(error),
     )
     expect(said).toContain('no')

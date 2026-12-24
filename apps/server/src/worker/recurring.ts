@@ -3,6 +3,7 @@ import type { Executor } from '../db'
 import { AUTOPILOT_TAG, cards, scheduleRuns, schedules, type RecurringCard } from '../db/schema'
 import { createCards, moveCard } from '../services/cards'
 import { nextScheduleRun } from '../services/cron'
+import { dual } from '../effect/bridge'
 
 type Schedule = typeof schedules.$inferSelect
 
@@ -19,16 +20,18 @@ const materialize = async (db: Executor, s: Schedule, template: RecurringCard) =
     if (previous.status !== 'done')
       return { id: previous.id, action: 'already open', status: 'skipped' as const }
     if (template.duplicate === 'reopen') {
-      await moveCard(db, previous.id, { status: 'todo' })
+      await dual(moveCard(db, previous.id, { status: 'todo' }))
       return { id: previous.id, action: 'reopened', status: 'succeeded' as const }
     }
   }
   const human = template.owner !== 'auto-pilot'
   const tags = (template.tags ?? []).filter((t) => t !== AUTOPILOT_TAG)
   if (!human) tags.push(AUTOPILOT_TAG)
-  const [row] = await createCards(db, [
-    { project_id: s.project_id, title: template.title, body: template.body, human, tags },
-  ])
+  const [row] = await dual(
+    createCards(db, [
+      { project_id: s.project_id, title: template.title, body: template.body, human, tags },
+    ]),
+  )
   if (!row) throw new Error('Could not create scheduled card')
   return { id: row.id, action: 'created', status: 'succeeded' as const }
 }

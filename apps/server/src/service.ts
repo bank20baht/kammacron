@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { exec } from './worker/git'
+import { dual } from './effect/bridge'
 
 const LABEL = 'dev.kammacron.server'
 /** `bun <entry>` skips the shebang, so its flags are given here too. */
@@ -200,7 +201,7 @@ export const installService = async (spec: ServiceSpec): Promise<string[]> => {
     const full = await withKept(spec, path, (text) => ({ env: plistEnv(text) }))
     await unload(domain)
     await writePrivate(path, launchdPlist(full))
-    const r = await exec(['launchctl', 'bootstrap', domain, path], { cwd: '/' })
+    const r = await dual(exec(['launchctl', 'bootstrap', domain, path], { cwd: '/' }))
     if (r.code !== 0) throw new Error(`launchctl bootstrap: ${r.stderr.trim()}`)
     return [
       `Installed ${path}`,
@@ -215,7 +216,7 @@ export const installService = async (spec: ServiceSpec): Promise<string[]> => {
     const full = await withKept(spec, path, unitEnv)
     await writePrivate(path, systemdUnit(full))
     for (const args of [['daemon-reload'], ['enable', '--now', UNIT], ['restart', UNIT]]) {
-      const r = await exec(['systemctl', '--user', ...args], { cwd: '/' })
+      const r = await dual(exec(['systemctl', '--user', ...args], { cwd: '/' }))
       if (r.code !== 0) throw new Error(`systemctl --user ${args.join(' ')}: ${r.stderr.trim()}`)
     }
     return [
@@ -250,23 +251,25 @@ export const restartService = async (): Promise<boolean> => {
     process.platform === 'darwin'
       ? ['launchctl', 'kickstart', '-k', `gui/${String(process.getuid?.() ?? 0)}/${LABEL}`]
       : ['systemctl', '--user', 'restart', UNIT]
-  const r = await exec(args, { cwd: '/' })
+  const r = await dual(exec(args, { cwd: '/' }))
   if (r.code !== 0) throw new Error(`${args.join(' ')}: ${r.stderr.trim()}`)
   return true
 }
 
 export const uninstallService = async (): Promise<string[]> => {
   if (process.platform === 'darwin') {
-    await exec(['launchctl', 'bootout', `gui/${String(process.getuid?.() ?? 0)}/${LABEL}`], {
-      cwd: '/',
-    })
+    await dual(
+      exec(['launchctl', 'bootout', `gui/${String(process.getuid?.() ?? 0)}/${LABEL}`], {
+        cwd: '/',
+      }),
+    )
     await rm(plistPath(), { force: true })
     return [`Removed ${plistPath()}`]
   }
   if (process.platform === 'linux') {
-    await exec(['systemctl', '--user', 'disable', '--now', UNIT], { cwd: '/' })
+    await dual(exec(['systemctl', '--user', 'disable', '--now', UNIT], { cwd: '/' }))
     await rm(unitPath(), { force: true })
-    await exec(['systemctl', '--user', 'daemon-reload'], { cwd: '/' })
+    await dual(exec(['systemctl', '--user', 'daemon-reload'], { cwd: '/' }))
     return [`Removed ${unitPath()}`]
   }
   throw new Error('no service on this platform')

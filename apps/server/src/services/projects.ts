@@ -10,6 +10,7 @@ import { gitIn, localGit } from '../worker/git'
 import { approveMcpServers } from '../worker/mcp-approvals'
 import { conflict, invalid, notFound } from './errors'
 import { removeProject } from './retention'
+import { dual } from '../effect/bridge'
 
 export type Project = typeof projects.$inferSelect
 export type ProjectInput = Omit<
@@ -132,7 +133,7 @@ export const projectService = {
         ),
       )
       if (input.enabled_mcp_servers !== undefined)
-        yield* Effect.promise(() => approveMcpServers(dataDir, project))
+        yield* Effect.promise(() => dual(approveMcpServers(dataDir, project)))
       return project
     }),
 
@@ -155,7 +156,7 @@ export const projectService = {
         ),
       )
       if (patch.enabled_mcp_servers !== undefined)
-        yield* Effect.promise(() => approveMcpServers(dataDir, project))
+        yield* Effect.promise(() => dual(approveMcpServers(dataDir, project)))
       return project
     }),
 
@@ -164,7 +165,7 @@ export const projectService = {
       const { repo_path: path } = yield* projectService.get(db, id)
       if (!path) return { repo: false, branch: null, dirty: false, ahead: null, behind: null }
       const env = yield* Effect.promise(environment)
-      return yield* Effect.promise(() => localGit(gitIn(path, env)))
+      return yield* Effect.promise(() => dual(localGit(gitIn(path, env))))
     }),
 
   remove: (db: Executor, id: number, confirm: string, dataDir: string) =>
@@ -180,7 +181,7 @@ export const projectService = {
       )
       if (running)
         return yield* conflict('RUN_GOING', `run ${String(running.id)} is going: stop it first`)
-      yield* Effect.promise(() => removeProject(db, dataDir, project.id))
+      yield* Effect.promise(() => dual(removeProject(db, dataDir, project.id)))
       return { ok: true as const }
     }),
 }

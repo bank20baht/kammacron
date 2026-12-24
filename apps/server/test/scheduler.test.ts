@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 import { cards, comments, scheduleRuns, schedules } from '../src/db/schema'
 import { must, testApp, type TestApp } from './helpers'
+import { dual } from '../src/effect/bridge'
 
 const project = (t: TestApp) =>
   t.json<{ id: number }>('POST', '/api/projects', {
@@ -53,8 +54,8 @@ test('a previously saved cron job wakes the worker when its timer becomes due', 
     const { id } = await project(t)
     const deadline = new Date(Date.now() + 1200)
     const saved = await schedule(t, id, 'Timer only', deadline)
-    await must(t.ctx.scheduler).start()
-    await must(t.ctx.scheduler).tick()
+    await dual(must(t.ctx.scheduler).start())
+    await dual(must(t.ctx.scheduler).tick())
     const [waiting] = await t.ctx.db.select().from(schedules).where(eq(schedules.id, saved.id))
     expect(must(waiting).last_run_at).toBeNull()
 
@@ -79,7 +80,7 @@ test('a command does not wait for another of its project that is still going', a
       'while [ ! -f release ]; do sleep 0.05; done',
     )
     const scheduler = must(t.ctx.scheduler)
-    await scheduler.start()
+    await dual(scheduler.start())
     await waitForRun(t, first.id, (row) => row.last_run_at !== null)
 
     const second = await schedule(t, id, 'Added while busy', new Date())
@@ -106,8 +107,8 @@ test('a committed schedule change replaces a later timer and keeps the other job
     const unchanged = await schedule(t, id, 'Later', later)
     const moved = await schedule(t, id, 'Moved', later)
     const scheduler = must(t.ctx.scheduler)
-    await scheduler.start()
-    await scheduler.tick()
+    await dual(scheduler.start())
+    await dual(scheduler.tick())
 
     const earlier = new Date(Date.now() + 400)
     await t.ctx.db.update(schedules).set({ next_run_at: earlier }).where(eq(schedules.id, moved.id))
@@ -130,7 +131,7 @@ test('every time a command runs is kept, with how it ended, and the calendar lis
     const { id } = await project(t)
     const good = await schedule(t, id, 'Good', new Date(), 'true')
     const bad = await schedule(t, id, 'Bad', new Date(), 'exit 3')
-    await must(t.ctx.scheduler).start()
+    await dual(must(t.ctx.scheduler).start())
     await waitForRun(t, good.id)
     await waitForRun(t, bad.id, (row) => row.last_exit_code === 3)
 
@@ -173,7 +174,7 @@ test('a command that was going when the process stopped is stale after the next 
     const { id } = await project(t)
     const row = await schedule(t, id, 'Cut short', new Date(Date.now() + 3_600_000))
     await t.ctx.db.insert(scheduleRuns).values({ schedule_id: row.id, project_id: id })
-    await must(t.ctx.scheduler).start()
+    await dual(must(t.ctx.scheduler).start())
     const [left] = await timesOf(t, row.id)
     expect(must(left).status).toBe('stale')
     expect(must(left).ended_at).not.toBeNull()
@@ -196,7 +197,7 @@ test('an agent or playbook schedule leaves no command time: its runs and cards s
         next_run_at: new Date(),
       })
       .returning()
-    await must(t.ctx.scheduler).start()
+    await dual(must(t.ctx.scheduler).start())
     await waitForRun(t, must(row).id, (r) => r.last_run_at !== null && r.last_result !== null)
     expect(await timesOf(t, must(row).id)).toEqual([])
   } finally {
@@ -267,7 +268,7 @@ test('a failing command is tried again, and its time keeps what it printed', asy
       command: 'echo try; [ -f seen ] || { touch seen; exit 7; }',
       retries: 2,
     })
-    await must(t.ctx.scheduler).start()
+    await dual(must(t.ctx.scheduler).start())
     await waitForRun(t, flaky.id)
     const [time] = await timesOf(t, flaky.id)
     expect(must(time)).toMatchObject({ status: 'succeeded', attempts: 2, output: 'try' })
@@ -289,7 +290,7 @@ test('Stop ends a command that is going: no card, and not counted as a failure',
   try {
     const { id } = await project(t)
     const slow = await job(t, id, { command: 'sleep 30' })
-    await must(t.ctx.scheduler).start()
+    await dual(must(t.ctx.scheduler).start())
     await waitForRun(t, slow.id, (row) => row.last_run_at !== null)
     while ((await t.call('POST', `/api/schedules/${String(slow.id)}/stop`)).status !== 200)
       await Bun.sleep(20)
@@ -310,12 +311,12 @@ test('stopping kammacron ends the commands going: none is left running without i
     const { id } = await project(t)
     const slow = await job(t, id, { command: 'echo $$ > pid; sleep 30' })
     const scheduler = must(t.ctx.scheduler)
-    await scheduler.start()
+    await dual(scheduler.start())
     const readPid = () => readFile(join(t.dataDir, 'pid'), 'utf8').catch(() => '')
     while (!(await readPid()).trim()) await Bun.sleep(20)
     const pid = Number((await readPid()).trim())
     const began = Date.now()
-    await scheduler.stop()
+    await dual(scheduler.stop())
     expect(Date.now() - began).toBeLessThan(4000)
     expect(() => process.kill(pid, 0)).toThrow()
     const [time] = await timesOf(t, slow.id)
@@ -335,7 +336,7 @@ test('a time that comes while the last is still going is skipped, queued or run 
     const beside = await job(t, id, { name: 'Beside', command: wait, overlap: 'parallel' })
     const queued = await job(t, id, { name: 'Queue', command: wait, overlap: 'queue' })
     const scheduler = must(t.ctx.scheduler)
-    await scheduler.start()
+    await dual(scheduler.start())
     for (const row of [skip, beside, queued])
       await waitForRun(t, row.id, (r) => r.last_run_at !== null)
     await t.ctx.db.update(schedules).set({ next_run_at: new Date() })
@@ -349,7 +350,7 @@ test('a time that comes while the last is still going is skipped, queued or run 
 
     await writeFile(release, '')
     while (Date.now() < end + 3000 && (await statuses(queued.id)).length < 2) await Bun.sleep(20)
-    await scheduler.idle()
+    await dual(scheduler.idle())
     expect(await statuses(queued.id)).toEqual(['succeeded', 'succeeded'])
   } finally {
     try {
@@ -366,7 +367,7 @@ test('a job that keeps failing keeps one comment up to date, and passing again c
     const { id } = await project(t)
     const row = await job(t, id, { name: 'Health', command: '[ -f ok ] || { echo down; exit 2; }' })
     const scheduler = must(t.ctx.scheduler)
-    await scheduler.start()
+    await dual(scheduler.start())
     const again = async (streak: number) => {
       await t.ctx.db
         .update(schedules)
@@ -425,7 +426,7 @@ test('a URL job passes on the status expected and keeps how long the answer took
       url: 'file:///etc/passwd',
     })
     expect(refused.status).toBe(422)
-    await must(t.ctx.scheduler).start()
+    await dual(must(t.ctx.scheduler).start())
     await t.json('POST', `/api/schedules/${String(up.id)}/run-now`)
     await t.json('POST', `/api/schedules/${String(down.id)}/run-now`)
     const ok = await waitForRun(t, up.id)
@@ -471,7 +472,7 @@ test('a URL job needs no project directory; a command in the same project says w
     const up = await add({ name: 'Up', url: `${base}/ok` })
     const down = await add({ name: 'Down', url: `${base}/down` })
     const command = await add({ name: 'Needs a directory', command: 'true' })
-    await must(t.ctx.scheduler).start()
+    await dual(must(t.ctx.scheduler).start())
     await t.json('POST', `/api/schedules/${String(up.id)}/run-now`)
     await t.json('POST', `/api/schedules/${String(down.id)}/run-now`)
     expect((await waitForRun(t, up.id)).last_result).toMatch(/^HTTP 200/)
@@ -508,10 +509,10 @@ test('concurrent failures share the card, streak and notification', async () => 
       await Bun.sleep(300)
     }
     const loop = must(t.ctx.scheduler)
-    await loop.tick()
+    await dual(loop.tick())
     await t.json('POST', '/api/schedules/' + String(job.id) + '/run-now')
-    await loop.tick()
-    await loop.idle()
+    await dual(loop.tick())
+    await dual(loop.idle())
     expect(await timesOf(t, job.id)).toHaveLength(2)
     expect(await t.ctx.db.select().from(cards)).toHaveLength(1)
     expect((await t.ctx.db.select().from(schedules))[0]?.fail_streak).toBe(2)
@@ -550,11 +551,11 @@ test('followers read redacted live output and the final chunk', async () => {
     const p = await project(t)
     const job = await schedule(t, p.id, 'log', new Date(), 'echo begin; sleep 0.5; echo end')
     const loop = must(t.ctx.scheduler)
-    await loop.tick()
+    await dual(loop.tick())
     await Bun.sleep(150)
     const id = must((await timesOf(t, job.id))[0]).id
     expect(loop.jobTail(id)?.text).toContain('begin')
-    await loop.idle()
+    await dual(loop.idle())
     expect(loop.jobTail(id)?.text).toContain('end')
   } finally {
     await t.close()

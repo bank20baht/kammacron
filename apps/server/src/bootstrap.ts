@@ -11,6 +11,7 @@ import { ensureSecrets, getSettings } from './services/settings'
 import type { WorkerEnv } from './worker/env'
 import { notifier } from './worker/notify'
 import { createScheduler } from './worker/scheduler'
+import { dual } from './effect/bridge'
 
 export type ContextOptions = {
   database: Database
@@ -34,8 +35,8 @@ export type ContextOptions = {
 export const buildContext = async (options: ContextOptions): Promise<AppContext> => {
   const { database, dataDir } = options
   const path = secretsPath(dataDir)
-  const secrets = await ensureSecrets(database.db, path)
-  const settings = await getSettings(database.db)
+  const secrets = await dual(ensureSecrets(database.db, path))
+  const settings = await dual(getSettings(database.db))
   const runTokens = new Map<string, RunScope>()
   const auth: AuthState = {
     apiToken: secrets.api_token,

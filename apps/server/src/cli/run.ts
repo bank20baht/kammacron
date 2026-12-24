@@ -1,6 +1,7 @@
 import { numberOf, projectOf, type Context } from './context'
 import { usage } from './errors'
 import { clean, print, table } from './output'
+import { dual } from '../effect/bridge'
 
 const list = async (ctx: Context) => {
   const { values: v } = ctx
@@ -8,11 +9,13 @@ const list = async (ctx: Context) => {
     ctx.key === 'cron history'
       ? { schedule_id: numberOf(ctx.args[0]) }
       : v.project
-        ? { project_id: (await projectOf(ctx)).id }
+        ? { project_id: (await dual(projectOf(ctx))).id }
         : {}
-  const rows = await ctx.request('get', 'executions', {
-    query: { ...filter, failed: !!v.failed, limit: numberOf(v.limit ?? '50', 1, 200) },
-  })
+  const rows = await dual(
+    ctx.request('get', 'executions', {
+      query: { ...filter, failed: !!v.failed, limit: numberOf(v.limit ?? '50', 1, 200) },
+    }),
+  )
   print(
     v,
     rows,
@@ -34,20 +37,20 @@ export const runs = async (ctx: Context) => {
   if (key === 'run list' || key === 'cron history') return list(ctx)
   if (v.all) {
     if (ref) return usage('Choose an id or --all')
-    print(v, await request('post', 'executions/stop'))
+    print(v, await dual(request('post', 'executions/stop')))
     return
   }
   const job = ref.startsWith('job-')
   const id = numberOf(job ? ref.slice(4) : ref)
   if (key === 'run stop' || key === 'stop') {
-    await request('post', job ? 'jobs/:id/stop' : 'runs/:id/stop', { id })
+    await dual(request('post', job ? 'jobs/:id/stop' : 'runs/:id/stop', { id }))
     print(v, { stopping: ref }, 'Stopping ' + ref, ref)
     return
   }
   if (key === 'run logs') return logs(ctx, job, id)
   const row = job
-    ? await request('get', 'jobs/:id', { id })
-    : await request('get', 'runs/:id', { id })
+    ? await dual(request('get', 'jobs/:id', { id }))
+    : await dual(request('get', 'runs/:id', { id }))
   if (key === 'run retry') {
     await retry(ctx, row)
     print(v, { retry: ref }, 'Requested retry for ' + ref, ref)
@@ -61,9 +64,9 @@ const retry = async (
   row: { status: string; schedule_id: number | null; card_id?: number | null; project_id: number },
 ) => {
   if (row.status === 'running') return usage('Already running')
-  if (row.card_id != null) await request('post', 'cards/:id/retry', { id: row.card_id })
+  if (row.card_id != null) await dual(request('post', 'cards/:id/retry', { id: row.card_id }))
   else if (row.schedule_id !== null)
-    await request('post', 'schedules/:id/run-now', { id: row.schedule_id })
+    await dual(request('post', 'schedules/:id/run-now', { id: row.schedule_id }))
   else return usage('This run has no schedule or card')
 }
 
@@ -72,8 +75,8 @@ const logs = async (ctx: Context, job: boolean, id: number) => {
   let cursor = 0
   for (;;) {
     const row = job
-      ? await request('get', 'jobs/:id', { id })
-      : await request('get', 'runs/:id', { id, query: { after: cursor } })
+      ? await dual(request('get', 'jobs/:id', { id }))
+      : await dual(request('get', 'runs/:id', { id, query: { after: cursor } }))
     const batch = 'events' in row ? agentOutput(row.events, cursor) : jobOutput(row, cursor)
     if (batch.text || !v.follow) {
       if (v.json) console.log(JSON.stringify({ text: batch.text, status: row.status }))

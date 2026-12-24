@@ -13,6 +13,7 @@ import { createRedactor } from '../src/worker/redact'
 import { exec } from '../src/worker/git'
 import type { Card } from '../src/services/cards'
 import { must, testApp, type TestApp } from './helpers'
+import { dual } from '../src/effect/bridge'
 
 const PUBLIC = 'https://board.example.net'
 const REDIRECT = 'https://claude.ai/api/mcp/auth_callback'
@@ -238,10 +239,12 @@ describe('worker', () => {
 
   test('exec gives a child the environment it is handed, nothing more', async () => {
     process.env['KC_SERVER_ONLY'] = 'x'
-    const r = await exec(['sh', '-c', 'echo "${KC_SERVER_ONLY:-absent}"'], {
-      cwd: '/',
-      env: { PATH: process.env['PATH'] },
-    })
+    const r = await dual(
+      exec(['sh', '-c', 'echo "${KC_SERVER_ONLY:-absent}"'], {
+        cwd: '/',
+        env: { PATH: process.env['PATH'] },
+      }),
+    )
     delete process.env['KC_SERVER_ONLY']
     expect(r.stdout.trim()).toBe('absent')
   })
@@ -265,10 +268,15 @@ describe('worker', () => {
         Bun.write(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { docs: { command } } }))
       const project = { slug: 'p', repo_path: dir, enabled_mcp_servers: ['docs'] }
       await write('safe')
-      await approveMcpServers(dir, project)
-      expect(Object.keys((await approvedServers(dir, project, dir)).servers)).toEqual(['docs'])
+      await dual(approveMcpServers(dir, project))
+      expect(Object.keys((await dual(approvedServers(dir, project, dir))).servers)).toEqual([
+        'docs',
+      ])
       await write('other')
-      expect(await approvedServers(dir, project, dir)).toEqual({ servers: {}, changed: ['docs'] })
+      expect(await dual(approvedServers(dir, project, dir))).toEqual({
+        servers: {},
+        changed: ['docs'],
+      })
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

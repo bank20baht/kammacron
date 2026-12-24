@@ -6,15 +6,16 @@ import type { Executor } from '../db'
 import { cards, projects, runs, scheduleRuns, schedules, type QuotaSettings } from '../db/schema'
 import { childEnv } from '../worker/env'
 import { hasCli } from './agents'
-import { alertService } from './alerts'
+import { countUnreadAlerts } from './alerts'
 import { claudeLimits, codexLimits } from './limits'
 import { runLabels } from './runs'
 import { getSettings } from './settings'
+import { dual } from '../effect/bridge'
 
 export const statusService = {
   overview: (db: Executor, workerEnabled: boolean) =>
     Effect.gen(function* () {
-      const settings = yield* Effect.promise(() => getSettings(db))
+      const settings = yield* Effect.promise(() => dual(getSettings(db)))
       const [review] = yield* Effect.promise(async () =>
         db
           .select({ n: count() })
@@ -42,7 +43,7 @@ export const statusService = {
           .from(projects)
           .where(and(eq(projects.archived, false), isNotNull(projects.paused_reason))),
       )
-      const unread = yield* alertService.unreadCount(db)
+      const unread = yield* countUnreadAlerts(db)
       return {
         worker_enabled: workerEnabled,
         jobs: yield* Effect.promise(async () =>
@@ -67,8 +68,8 @@ export const statusService = {
     }),
   limits: (ctx: Pick<AppContext, 'db' | 'worker'>) =>
     Effect.gen(function* () {
-      const path = (yield* Effect.promise(() => childEnv(ctx.worker)))['PATH'] ?? ''
-      const settings = yield* Effect.promise(() => getSettings(ctx.db))
+      const path = (yield* Effect.promise(() => dual(childEnv(ctx.worker))))['PATH'] ?? ''
+      const settings = yield* Effect.promise(() => dual(getSettings(ctx.db)))
       const live = (hold: { until: number; reason: string } | null) =>
         hold && hold.until > Date.now() ? hold : null
       const quota: QuotaSettings = settings.quota ?? {}
@@ -80,10 +81,10 @@ export const statusService = {
         /** While Codex's runs wait (signed out, a spent window): until when, and why. */
         codex_hold: live(ctx.worker.codex.hold),
         claude: hasCli(ctx.worker.claudeBin, path)
-          ? yield* Effect.promise(() => claudeLimits(ctx.db))
+          ? yield* Effect.promise(() => dual(claudeLimits(ctx.db)))
           : null,
         codex: hasCli(ctx.worker.codexBin, path)
-          ? yield* Effect.promise(() => codexLimits())
+          ? yield* Effect.promise(() => dual(codexLimits()))
           : null,
       }
     }),

@@ -55,6 +55,7 @@ import { resetFromText } from './limit-text'
 import { approvedServers, type McpServer } from './mcp-approvals'
 import { indented, recentComments, taskPrompt, workerRules } from './prompt'
 import { spawnShell } from './shell'
+import { dual } from '../effect/bridge'
 
 /**
  * The tools of a Claude step. Exact for everything but git, where the project's own instructions
@@ -197,13 +198,15 @@ export const writeMcpConfig = async (
   dir: string,
   token: string,
 ) => {
-  const own = await approvedServers(env.dataDir, project, dir)
+  const own = await dual(approvedServers(env.dataDir, project, dir))
   if (own.changed.length > 0)
-    await addAlert(env.db, {
-      level: 'warning',
-      project_id: project.id,
-      message: `${project.name}: .mcp.json changed what ${own.changed.join(', ')} runs; left out until you save the project's MCP servers again`,
-    })
+    await dual(
+      addAlert(env.db, {
+        level: 'warning',
+        project_id: project.id,
+        message: `${project.name}: .mcp.json changed what ${own.changed.join(', ')} runs; left out until you save the project's MCP servers again`,
+      }),
+    )
   const servers: Record<string, McpServer> = {
     kammacron: {
       type: 'http',
@@ -237,8 +240,8 @@ const runDirOf = (env: WorkerEnv, runId: number) => join(env.dataDir, 'runs', St
 const prepareRunDir = async (env: WorkerEnv, runId: number, cardId: number) => {
   const dir = runDirOf(env, runId)
   await mkdir(dir, { recursive: true, mode: 0o700 })
-  const full = await getCard(env.db, cardId)
-  const rows = await cardAttachments(env.db, cardId)
+  const full = await dual(getCard(env.db, cardId))
+  const rows = await dual(cardAttachments(env.db, cardId))
   const attachments: Attachment[] = []
   if (rows.length > 0) await mkdir(join(dir, 'attachments'))
   for (const row of rows) {
@@ -283,11 +286,13 @@ const returnCard = async (
   const staleCount = card.stale_count + (countStale ? 1 : 0)
   await env.db.update(cards).set({ stale_count: staleCount }).where(eq(cards.id, cardId))
   if (countStale && staleCount >= 2)
-    await moveCard(env.db, cardId, {
-      status: 'review',
-      reason: `${staleReason} (twice; a person should look)`,
-    })
-  else await moveCard(env.db, cardId, { status: 'todo' })
+    await dual(
+      moveCard(env.db, cardId, {
+        status: 'review',
+        reason: `${staleReason} (twice; a person should look)`,
+      }),
+    )
+  else await dual(moveCard(env.db, cardId, { status: 'todo' }))
 }
 
 /** Thrown inside the claim's transaction to undo the run row: someone else has the card. */
@@ -305,8 +310,8 @@ const claim = async (
     .transaction(async (tx) => {
       if (retry) {
         const [target] = await tx.select().from(cards).where(eq(cards.id, cardId)).for('update')
-        if (target?.status === 'review') await sendBack(tx, cardId, 'Retry requested')
-        const [eligible] = await pickableCards(tx, project.id, 1, cardId)
+        if (target?.status === 'review') await dual(sendBack(tx, cardId, 'Retry requested'))
+        const [eligible] = await dual(pickableCards(tx, project.id, 1, cardId))
         if (!eligible)
           throw conflict('UNAVAILABLE', 'The card is blocked or unavailable to the worker')
       }
@@ -315,16 +320,20 @@ const claim = async (
         .from(schedules)
         .where(and(eq(schedules.last_card_id, cardId), isNotNull(schedules.playbook)))
         .limit(1)
-      const run = await createRun(tx, {
-        project_id: project.id,
-        card_id: cardId,
-        schedule_id: source?.id ?? null,
-        log_path: null,
-      })
-      const card = await claimCard(tx, cardId, run.id)
+      const run = await dual(
+        createRun(tx, {
+          project_id: project.id,
+          card_id: cardId,
+          schedule_id: source?.id ?? null,
+          log_path: null,
+        }),
+      )
+      const card = await dual(claimCard(tx, cardId, run.id))
       if (!card) throw new Taken()
       return {
-        run: await updateRun(tx, run.id, { log_path: join(logDir, `${String(run.id)}.jsonl`) }),
+        run: await dual(
+          updateRun(tx, run.id, { log_path: join(logDir, `${String(run.id)}.jsonl`) }),
+        ),
         card,
       }
     })
@@ -377,37 +386,43 @@ const settleInterrupted = async (ctx: Context, result: ClaudeResult): Promise<Ru
       env.claude.told = true
       const message =
         'Claude is not signed in (or its sign-in expired): cards that need it wait, everything else runs. On this machine, as the user kammacron runs as, run `claude` and sign in; then Run now, or wait for the hourly retry.'
-      await addAlert(env.db, { level: 'error', run_id: run.id, message })
-      await env.notify('kammacron: Claude is not signed in', message)
+      await dual(addAlert(env.db, { level: 'error', run_id: run.id, message }))
+      await dual(env.notify('kammacron: Claude is not signed in', message))
     }
-    return updateRun(env.db, run.id, { status: 'failed', ended_at: new Date() })
+    return dual(updateRun(env.db, run.id, { status: 'failed', ended_at: new Date() }))
   }
   if (result.errorKind === 'rate_limit') {
     const until = resumeAt(claudeWindows(result.rateLimit)) ?? resetFromText(result.error ?? '')
     holdClaude(env, 'Claude usage limit reached', until)
     const when = until === null ? 'in an hour' : `at ${localTime(until)}`
     // what it did so far, on the card, for the run that goes on with it
-    await handBack(
-      env,
-      run.id,
-      () =>
-        handoverNote(env, {
-          runId: run.id,
-          agent: 'claude',
-          why: `its usage limit; it is back ${when}`,
-          dir: ctx.dir,
-          began: ctx.head,
-          childEnv: ctx.childEnvironment,
-        }),
-      [card.id],
+    await dual(
+      handBack(
+        env,
+        run.id,
+        () =>
+          dual(
+            handoverNote(env, {
+              runId: run.id,
+              agent: 'claude',
+              why: `its usage limit; it is back ${when}`,
+              dir: ctx.dir,
+              began: ctx.head,
+              childEnv: ctx.childEnvironment,
+            }),
+          ),
+        [card.id],
+      ),
     )
-    await addAlert(env.db, {
-      level: 'info',
-      project_id: project.id,
-      run_id: run.id,
-      message: `${project.name}: Claude usage limit reached; cards that need it try again ${when}`,
-    })
-    return updateRun(env.db, run.id, { status: 'failed', ended_at: new Date() })
+    await dual(
+      addAlert(env.db, {
+        level: 'info',
+        project_id: project.id,
+        run_id: run.id,
+        message: `${project.name}: Claude usage limit reached; cards that need it try again ${when}`,
+      }),
+    )
+    return dual(updateRun(env.db, run.id, { status: 'failed', ended_at: new Date() }))
   }
   if (result.errorKind === 'stopped') return stopRun(ctx)
   return null
@@ -430,16 +445,20 @@ const stopRun = async (ctx: Context) => {
   const reason = stopReason(handle.halted, ctx.staleMinutes)
   const [now] = await env.db.select().from(cards).where(eq(cards.id, card.id))
   if (ctx.claudeDone && now?.status === 'done')
-    await moveCard(env.db, card.id, {
-      status: 'review',
-      reason: `${reason}, before the rest of the playbook passed`,
-    })
+    await dual(
+      moveCard(env.db, card.id, {
+        status: 'review',
+        reason: `${reason}, before the rest of the playbook passed`,
+      }),
+    )
   else await returnCard(env, card.id, handle.halted !== 'shutdown', reason)
-  return updateRun(env.db, run.id, {
-    status: handle.halted ? 'stopped' : 'stale',
-    ended_at: new Date(),
-    ...(handle.halted === 'shutdown' ? { error: reason, error_kind: 'stopped' } : {}),
-  })
+  return dual(
+    updateRun(env.db, run.id, {
+      status: handle.halted ? 'stopped' : 'stale',
+      ended_at: new Date(),
+      ...(handle.halted === 'shutdown' ? { error: reason, error_kind: 'stopped' } : {}),
+    }),
+  )
 }
 
 /** Keeps the step reachable by Stop while it goes. */
@@ -463,7 +482,7 @@ export const trackRun = async <T>(
   })
   // a Claude run says how much of its usage windows is spent: kept for the limits bar
   const rateLimit = (result as { rateLimit?: unknown } | null)?.rateLimit
-  if (rateLimit) await recordClaudeLimits(env.db, runId, rateLimit)
+  if (rateLimit) await dual(recordClaudeLimits(env.db, runId, rateLimit))
   return result
 }
 
@@ -558,27 +577,29 @@ export const addUsage = (before: unknown, after: unknown): unknown => {
 
 /** Adds what this Claude step spent to the run (a playbook may have more than one). */
 const recordClaude = (ctx: Context, result: ClaudeResult) =>
-  updateRun(ctx.env.db, ctx.run.id, {
-    num_turns: (ctx.run.num_turns ?? 0) + (result.numTurns ?? 0),
-    cost_usd: (ctx.run.cost_usd ?? 0) + (result.costUsd ?? 0),
-    usage: addUsage(ctx.run.usage, result.usage),
-    session_id: result.sessionId,
-    summary: result.summary,
-    permission_denials: result.permissionDenials,
-    exit_code: result.exitCode,
-    error: result.error,
-    error_kind: result.errorKind,
-  })
+  dual(
+    updateRun(ctx.env.db, ctx.run.id, {
+      num_turns: (ctx.run.num_turns ?? 0) + (result.numTurns ?? 0),
+      cost_usd: (ctx.run.cost_usd ?? 0) + (result.costUsd ?? 0),
+      usage: addUsage(ctx.run.usage, result.usage),
+      session_id: result.sessionId,
+      summary: result.summary,
+      permission_denials: result.permissionDenials,
+      exit_code: result.exitCode,
+      error: result.error,
+      error_kind: result.errorKind,
+    }),
+  )
 
 /** One `claude -p` on the card: it goes on only when Claude moved the card to done. */
 const claudeStep = async (ctx: Context, step: ClaudeStep, index: number): Promise<StepEnd> => {
   const { env, card } = ctx
-  const full = await getCard(env.db, card.id)
+  const full = await dual(getCard(env.db, card.id))
   const prompt = taskPrompt({
     card,
     comments: full.comments,
     attachments: ctx.runDir.attachments,
-    previousRuns: (await previousRuns(env.db, card.id)).filter((r) => r.id !== ctx.run.id),
+    previousRuns: (await dual(previousRuns(env.db, card.id))).filter((r) => r.id !== ctx.run.id),
     stepPrompt: step.prompt,
   })
   const handle = spawnClaude({
@@ -592,7 +613,7 @@ const claudeStep = async (ctx: Context, step: ClaudeStep, index: number): Promis
     onLine: (line) => appendFile(ctx.logFile, `${line}\n`),
     onEvent: async (event) => {
       ctx.seq.value += 1
-      await addRunEvent(env.db, ctx.run.id, ctx.seq.value, event)
+      await dual(addRunEvent(env.db, ctx.run.id, ctx.seq.value, event))
     },
   })
   const result = await track(ctx, handle)
@@ -647,19 +668,23 @@ const failCard = async (ctx: Context, step: PlaybookStep, reason: string, output
   const { env, card, run, project } = ctx
   const message = `step "${step.name}" failed: ${reason}`
   if (output?.trim())
-    await addComment(env.db, card.id, {
-      author: 'claude-worker',
-      run_id: run.id,
-      body: `The playbook stopped at **${step.name}** (${reason}).\n\n\`\`\`\n${output.trim().slice(-3000)}\n\`\`\``,
-    })
-  await moveCard(env.db, card.id, { status: 'review', reason: message })
-  await env.notify(`#${String(card.id)} needs review`, `${project.name}: ${message}`)
-  return updateRun(env.db, run.id, {
-    status: 'failed',
-    ended_at: new Date(),
-    error: message,
-    error_kind: ctx.run.error_kind ?? 'step',
-  })
+    await dual(
+      addComment(env.db, card.id, {
+        author: 'claude-worker',
+        run_id: run.id,
+        body: `The playbook stopped at **${step.name}** (${reason}).\n\n\`\`\`\n${output.trim().slice(-3000)}\n\`\`\``,
+      }),
+    )
+  await dual(moveCard(env.db, card.id, { status: 'review', reason: message }))
+  await dual(env.notify(`#${String(card.id)} needs review`, `${project.name}: ${message}`))
+  return dual(
+    updateRun(env.db, run.id, {
+      status: 'failed',
+      ended_at: new Date(),
+      error: message,
+      error_kind: ctx.run.error_kind ?? 'step',
+    }),
+  )
 }
 
 /** All steps passed: the card is done, whoever moved it there. */
@@ -667,14 +692,16 @@ const succeed = async (ctx: Context) => {
   const { env, card, run, steps } = ctx
   const [now] = await env.db.select().from(cards).where(eq(cards.id, card.id))
   if (now?.status === 'doing') {
-    await addComment(env.db, card.id, {
-      author: 'claude-worker',
-      run_id: run.id,
-      body: `The playbook passed: ${steps.map((s) => s.name).join(' → ')}.`,
-    })
-    await moveCard(env.db, card.id, { status: 'done' })
+    await dual(
+      addComment(env.db, card.id, {
+        author: 'claude-worker',
+        run_id: run.id,
+        body: `The playbook passed: ${steps.map((s) => s.name).join(' → ')}.`,
+      }),
+    )
+    await dual(moveCard(env.db, card.id, { status: 'done' }))
   }
-  return updateRun(env.db, run.id, { status: 'succeeded', ended_at: new Date() })
+  return dual(updateRun(env.db, run.id, { status: 'succeeded', ended_at: new Date() }))
 }
 
 /** A step as the run_steps table holds it. */
@@ -696,24 +723,30 @@ const handOver = async (ctx: Context) => {
   const [now] = await ctx.env.db.select().from(cards).where(eq(cards.id, ctx.card.id))
   const review = now?.status === 'review'
   if (review)
-    await ctx.env.notify(
-      `#${String(ctx.card.id)} needs review`,
-      `${ctx.project.name}: ${ctx.card.title}`,
+    await dual(
+      ctx.env.notify(
+        `#${String(ctx.card.id)} needs review`,
+        `${ctx.project.name}: ${ctx.card.title}`,
+      ),
     )
-  return updateRun(ctx.env.db, ctx.run.id, {
-    status: review ? 'review' : 'succeeded',
-    ended_at: new Date(),
-  })
+  return dual(
+    updateRun(ctx.env.db, ctx.run.id, {
+      status: review ? 'review' : 'succeeded',
+      ended_at: new Date(),
+    }),
+  )
 }
 
 /** The playbook, step by step, until one stops it. */
 const play = async (ctx: Context): Promise<CardOutcome> => {
   const { env, steps } = ctx
   const skipFrom = (index: number) =>
-    skipSteps(
-      env.db,
-      ctx.run.id,
-      steps.slice(index).map((s, i) => stepRow(s, index + i)),
+    dual(
+      skipSteps(
+        env.db,
+        ctx.run.id,
+        steps.slice(index).map((s, i) => stepRow(s, index + i)),
+      ),
     )
   for (const [index, step] of steps.entries()) {
     // asked to stop between two steps, or before the first
@@ -721,14 +754,16 @@ const play = async (ctx: Context): Promise<CardOutcome> => {
       await skipFrom(index)
       return { run: await stopRun(ctx), errorKind: 'stopped' }
     }
-    const row = await startStep(env.db, { run_id: ctx.run.id, ...stepRow(step, index) })
+    const row = await dual(startStep(env.db, { run_id: ctx.run.id, ...stepRow(step, index) }))
     const end =
       step.kind === 'claude' ? await claudeStep(ctx, step, index) : await runStep(ctx, step)
-    await endStep(env.db, row.id, {
-      status: stepStatus(end),
-      exit_code: end.exitCode ?? null,
-      output: end.output ?? null,
-    })
+    await dual(
+      endStep(env.db, row.id, {
+        status: stepStatus(end),
+        exit_code: end.exitCode ?? null,
+        output: end.output ?? null,
+      }),
+    )
     if ('next' in end) continue
     await skipFrom(index + 1)
     if ('interrupted' in end) return { run: end.interrupted, errorKind: end.errorKind }
@@ -782,7 +817,7 @@ const executeCard = async (
   const handle = openRun(env, run.id)
   try {
     const runDir = await prepareRunDir(env, run.id, card.id)
-    const environment = await childEnv(env)
+    const environment = await dual(childEnv(env))
     return await play({
       env,
       project,
@@ -792,9 +827,9 @@ const executeCard = async (
       steps: chosen.steps,
       runDir,
       childEnvironment: environment,
-      head: await headOf(dir, environment),
+      head: await dual(headOf(dir, environment)),
       logFile: run.log_path ?? join(logDir, `${String(run.id)}.jsonl`),
-      staleMinutes: (await getSettings(env.db)).stale_minutes,
+      staleMinutes: (await dual(getSettings(env.db))).stale_minutes,
       seq: { value: 0 },
       handle,
       claudeDone: false,
@@ -815,14 +850,16 @@ const executeCard = async (
  */
 const broke = async (env: WorkerEnv, run: Run, card: Card, error: unknown) => {
   const message = error instanceof Error ? error.message : String(error)
-  await stopRunningSteps(env.db, [run.id])
+  await dual(stopRunningSteps(env.db, [run.id]))
   await returnCard(env, card.id, true, 'its run broke')
-  return updateRun(env.db, run.id, {
-    status: 'failed',
-    ended_at: new Date(),
-    error: `the run broke: ${message}`.slice(0, 2000),
-    error_kind: 'crash',
-  })
+  return dual(
+    updateRun(env.db, run.id, {
+      status: 'failed',
+      ended_at: new Date(),
+      error: `the run broke: ${message}`.slice(0, 2000),
+      error_kind: 'crash',
+    }),
+  )
 }
 
 /** Whether the card's playbook has a Claude step. */
@@ -841,13 +878,15 @@ const playbookOf = (project: Project, card: Card) => {
 const noPlaybook = async (env: WorkerEnv, project: Project, card: Card, run: Run) => {
   const tag = card.tags.find((t) => t.startsWith(PLAYBOOK_TAG)) ?? ''
   const reason = `${project.name} has no playbook "${tag.slice(PLAYBOOK_TAG.length)}" (tag ${tag})`
-  await moveCard(env.db, card.id, { status: 'review', reason })
-  return updateRun(env.db, run.id, {
-    status: 'failed',
-    ended_at: new Date(),
-    error: reason,
-    error_kind: 'step',
-  })
+  await dual(moveCard(env.db, card.id, { status: 'review', reason }))
+  return dual(
+    updateRun(env.db, run.id, {
+      status: 'failed',
+      ended_at: new Date(),
+      error: reason,
+      error_kind: 'step',
+    }),
+  )
 }
 
 export const isDir = async (path: string) =>

@@ -6,6 +6,7 @@ import { eq } from 'drizzle-orm'
 import type { Executor } from '../db'
 import { settings, type AgentQuota, type Leftover } from '../db/schema'
 import { recentSessions, record, tail } from './agent-files'
+import { dual } from '../effect/bridge'
 
 /**
  * How much of each agent's usage limits is spent: Claude's from the `rate_limit_event` its
@@ -123,9 +124,9 @@ const limitsOfLine = (line: string, fileTime: number): AgentLimits | null => {
 /** Codex's windows from its newest session file that has them. */
 export const codexLimits = async (): Promise<AgentLimits> => {
   const home = process.env['CODEX_HOME'] ?? join(homedir(), '.codex')
-  for (const file of (await recentSessions(join(home, 'sessions'))).slice(0, 5)) {
+  for (const file of (await dual(recentSessions(join(home, 'sessions')))).slice(0, 5)) {
     // one that went since it was listed says nothing: the next newest is asked
-    const text = await tail(file.path).catch(() => '')
+    const text = await dual(tail(file.path)).catch(() => '')
     for (const line of text.split('\n').reverse()) {
       const found = limitsOfLine(line, file.mtime)
       if (found) return found

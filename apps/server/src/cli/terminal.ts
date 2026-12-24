@@ -4,6 +4,7 @@ import { loadBoard, renderBoard, type Board } from './cards'
 import { choice, type Context } from './context'
 import { clean } from './output'
 import { usage } from './errors'
+import { dual } from '../effect/bridge'
 
 export const completion = (shell: string | undefined) => {
   const groups = new Map<string, string[]>()
@@ -114,7 +115,7 @@ const paint = async (ctx: Context, s: State, b: Board) => {
   const width = Math.max(10, process.stdout.columns)
   const height = process.stdout.rows
   if (!s.details || !item) return frame(b, s, width, height)
-  const c = await ctx.request('get', 'cards/:id', { id: item.id })
+  const c = await dual(ctx.request('get', 'cards/:id', { id: item.id }))
   return [
     b.project + ' / #' + String(c.id) + ' ' + c.title,
     c.status + '  ' + c.tags.join(' '),
@@ -132,7 +133,7 @@ const paint = async (ctx: Context, s: State, b: Board) => {
 const watch = async (ctx: Context) => {
   let last = ''
   for (;;) {
-    const board = await loadBoard(ctx)
+    const board = await dual(loadBoard(ctx))
     const next = ctx.values.json ? JSON.stringify(board) : renderBoard(board)
     if (next !== last)
       console.log((process.stdout.isTTY && !ctx.values.json ? '\x1b[2J\x1b[H' : '') + next)
@@ -158,11 +159,11 @@ export const terminal = async (ctx: Context) => {
   process.stdout.write('\x1b[?1049h\x1b[?25l')
   try {
     let refresh = Date.now() + 2000
-    let board = await loadBoard(ctx)
+    let board = await dual(loadBoard(ctx))
     let previous = ''
     while (!state.quit) {
       if (Date.now() >= refresh) {
-        board = await loadBoard(ctx)
+        board = await dual(loadBoard(ctx))
         refresh = Date.now() + 2000
       }
       const key = JSON.stringify([state, refresh, process.stdout.columns, process.stdout.rows])

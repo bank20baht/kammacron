@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
 import { claimCard, pickableCards } from '../src/services/cards'
 import { must, testApp, type TestApp } from './helpers'
+import { dual } from '../src/effect/bridge'
 
 type Card = {
   id: number
@@ -177,23 +178,23 @@ describe('worker selection', () => {
       { project_id: projectId, title: 'human', tags: ['auto-pilot'], human: true, priority: 99 },
       { project_id: projectId, title: 'untagged', priority: 99 },
     ])
-    const picked = await pickableCards(t.ctx.db, projectId, 10)
+    const picked = await dual(pickableCards(t.ctx.db, projectId, 10))
     expect(picked.map((c) => c.title)).toEqual(['high', 'low', 'dep'])
 
     await t.json('POST', `/api/cards/${String(must(dep).id)}/move`, { status: 'done' })
-    const after = await pickableCards(t.ctx.db, projectId, 10)
+    const after = await dual(pickableCards(t.ctx.db, projectId, 10))
     expect(after.map((c) => c.id)).toEqual([must(blocked).id, must(high).id, must(low).id])
 
     const claims = await Promise.all([
-      claimCard(t.ctx.db, must(high).id, 1),
-      claimCard(t.ctx.db, must(high).id, 2),
+      dual(claimCard(t.ctx.db, must(high).id, 1)),
+      dual(claimCard(t.ctx.db, must(high).id, 2)),
     ])
     expect(claims.filter(Boolean)).toHaveLength(1)
   })
 
   test('nothing is picked while the project has no repo or the worker is off', async () => {
     await create([{ project_id: projectId, title: 'x', tags: ['auto-pilot'] }])
-    expect(await pickableCards(t.ctx.db, projectId)).toHaveLength(0)
+    expect(await dual(pickableCards(t.ctx.db, projectId))).toHaveLength(0)
   })
 })
 
@@ -269,11 +270,13 @@ describe('runs search', () => {
     ])
     const { createRun } = await import('../src/services/runs')
     for (const card of [must(a), must(b), must(a)])
-      await createRun(t.ctx.db, {
-        project_id: projectId,
-        card_id: card.id,
-        log_path: null,
-      })
+      await dual(
+        createRun(t.ctx.db, {
+          project_id: projectId,
+          card_id: card.id,
+          log_path: null,
+        }),
+      )
     const found = await t.json<{ rows: { card_id: number }[]; total: number }>(
       'POST',
       '/api/runs/search',
@@ -344,17 +347,21 @@ describe('a run and its events', () => {
   test('the newest page, earlier pages by `before`, and how many there are', async () => {
     const [card] = await create([{ project_id: projectId, title: 'long run' }])
     const { addRunEvent, createRun } = await import('../src/services/runs')
-    const run = await createRun(t.ctx.db, {
-      project_id: projectId,
-      card_id: must(card).id,
-      log_path: null,
-    })
+    const run = await dual(
+      createRun(t.ctx.db, {
+        project_id: projectId,
+        card_id: must(card).id,
+        log_path: null,
+      }),
+    )
     for (let seq = 1; seq <= 450; seq++)
-      await addRunEvent(t.ctx.db, run.id, seq, {
-        type: 'assistant',
-        summary: `line ${String(seq)}`,
-        data: null,
-      })
+      await dual(
+        addRunEvent(t.ctx.db, run.id, seq, {
+          type: 'assistant',
+          summary: `line ${String(seq)}`,
+          data: null,
+        }),
+      )
     type Page = { events: { seq: number }[]; events_total: number }
     const seqs = (p: Page) => p.events.map((e) => e.seq)
     const newest = await t.json<Page>('GET', `/api/runs/${String(run.id)}`)
@@ -415,11 +422,13 @@ describe('calendar', () => {
     })
     const [card] = await create([{ project_id: projectId, title: 'login bug' }])
     const { createRun } = await import('../src/services/runs')
-    await createRun(t.ctx.db, {
-      project_id: projectId,
-      card_id: must(card).id,
-      log_path: null,
-    })
+    await dual(
+      createRun(t.ctx.db, {
+        project_id: projectId,
+        card_id: must(card).id,
+        log_path: null,
+      }),
+    )
     const from = new Date(Date.now() - 86_400_000).toISOString()
     const to = new Date(Date.now() + 86_400_000).toISOString()
     const cal = await t.json<{

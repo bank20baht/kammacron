@@ -21,6 +21,7 @@ import {
   schedules,
   settings,
 } from '../db/schema'
+import { dual } from '../effect/bridge'
 
 /**
  * What kammacron keeps, for how long, and the housekeeping that lets go of the rest: run logs
@@ -425,8 +426,8 @@ export const removeProject = async (db: Executor, dataDir: string, id: number) =
 export const cleanUp = async (db: Executor, dataDir: string) => {
   const { part, failed } = parts()
   const done = await housekeep(db, dataDir, await retentionOf(db), part)
-  await part('orphan files', () => purgeOrphans(db, join(dataDir, 'files')))
-  await part('expired OAuth rows', async () => purgeOAuth(db))
+  await part('orphan files', () => dual(purgeOrphans(db, join(dataDir, 'files'))))
+  await part('expired OAuth rows', async () => dual(purgeOAuth(db)))
   await vacuum(db)
   if (failed.length > 0) throw new Error(`housekeeping did not finish: ${failed.join('; ')}`)
   return done

@@ -6,6 +6,7 @@ import { cards, projects, runs, scheduleRuns, schedules } from '../db/schema'
 import { CalendarRangeError } from './calendar-errors'
 import { cronTimes } from './cron'
 import { getSettings } from './settings'
+import { dual } from '../effect/bridge'
 
 /** How often the housekeeping runs, from the process start. */
 export const HOUSEKEEPING_MINUTES = 24 * 60
@@ -178,7 +179,7 @@ const listCronJobs = async (
   status: LoopStatus,
   range: Range | null = null,
 ): Promise<CronJob[]> => {
-  const settings = await getSettings(db)
+  const settings = await dual(getSettings(db))
   const live = (await db.select().from(projects).orderBy(asc(projects.id))).filter(
     (p) => !p.archived,
   )

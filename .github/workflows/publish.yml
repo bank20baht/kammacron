@@ -22,16 +22,15 @@ jobs:
   checks:
     uses: ./.github/workflows/ci.yml
 
-  npm:
-    name: publish to npm
+  package:
+    name: build the package
     needs: checks
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      id-token: write # Trusted Publishing and the provenance statement
+    timeout-minutes: 15
+    outputs:
+      dist_tag: ${{ steps.version.outputs.dist_tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Version from the tag
         id: version
@@ -50,29 +49,48 @@ jobs:
           echo "dist_tag=$dist_tag" >> "$GITHUB_OUTPUT"
 
       - uses: ./.github/actions/setup
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          registry-url: https://registry.npmjs.org
 
       - run: bun run pack
         env:
           KAMMACRON_VERSION: ${{ steps.version.outputs.version }}
 
-      - name: Install the package as a user would and run it
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          tarball="$(cd dist/package && npm pack --silent --pack-destination "$RUNNER_TEMP")"
-          mkdir "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
-          echo '{}' > package.json
-          bun add "$RUNNER_TEMP/$tarball"
-          got="$(bun node_modules/.bin/kammacron version)"
-          echo "$got"
-          [[ "$got" == *"$VERSION"* ]]
+      # installed into an empty folder as a user would, then `version` and a real `start`
+      - run: bun run smoke
 
-      # ./ or npm reads dist/package as a GitHub repository
-      - run: npm publish ./dist/package --access public --provenance --tag "$DIST_TAG"
+      - name: The file that goes to npm
+        run: |
+          mkdir "$RUNNER_TEMP/out"
+          cd dist/package && npm pack --pack-destination "$RUNNER_TEMP/out"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package
+          path: ${{ runner.temp }}/out/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  npm:
+    name: publish to npm
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write # Trusted Publishing and the provenance statement
+    steps:
+      # No checkout and no install: this job holds the right to publish, so it runs nothing from
+      # the repository or its dependencies, only npm on the file the job before built and ran.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: package
+          path: package
+
+      - run: npm publish ./package/*.tgz --access public --provenance --tag "$DIST_TAG"
         env:
-          DIST_TAG: ${{ steps.version.outputs.dist_tag }}
+          DIST_TAG: ${{ needs.package.outputs.dist_tag }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

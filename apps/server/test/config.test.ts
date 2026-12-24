@@ -127,3 +127,106 @@ test('suspension follows consecutive failures and missed jobs can skip', async (
     await t.close()
   }
 })
+
+type Plan = { changes: { name: string; action: string; fields: string[] }[] }
+
+test('a key taken out of the file goes back to its default, the failure card`s tags too', async () => {
+  const t = await testApp()
+  try {
+    await t.json('POST', '/api/projects', { name: 'Demo', slug: 'demo', repo_path: t.dataDir })
+    const sync = (apply: boolean, item: object) =>
+      t.json<Plan>('POST', '/api/projects/1/config', { config: { schedules: [item] }, apply })
+    const bare = { name: 'tests', interval_minutes: 60, command: 'bun test' }
+    const full = {
+      ...bare,
+      retries: 2,
+      overlap: 'queue',
+      timeout_minutes: 5,
+      missed: 'skip',
+      backoff: 'exponential',
+      suspend_after_failures: 5,
+      notify_after_failures: 3,
+      on_failure: { create_card: true, tags: ['ci'] },
+    }
+    await sync(true, full)
+    const [made] = await t.ctx.db.select().from(schedules)
+    expect(made).toMatchObject({ retries: 2, overlap: 'queue', card_tags: ['ci'] })
+
+    // the plan says what the file no longer says, and the apply takes it back
+    const plan = await sync(false, bare)
+    expect(plan.changes[0]?.action).toBe('update')
+    expect([...must(plan.changes[0]).fields].sort().join(' ')).toBe(
+      'backoff card_tags missed notify_after_failures overlap retries suspend_after_failures timeout_minutes',
+    )
+    await sync(true, bare)
+    const [after] = await t.ctx.db.select().from(schedules)
+    expect(after).toMatchObject({
+      retries: 0,
+      overlap: 'skip',
+      timeout_minutes: null,
+      missed: 'run-once',
+      backoff: 'linear',
+      suspend_after_failures: null,
+      notify_after_failures: null,
+      card_tags: [],
+    })
+    expect((await sync(false, bare)).changes[0]?.action).toBe('unchanged')
+  } finally {
+    await t.close()
+  }
+})
+
+test('a job made through the API and a file that says the same of it agree', async () => {
+  const t = await testApp()
+  try {
+    await t.json('POST', '/api/projects', { name: 'Demo', slug: 'demo', repo_path: t.dataDir })
+    const sync = (apply: boolean, item: object) =>
+      t.json<Plan>('POST', '/api/projects/1/config', { config: { schedules: [item] }, apply })
+    const command = { name: 'tests', cron: '0 9 * * *', command: 'bun test' }
+    const agent = { name: 'review', interval_minutes: 30, agent: 'codex', prompt: 'Review it' }
+    for (const job of [command, agent]) {
+      await t.json('POST', '/api/projects/1/schedules', job)
+      // the defaults a file falls back on are the ones a new job has
+      expect((await sync(false, job)).changes[0]).toMatchObject({ action: 'unchanged', fields: [] })
+    }
+    // changed in the web app since: the file wins, and says where it differs
+    await t.json('PATCH', '/api/schedules/1', { retries: 3, model: 'x' })
+    expect((await sync(false, command)).changes[0]?.fields.sort()).toEqual(['model', 'retries'])
+  } finally {
+    await t.close()
+  }
+})
+
+test('on or off is left as it is by a file that does not say, and set by one that does', async () => {
+  const t = await testApp()
+  try {
+    await t.json('POST', '/api/projects', { name: 'Demo', slug: 'demo', repo_path: t.dataDir })
+    const sync = (item: object) =>
+      t.json<Plan>('POST', '/api/projects/1/config', {
+        config: { schedules: [item] },
+        apply: true,
+      })
+    const job = { name: 'tests', interval_minutes: 60, command: 'bun test' }
+    await sync(job)
+    // turned off by a person, or by the worker after it failed too often
+    await t.json('PATCH', '/api/schedules/1', { enabled: false })
+    expect((await sync(job)).changes[0]?.action).toBe('unchanged')
+    expect((await t.ctx.db.select().from(schedules))[0]?.enabled).toBe(false)
+    expect((await sync({ ...job, enabled: true })).changes[0]?.fields).toEqual(['enabled'])
+    expect((await t.ctx.db.select().from(schedules))[0]?.enabled).toBe(true)
+  } finally {
+    await t.close()
+  }
+})
+
+test('the failure card`s tags: `on_failure` names them, else `card_tags` does', () => {
+  const tags = (extra: object) =>
+    parseConfig({ schedules: [{ name: 'j', interval_minutes: 5, command: 'true', ...extra }] })
+      .schedules[0]?.card_tags
+  expect(tags({})).toEqual([])
+  expect(tags({ card_tags: ['a'] })).toEqual(['a'])
+  expect(tags({ on_failure: { create_card: true, tags: ['ci'] } })).toEqual(['ci'])
+  // the key alone asks for nothing a failing job does not do already
+  expect(tags({ on_failure: { create_card: true } })).toEqual([])
+  expect(tags({ card_tags: ['a'], on_failure: { create_card: true } })).toEqual(['a'])
+})

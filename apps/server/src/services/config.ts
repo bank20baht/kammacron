@@ -10,6 +10,7 @@ import { knownTimezone, nextCron } from './cron'
 import { checkSchedule, scheduleService, shapeProblem } from './schedules'
 
 const strict = { additionalProperties: false }
+const everyField = t.Object(scheduleFields)
 const configSchema = t.Object(
   {
     project: t.Optional(t.String({ minLength: 1 })),
@@ -19,6 +20,8 @@ const configSchema = t.Object(
         [
           t.Object({
             name: scheduleFields.name,
+            // a failing command or URL opens a card whether this is written or not: the key is
+            // kept for the files that have it, and for the tags it gives that card
             on_failure: t.Optional(
               t.Object(
                 { create_card: t.Literal(true), tags: t.Optional(t.Array(t.String())) },
@@ -26,7 +29,7 @@ const configSchema = t.Object(
               ),
             ),
           }),
-          t.Partial(t.Omit(t.Object(scheduleFields), ['name'])),
+          t.Partial(t.Omit(everyField, ['name'])),
         ],
         strict,
       ),
@@ -35,6 +38,43 @@ const configSchema = t.Object(
   },
   strict,
 )
+
+/**
+ * What a schedule is when the file says no more of it: what one made through the API with the
+ * same keys would be. A key taken out of the file goes back to this at the next apply, so the
+ * file is all there is to read, and a plan that says "unchanged" means the two agree.
+ *
+ * Two keys are not here. `timezone` falls back on the file's own. `enabled` is a switch, turned
+ * by a person and by the worker (a job suspended after failing too often): an apply that does not
+ * name it leaves it as it is, and one that does sets it.
+ */
+const DEFAULTS: Omit<typeof everyField.static, 'name' | 'timezone' | 'enabled'> = {
+  ssh_host: null,
+  docker_image: null,
+  create_card: null,
+  backoff: 'linear',
+  missed: 'run-once',
+  suspend_after_failures: null,
+  notify_after_failures: null,
+  command: null,
+  url: null,
+  expect_status: null,
+  playbook: null,
+  agent: null,
+  fallback_agent: null,
+  leftover: null,
+  prompt: null,
+  use_board: true,
+  model: null,
+  claude_agent: null,
+  cron: null,
+  interval_minutes: 1440,
+  random_minutes: 0,
+  timeout_minutes: null,
+  retries: 0,
+  overlap: 'skip',
+  card_tags: [],
+}
 const validator = getSchemaValidator(configSchema)
 const bad = (message: string) => invalid('INVALID_CONFIG', message)
 export const parseConfig = (raw: unknown) => {
@@ -50,21 +90,11 @@ export const parseConfig = (raw: unknown) => {
     if (!fields.cron && !fields.interval_minutes)
       throw bad(fields.name + ' needs cron or interval_minutes')
     const item = {
-      ssh_host: null,
-      docker_image: null,
-      fallback_agent: null,
-      leftover: null,
-      claude_agent: null,
-      random_minutes: 0,
-      agent: null,
-      command: null,
-      url: null,
-      playbook: null,
-      create_card: null,
-      cron: null,
+      ...DEFAULTS,
       timezone: config.timezone ?? null,
       ...fields,
-      ...(on_failure ? { card_tags: on_failure.tags ?? [] } : {}),
+      // the tags of the card a failing job opens: `on_failure` gives them, else `card_tags` does
+      card_tags: on_failure?.tags ?? fields.card_tags ?? [],
     }
     const issue = shapeProblem(item)
     if (issue) throw issue

@@ -90,6 +90,8 @@ const template = (v: Args['values']) =>
     : null
 const fields = (v: Args['values']) => {
   if (v.cron && v.every) return usage('Choose --cron or --every')
+  // a failing command or URL opens a card whether this is passed or not: the flag is still taken
+  // (and checked) for the scripts that pass it, and `--tag` names that card's tags
   if (v['on-failure']) choice(v['on-failure'], ['create-card'])
   const runner = v.command ?? v.url ?? v.agent ?? v.playbook ?? v['create-card']
   return {

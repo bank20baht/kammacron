@@ -1,5 +1,6 @@
 #!/usr/bin/env -S bun --no-env-file --config=/dev/null
-import { runService } from './effect/run'
+import { Cause } from 'effect'
+import { causeOf, logFailure, runService } from './effect/run'
 // the flags keep the current folder's .env and bunfig.toml out: they could run code as the owner
 import { realpathSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
@@ -191,7 +192,7 @@ const main = async () => {
       void handle
         .stop()
         .catch((error: unknown) => {
-          console.error('kammacron: stopping failed:', error)
+          logFailure('stopping', causeOf(error) ?? Cause.die(error))
         })
         .finally(() => process.exit(0))
     }

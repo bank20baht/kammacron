@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
+import { DrizzleQueryError } from 'drizzle-orm'
 import { Cause, Context, Effect, Exit } from 'effect'
 
 import type { Executor, Tx } from '../db'
@@ -137,10 +138,39 @@ const pathOf = (cause: Cause.Cause<unknown>): string => {
 }
 
 /**
+ * Takes the values out of every failed query behind a failure, before it is put into words. Drizzle
+ * writes them into its message ("params: …"), and they are whatever was being saved: a cron job's
+ * command with a token in it, a prompt, an OAuth grant. The query itself and the driver's own error
+ * under it stay, which is what a fault is found with.
+ */
+const withoutValues = (cause: Cause.Cause<unknown>): Cause.Cause<unknown> => {
+  for (const reason of cause.reasons) {
+    let at: unknown = Cause.isFailReason(reason)
+      ? reason.error
+      : Cause.isDieReason(reason)
+        ? reason.defect
+        : undefined
+    for (let depth = 0; depth < 8 && at instanceof Error; depth++) {
+      if (at instanceof DrizzleQueryError) {
+        const whole = at.message
+        const query = `Failed query: ${at.query}`
+        // the stack first: it begins with the message, and is what a trace prints
+        at.stack = at.stack?.split(whole).join(query) ?? query
+        at.message = query
+        at.params = []
+      }
+      at = at.cause
+    }
+  }
+  return cause
+}
+
+/**
  * A failure as words: `message` for a person (what failed), `where` for whoever looks for it
  * (the functions it passed), `trace` for the log (all of it, with files and lines).
  */
-export const explain = (cause: Cause.Cause<unknown>) => {
+export const explain = (failure: Cause.Cause<unknown>) => {
+  const cause = withoutValues(failure)
   const thrown = Cause.squash(cause)
   return {
     message: thrown instanceof Error ? thrown.message : String(thrown),
@@ -156,7 +186,7 @@ export const explain = (cause: Cause.Cause<unknown>) => {
 export const logFailure = (what: string, cause: Cause.Cause<unknown>): string => {
   const ref = randomUUID().slice(0, 8)
   console.error(
-    `[${new Date().toISOString()}] kammacron: ${what} failed (ref ${ref})\n${Cause.pretty(cause)}`,
+    `[${new Date().toISOString()}] kammacron: ${what} failed (ref ${ref})\n${Cause.pretty(withoutValues(cause))}`,
   )
   return ref
 }

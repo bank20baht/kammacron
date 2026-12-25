@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { sql } from 'drizzle-orm'
 import { Cause, Effect, Exit } from 'effect'
 
 import { alerts } from '../src/db/schema'
@@ -253,6 +254,48 @@ describe('a failure of kammacron itself, over HTTP', () => {
       expect(said).toContain('at cards.listCards (')
     } finally {
       await t.close()
+    }
+  })
+
+  test('says nothing of the values a failed query carried', async () => {
+    const t = await testApp()
+    try {
+      await t.json('POST', '/api/projects', { slug: 'p', name: 'P' })
+      let response: Response | undefined
+      const said = await stderrOf(async () => {
+        // Postgres takes no NUL in a text, so the insert fails with the command among its values
+        response = await t.call('POST', '/api/projects/1/schedules', {
+          name: 'a\u0000b',
+          command: 'PASS=mine-4242 ./deploy.sh\necho second-line-4242',
+        })
+      })
+      expect(response?.status).toBe(500)
+      // the query and the driver's own words are there to find the fault with
+      expect(said).toContain('database (schedules.insert): invalid byte sequence')
+      expect(said).toContain('Failed query: insert into "schedules"')
+      expect(said).not.toContain('4242')
+      expect(await response?.text()).not.toContain('4242')
+    } finally {
+      await t.close()
+    }
+  })
+
+  test('nor when the query never went through tryDb', async () => {
+    const database = await openDatabase()
+    try {
+      const thrown: unknown = await database.db
+        .execute(sql`select ${'mine-4242'}::integer`)
+        .catch((error: unknown) => error)
+      let words = ''
+      const said = await stderrOf(() => {
+        words = logged('recording a run', Cause.die(new Error('wrapped', { cause: thrown })))
+        words += logged('recording a run', Cause.die(thrown))
+        return Promise.resolve()
+      })
+      expect(said).toContain('Failed query: select $1::integer')
+      expect(said + words).not.toContain('params:')
+    } finally {
+      await database.close()
     }
   })
 

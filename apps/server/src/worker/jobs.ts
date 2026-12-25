@@ -1,4 +1,4 @@
-import { runService, tryDb, fromTask, orLog, logged, transaction } from '../effect/run'
+import { tryDb, fromTask, orLog, logged, transaction } from '../effect/run'
 import { Effect } from 'effect'
 import { and, desc, eq, like, sql, isNull, isNotNull, or, lte } from 'drizzle-orm'
 
@@ -32,7 +32,7 @@ type JobHandle = {
 /** The jobs going now, by the id of their time (`schedule_runs.id`). */
 export type Jobs = Map<number, JobHandle>
 
-/** What `schedules.last_result` says while a job goes: the list shows Stop for it. */
+/** What `schedules.last_result` says from a job's claim until a run of it ends. */
 export const JOB_RUNNING = 'running'
 
 /** Who a job's comments are by: the worker, as the board names it. */
@@ -86,12 +86,19 @@ export const claimJob = Effect.fn('jobs.claimJob')(function* (
   return claimed.length > 0
 })
 
+/** What the history keeps of the schedule itself: it may be renamed, or run something else, later. */
+const asItIs = (schedule: Schedule) => ({
+  schedule_id: schedule.id,
+  schedule_name: schedule.name,
+  kind: schedule.url === null ? ('command' as const) : ('url' as const),
+})
+
 /** Its last time is still going and it does not overlap: this time is kept as skipped. */
 export const skipJob = Effect.fn('jobs.skipJob')(function* (env: WorkerEnv, schedule: Schedule) {
   const now = new Date()
   yield* tryDb('jobs.skipJob', () =>
     env.db.insert(scheduleRuns).values({
-      schedule_id: schedule.id,
+      ...asItIs(schedule),
       project_id: schedule.project_id,
       status: 'skipped',
       started_at: now,
@@ -113,6 +120,7 @@ const commandOnce = async (
   env: WorkerEnv,
   schedule: Schedule,
   dir: string,
+  variables: Record<string, string>,
   onChunk: (text: string) => void,
   hold: (running: { stop: () => void; kill: () => void }) => void,
 ): Promise<Attempt> => {
@@ -124,7 +132,7 @@ const commandOnce = async (
       dockerImage: schedule.docker_image,
       command: schedule.command ?? 'true',
       cwd: dir,
-      env: await runService(childEnv(env)),
+      env: variables,
       timeoutMs: minutes * 60_000,
       secrets: [env.apiToken(), ...passedSecrets()].filter(Boolean),
       onChunk,
@@ -387,13 +395,19 @@ const tryJob = Effect.fn('jobs.tryJob')(function* (
   }
   // asked each time: Stop sets it while a try, or the wait after one, is awaited
   const halted = () => control.halted
+  let last = NOT_TRIED
   for (let attempts = 1; ; attempts++) {
-    const last =
-      schedule.url === null
-        ? yield* fromTask('running a command', () =>
-            commandOnce(env, schedule, dir, control.onChunk, hold),
-          )
-        : yield* fromTask('checking a URL', () => urlOnce(schedule, hold))
+    const variables = schedule.url === null ? yield* childEnv(env) : {}
+    // asked in the task, with nothing awaited between the answer and the start: a process begun
+    // after Stop, or after kammacron has stopped, is one nobody waits for or ends
+    const tried = yield* fromTask('running a job', () => {
+      if (halted()) return Promise.resolve(null)
+      return schedule.url === null
+        ? commandOnce(env, schedule, dir, variables, control.onChunk, hold)
+        : urlOnce(schedule, hold)
+    })
+    if (tried === null) return { last, attempts: attempts - 1 }
+    last = tried
     control.current = null
     if (last.ok || halted() || attempts > schedule.retries) return { last, attempts }
     yield* fromTask('waiting to retry', () =>
@@ -406,7 +420,6 @@ const tryJob = Effect.fn('jobs.tryJob')(function* (
       ),
     )
     control.wakePause = null
-    if (halted()) return { last, attempts }
   }
 })
 
@@ -416,11 +429,22 @@ const statusOf = (last: Attempt, halted: boolean): RunStatus => {
   return last.timedOut ? 'timed_out' : 'failed'
 }
 
-/** What a time's end means for its schedule: the last result, the streak and the card. */
+/** What decides how a run ends. */
+const DECIDES = [
+  'command',
+  'url',
+  'expect_status',
+  'ssh_host',
+  'docker_image',
+  'timeout_minutes',
+  'retries',
+] as const
+
+/** What a time's end means for its schedule (`began`: as it was then): the last result, the streak and the card. */
 const settle = Effect.fn('jobs.settle')(function* (
   env: WorkerEnv,
   project: JobProject,
-  scheduleId: number,
+  began: Schedule,
   status: RunStatus,
   last: Attempt,
 ) {
@@ -436,10 +460,21 @@ const settle = Effect.fn('jobs.settle')(function* (
       }
       // read again: it may have been changed, or removed, while this went
       const [fresh] = yield* tryDb('jobs.lockSchedule', () =>
-        db.select().from(schedules).where(eq(schedules.id, scheduleId)).for('update'),
+        db.select().from(schedules).where(eq(schedules.id, began.id)).for('update'),
       )
       if (!fresh) return
-      const said = { last_exit_code: last.exitCode, last_result: resultText(fresh, status, last) }
+      const said = { last_exit_code: last.exitCode, last_result: resultText(began, status, last) }
+      if (DECIDES.some((key) => began[key] !== fresh[key])) {
+        // It was changed while this went, so this end is the old job's: the history has it, and it
+        // neither fails the new one (a streak, a card, a suspension) nor clears it.
+        yield* tryDb('jobs.recordOldResult', () =>
+          db
+            .update(schedules)
+            .set(said)
+            .where(and(eq(schedules.id, fresh.id), eq(schedules.last_result, JOB_RUNNING))),
+        )
+        return
+      }
       if (status === 'stopped') {
         yield* tryDb('jobs.recordStop', () =>
           db.update(schedules).set(said).where(eq(schedules.id, fresh.id)),
@@ -490,7 +525,7 @@ export const runJob = Effect.fn('jobs.runJob')(function* (
   const [time] = yield* tryDb('jobs.runJob', () =>
     env.db
       .insert(scheduleRuns)
-      .values({ schedule_id: schedule.id, project_id: project.id, started_at: started })
+      .values({ ...asItIs(schedule), project_id: project.id, started_at: started })
       .returning({ id: scheduleRuns.id }),
   )
   if (!time) throw new Error('expected a row back from the database')
@@ -501,7 +536,8 @@ export const runJob = Effect.fn('jobs.runJob')(function* (
     text = (text + chunk).slice(-16000)
     offset += chunk.length
   }
-  const control: Control = { onChunk, halted: false, current: null, wakePause: null }
+  // one claimed as kammacron began to stop is halted from the start: Stop has been round already
+  const control: Control = { onChunk, halted: env.stopping, current: null, wakePause: null }
   const end = (how: 'stop' | 'kill') => () => {
     control.halted = true
     control.current?.[how]()
@@ -548,5 +584,5 @@ export const runJob = Effect.fn('jobs.runJob')(function* (
       })
       .where(eq(scheduleRuns.id, time.id)),
   )
-  yield* settle(env, project, schedule.id, status, last)
+  yield* settle(env, project, schedule, status, last)
 })

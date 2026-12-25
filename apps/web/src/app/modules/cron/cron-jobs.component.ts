@@ -132,7 +132,7 @@ import '@20baht/ui/components/skeleton'
           @if (randomOf(s); as random) {
             <baht-badge tone="neutral" [label]="random"></baht-badge>
           }
-          @if (isRunning(s)) {
+          @if (s.running_count > 0) {
             <baht-badge tone="info" [label]="t('project.schedules.running')"></baht-badge>
           } @else if (s.fail_streak > 0) {
             <baht-badge
@@ -157,7 +157,7 @@ import '@20baht/ui/components/skeleton'
               t('project.schedules.lastRun')
             }}</baht-button>
           }
-          @if (isRunning(s)) {
+          @if (s.running_count > 0) {
             <baht-button
               size="sm"
               variant="ghost"
@@ -288,15 +288,6 @@ export class CronJobsComponent {
 
   /** The job whose history is open. */
   protected readonly history = signal<{ id: number; name: string } | null>(null)
-
-  /** A command or URL check going now: the server says so in its last result. */
-  protected isRunning(s: {
-    command: string | null
-    url: string | null
-    last_result: string | null
-  }) {
-    return (s.command !== null || s.url !== null) && s.last_result === 'running'
-  }
 
   protected runNow(id: number, name: string): Promise<void> {
     return this.act(

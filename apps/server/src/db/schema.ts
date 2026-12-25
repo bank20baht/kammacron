@@ -1,4 +1,5 @@
 import { idempotencyTable } from '@20baht/elysia-idempotency/pg'
+import { sql } from 'drizzle-orm'
 import {
   boolean,
   doublePrecision,
@@ -468,6 +469,9 @@ export const SCHEDULE_RUN_STATUSES = [
   'stale',
 ] as const
 
+/** What a run of a schedule was: a command, a URL check, or a card it opened. */
+export const JOB_KINDS = ['command', 'url', 'card'] as const
+
 export const scheduleRuns = pgTable(
   'schedule_runs',
   {
@@ -478,6 +482,9 @@ export const scheduleRuns = pgTable(
     project_id: integer('project_id')
       .notNull()
       .references(() => projects.id, { onDelete: 'cascade' }),
+    /** The schedule's name and what it ran when this time began: both may be changed after. */
+    schedule_name: text('schedule_name').notNull(),
+    kind: text('kind', { enum: JOB_KINDS }).notNull(),
     status: text('status', { enum: SCHEDULE_RUN_STATUSES }).notNull().default('running'),
     started_at: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
     ended_at: timestamp('ended_at', { withTimezone: true }),
@@ -494,6 +501,10 @@ export const scheduleRuns = pgTable(
   (t) => [
     index('schedule_runs_started').on(t.started_at),
     index('schedule_runs_schedule').on(t.schedule_id, t.started_at),
+    // the few going now, asked for each time a list of jobs or the status is drawn
+    index('schedule_runs_running')
+      .on(t.schedule_id)
+      .where(sql`${t.status} = 'running'`),
   ],
 )
 

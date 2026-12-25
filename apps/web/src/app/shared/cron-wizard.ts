@@ -773,8 +773,10 @@ export const cronEditStart = (
 }
 
 /** The fields that say what a job runs; a job runs one, so the others go when it changes. */
-const RUN_FIELDS = [
+const RUN_FIELDS: readonly string[] = [
   'command',
+  'ssh_host',
+  'docker_image',
   'url',
   'expect_status',
   'playbook',
@@ -784,12 +786,13 @@ const RUN_FIELDS = [
   'prompt',
   'model',
   'claude_agent',
-] as const
+]
 
 /**
  * The change as `PATCH /schedules/:id` takes it: only what differs from where the edit started,
  * so an untouched field (an interval, a model the form does not list) stays as it was. Another
- * kind clears the fields of the old one. Empty when nothing changed.
+ * kind clears the fields of the old one and sends its own; its name and its times are still sent
+ * only when they are others. Empty when nothing changed.
  */
 export const cronJobPatch = (start: Data, data: Data): Record<string, unknown> => {
   const before: Record<string, unknown> = cronJobBody(start).body
@@ -798,8 +801,10 @@ export const cronJobPatch = (start: Data, data: Data): Record<string, unknown> =
   if (after['cron'] === '') delete after['cron']
   const kindChanged =
     kindOf(start[CRON_STEPS.what]?.['runs']) !== kindOf(data[CRON_STEPS.what]?.['runs'])
-  if (kindChanged) return { ...Object.fromEntries(RUN_FIELDS.map((k) => [k, null])), ...after }
-  return Object.fromEntries(
-    Object.entries(after).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(before[k])),
+  const changed = Object.entries(after).filter(
+    ([k, v]) =>
+      (kindChanged && RUN_FIELDS.includes(k)) || JSON.stringify(v) !== JSON.stringify(before[k]),
   )
+  const cleared = kindChanged ? RUN_FIELDS.map((k) => [k, null] as const) : []
+  return Object.fromEntries([...cleared, ...changed])
 }

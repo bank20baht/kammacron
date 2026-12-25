@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test'
 import { eq } from 'drizzle-orm'
+import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { cards, comments, scheduleRuns, schedules } from '../src/db/schema'
+import type { Db } from '../src/db'
+import { cards, comments, scheduleRuns, schedules, settings } from '../src/db/schema'
 import { must, testApp, type TestApp } from './helpers'
 
 const project = (t: TestApp) =>
@@ -32,6 +34,14 @@ const schedule = async (
     .returning()
   return must(row)
 }
+
+/** A run of a command, as the worker writes one down. */
+const timeOf = (row: typeof schedules.$inferSelect) => ({
+  schedule_id: row.id,
+  project_id: row.project_id,
+  schedule_name: row.name,
+  kind: 'command' as const,
+})
 
 const waitForRun = async (
   t: TestApp,
@@ -172,7 +182,7 @@ test('a command that was going when the process stopped is stale after the next 
   try {
     const { id } = await project(t)
     const row = await schedule(t, id, 'Cut short', new Date(Date.now() + 3_600_000))
-    await t.ctx.db.insert(scheduleRuns).values({ schedule_id: row.id, project_id: id })
+    await t.ctx.db.insert(scheduleRuns).values(timeOf(row))
     await must(t.ctx.scheduler).start()
     const [left] = await timesOf(t, row.id)
     expect(must(left).status).toBe('stale')
@@ -214,14 +224,13 @@ test('a busy day is counted in the database: the calendar gets the day, not each
       new Date(from.getTime() + day * 86_400_000 + minute * 60_000)
     await t.ctx.db.insert(scheduleRuns).values([
       ...Array.from({ length: 40 }, (_, i) => ({
-        schedule_id: row.id,
-        project_id: id,
+        ...timeOf(row),
         status: i < 3 ? ('failed' as const) : ('succeeded' as const),
         started_at: at(0, i),
         ended_at: at(0, i),
       })),
-      { schedule_id: row.id, project_id: id, status: 'succeeded', started_at: at(1, 5) },
-      { schedule_id: row.id, project_id: id, status: 'skipped', started_at: at(1, 6) },
+      { ...timeOf(row), status: 'succeeded', started_at: at(1, 5) },
+      { ...timeOf(row), status: 'skipped', started_at: at(1, 6) },
     ])
     const cal = await t.json<{
       command_runs: { started_at: string }[]
@@ -558,5 +567,191 @@ test('followers read redacted live output and the final chunk', async () => {
     expect(loop.jobTail(id)?.text).toContain('end')
   } finally {
     await t.close()
+  }
+})
+
+/** The schedule as the Cron jobs page lists it. */
+const listed = async (t: TestApp, projectId: number) =>
+  must(
+    (
+      await t.json<{ running_count: number; last_result: string | null }[]>(
+        'GET',
+        `/api/projects/${String(projectId)}/schedules`,
+      )
+    )[0],
+  )
+
+test('two runs beside each other: the list counts the one still going after the other has ended', async () => {
+  const t = await testApp({ worker: true })
+  const release = join(t.dataDir, 'release')
+  try {
+    const { id } = await project(t)
+    // the first to start waits; the one after it ends at once
+    const row = await job(t, id, {
+      command: 'mkdir first 2>/dev/null || exit 0; while [ ! -f release ]; do sleep 0.05; done',
+      overlap: 'parallel',
+    })
+    const loop = must(t.ctx.scheduler)
+    await loop.start()
+    while (!existsSync(join(t.dataDir, 'first'))) await Bun.sleep(20)
+    expect((await listed(t, id)).running_count).toBe(1)
+
+    await t.json('POST', `/api/schedules/${String(row.id)}/run-now`)
+    await waitForRun(t, row.id)
+    // its last result is the second run's: that alone took Stop off the page
+    expect(await listed(t, id)).toMatchObject({ last_result: 'exit 0', running_count: 1 })
+    expect((await t.call('POST', `/api/schedules/${String(row.id)}/stop`)).status).toBe(200)
+    await loop.idle()
+    expect((await listed(t, id)).running_count).toBe(0)
+  } finally {
+    await writeFile(release, '').catch(() => undefined)
+    await t.close()
+  }
+})
+
+test('a run keeps the name and the kind it had, whatever its schedule is changed to', async () => {
+  const t = await testApp({ worker: true })
+  try {
+    const { id } = await project(t)
+    const row = await job(t, id, { name: 'first', command: 'true' })
+    const loop = must(t.ctx.scheduler)
+    await loop.tick()
+    await loop.idle()
+    await t.json('PATCH', `/api/schedules/${String(row.id)}`, {
+      name: 'second',
+      command: null,
+      url: 'https://example.com/health',
+    })
+    const history = await t.json<{ id: string; name: string; kind: string }[]>(
+      'GET',
+      `/api/executions?schedule_id=${String(row.id)}`,
+    )
+    expect(history.map((r) => [r.name, r.kind])).toEqual([['first', 'command']])
+  } finally {
+    await t.close()
+  }
+})
+
+test('a change that sends the same times back does not move the next one', async () => {
+  const t = await testApp()
+  try {
+    const { id } = await project(t)
+    const due = new Date(Date.now() - 1000)
+    const hourly = await job(t, id, { command: 'true', interval_minutes: 60, next_run_at: due })
+    const patch = async (scheduleId: number, body: Record<string, unknown>) =>
+      Date.parse(
+        (
+          await t.json<{ next_run_at: string }>(
+            'PATCH',
+            `/api/schedules/${String(scheduleId)}`,
+            body,
+          )
+        ).next_run_at,
+      )
+    // Run now was asked, and the wizard sends every timing field with a change of kind
+    const same = { cron: null, interval_minutes: 60, timezone: null, random_minutes: 0 }
+    const toUrl = { ...same, command: null, url: 'https://example.com' }
+    expect(await patch(hourly.id, toUrl)).toBe(due.getTime())
+    // the minute picked in a random window stays picked too
+    const picked = new Date(Date.now() + 3_600_000)
+    const windowed = await job(t, id, {
+      command: 'true',
+      cron: '0 9 * * *',
+      random_minutes: 240,
+      next_run_at: picked,
+    })
+    expect(await patch(windowed.id, { cron: '0 9 * * *', random_minutes: 240 })).toBe(
+      picked.getTime(),
+    )
+    // a time that is another one still moves it
+    expect(await patch(hourly.id, { interval_minutes: 30 })).toBeGreaterThan(Date.now() + 1_000_000)
+  } finally {
+    await t.close()
+  }
+})
+
+test('a run from before a change says nothing of the job as it is now', async () => {
+  const t = await testApp({ worker: true })
+  const release = join(t.dataDir, 'release')
+  try {
+    const { id } = await project(t)
+    const row = await job(t, id, {
+      name: 'old',
+      command: 'touch began; while [ ! -f release ]; do sleep 0.05; done; exit 3',
+      suspend_after_failures: 1,
+    })
+    const loop = must(t.ctx.scheduler)
+    await loop.tick()
+    while (!existsSync(join(t.dataDir, 'began'))) await Bun.sleep(20)
+    await t.json('PATCH', `/api/schedules/${String(row.id)}`, { name: 'new', command: 'true' })
+    await writeFile(release, '')
+    await loop.idle()
+
+    // the run is in the history as it ended; the new command is not suspended for it
+    expect(must((await timesOf(t, row.id))[0])).toMatchObject({ status: 'failed', exit_code: 3 })
+    const [after] = await t.ctx.db.select().from(schedules).where(eq(schedules.id, row.id))
+    expect(must(after)).toMatchObject({
+      enabled: true,
+      fail_streak: 0,
+      last_card_id: null,
+      last_result: 'exit 3',
+    })
+    expect(await t.ctx.db.select().from(cards)).toEqual([])
+  } finally {
+    await writeFile(release, '').catch(() => undefined)
+    await t.close()
+  }
+})
+
+/** Calls `then` the first time the worker reaches for `table` with `verb`, before it goes on. */
+const onFirst = (t: TestApp, verb: 'insert' | 'from', table: unknown, then: () => void) => {
+  let done = false
+  const seen = (asked: unknown) => {
+    if (done || asked !== table) return
+    done = true
+    then()
+  }
+  const watch = <T extends object>(target: T): T =>
+    new Proxy(target, {
+      get: (of, key) => {
+        const value: unknown = Reflect.get(of, key)
+        if (typeof value !== 'function') return value
+        return (...args: unknown[]) => {
+          if (key === verb) seen(args[0])
+          const result: unknown = Reflect.apply(value, of, args)
+          return key === 'select' && typeof result === 'object' && result ? watch(result) : result
+        }
+      },
+    })
+  t.ctx.worker.db = watch<Db>(t.ctx.worker.db)
+}
+
+test('kammacron stopping between the claim of a command and its start: it does not run', async () => {
+  // as its run is written down, before Stop can reach it; and as its environment is read, after
+  for (const when of ['insert', 'from'] as const) {
+    const t = await testApp({ worker: true })
+    try {
+      const { id } = await project(t)
+      const row = await job(t, id, { command: 'touch started' })
+      const loop = must(t.ctx.scheduler)
+      let stopped: Promise<void> | undefined
+      const stop = () => {
+        stopped = loop.stop()
+      }
+      if (when === 'insert') onFirst(t, 'insert', scheduleRuns, stop)
+      else
+        onFirst(t, 'insert', scheduleRuns, () => {
+          onFirst(t, 'from', settings, stop)
+        })
+      await loop.tick()
+      await loop.idle()
+      await must(stopped)
+      // stop() waited for it, so its end is written down; and nothing is left to start later
+      expect(must((await timesOf(t, row.id))[0])).toMatchObject({ status: 'stopped', attempts: 0 })
+      await Bun.sleep(300)
+      expect(existsSync(join(t.dataDir, 'started'))).toBe(false)
+    } finally {
+      await t.close()
+    }
   }
 })

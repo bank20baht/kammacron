@@ -1,5 +1,5 @@
 import { tryDb, trySync } from '../effect/run'
-import { asc, desc, eq } from 'drizzle-orm'
+import { asc, count, desc, eq, getTableColumns, sql } from 'drizzle-orm'
 import { Effect } from 'effect'
 
 import type { AppContext } from '../context'
@@ -113,7 +113,8 @@ const firstRun = (s: ScheduleShape & { last_run_at?: Date | null | undefined }) 
 const TIMING = ['interval_minutes', 'cron', 'timezone', 'random_minutes'] as const
 
 /**
- * The next time of a changed schedule: read again when its time, zone or window is another, and
+ * The next time of a changed schedule: read again when its time, zone or window is another (not
+ * when the same one is sent back: a Run now still waiting would move to the next interval), and
  * when it is turned on after a time it was off for went by. That one is not caught up: a deploy at
  * 19:00 turned on in the morning waits for 19:00.
  */
@@ -123,7 +124,8 @@ const nextAfterChange = (
 ): { next_run_at?: Date | null } => {
   const turnedOn = patch.enabled === true && !current.enabled
   const wentBy = current.next_run_at !== null && current.next_run_at <= new Date()
-  if (!TIMING.some((key) => key in patch) && !(turnedOn && wentBy)) return {}
+  const retimed = TIMING.some((key) => patch[key] !== undefined && patch[key] !== current[key])
+  if (!retimed && !(turnedOn && wentBy)) return {}
   const cron = patch.cron === undefined ? current.cron : patch.cron
   if (cron) return firstRun({ ...current, ...patch, cron })
   const minutes = patch.interval_minutes ?? current.interval_minutes
@@ -166,17 +168,34 @@ export const listAgentOptions = Effect.fn('schedules.listAgentOptions')(function
   }
 })
 
-export const listSchedules = Effect.fn('schedules.listSchedules')(
-  (db: Executor, projectId: number) =>
-    tryDb('schedules.list', () =>
-      db
-        .select()
-        .from(schedules)
-        .where(eq(schedules.project_id, projectId))
-        // the order they were added in: a job that just ran does not jump in the list
-        .orderBy(asc(schedules.id)),
-    ),
-)
+/**
+ * A project's schedules, each with how many of its commands or URL checks are going now. That is
+ * counted from the runs: `last_result` is how the last one to end did, and with `overlap: parallel`
+ * another may still be going.
+ */
+export const listSchedules = Effect.fn('schedules.listSchedules')((
+  db: Executor,
+  projectId: number,
+) => {
+  const running = db
+    .select({ schedule_id: scheduleRuns.schedule_id, n: count().as('n') })
+    .from(scheduleRuns)
+    .where(eq(scheduleRuns.status, 'running'))
+    .groupBy(scheduleRuns.schedule_id)
+    .as('running')
+  return tryDb('schedules.list', () =>
+    db
+      .select({
+        ...getTableColumns(schedules),
+        running_count: sql<number>`coalesce(${running.n}, 0)::int`,
+      })
+      .from(schedules)
+      .leftJoin(running, eq(running.schedule_id, schedules.id))
+      .where(eq(schedules.project_id, projectId))
+      // the order they were added in: a job that just ran does not jump in the list
+      .orderBy(asc(schedules.id)),
+  )
+})
 
 export const createSchedule = Effect.fn('schedules.createSchedule')(function* (
   db: Executor,

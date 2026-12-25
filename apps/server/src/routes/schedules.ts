@@ -50,10 +50,11 @@ export const scheduleRoutes = (ctx: AppContext) =>
       ({ params }) => runService(listSchedules(ctx.db, Number(params.id))),
       {
         params: Id,
-        live: liveRoute(ctx.live, { topics: () => ['schedules'], key: 'id' }),
+        live: liveRoute(ctx.live, { topics: () => ['schedules', 'schedule_runs'], key: 'id' }),
         detail: {
           operationId: 'list_schedules',
-          summary: 'The cron jobs of a project: commands, playbooks and agents on a timer',
+          summary:
+            'The cron jobs of a project: commands, playbooks and agents on a timer; `running_count` is how many of its commands or URL checks are going now',
         },
       },
     )

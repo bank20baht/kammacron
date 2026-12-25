@@ -76,6 +76,8 @@ Under **More options**, set a timeout (defaults to 30 minutes for commands and 3
 
 Use **History** for up to 100 recent results. **Stop** ends a running check. **Turn off** disables future runs. A job you turn on again waits for its next time and does not catch up.
 
+A result keeps the name and type the job had when it ran. If you change what a job runs while it is running, that run stays in **History** but does not count for the changed job: it opens no card and does not suspend it.
+
 </details>
 
 ## Agent

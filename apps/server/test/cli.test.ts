@@ -96,6 +96,15 @@ test('terminal workflow uses the authenticated HTTP server', async () => {
     expect(await cli('cron', 'list')).toContain('off')
     expect(await cli('cron', 'history', job, '--json')).toBe('[]')
     expect(await cli('run', 'list', '--json')).toBe('[]')
+    // made a URL check, a command that ran over SSH leaves its host behind
+    const every = ['--every', '1h', '-q']
+    const remote = await cli('cron', 'add', 'up', '--command', 'uptime', '--ssh', 'web-1', ...every)
+    await cli('cron', 'edit', remote, '--url', 'https://example.com')
+    expect(JSON.parse(await cli('cron', 'show', remote, '--json'))).toMatchObject({
+      command: null,
+      ssh_host: null,
+      url: 'https://example.com',
+    })
     await cli('worker', 'pause')
     expect(JSON.parse(await cli('status', '--json'))).toMatchObject({ paused: true })
     await cli('resume')

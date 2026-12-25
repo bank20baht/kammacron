@@ -49,15 +49,13 @@ export const executions = Effect.fn('executions.executions')(function* (db: Exec
             id: scheduleRuns.id,
             project_id: scheduleRuns.project_id,
             schedule_id: scheduleRuns.schedule_id,
-            name: schedules.name,
-            url: schedules.url,
-            template: schedules.create_card,
+            name: scheduleRuns.schedule_name,
+            kind: scheduleRuns.kind,
             status: scheduleRuns.status,
             started_at: scheduleRuns.started_at,
             ended_at: scheduleRuns.ended_at,
           })
           .from(scheduleRuns)
-          .innerJoin(schedules, eq(schedules.id, scheduleRuns.schedule_id))
           .where(
             and(
               q.project_id === undefined ? undefined : eq(scheduleRuns.project_id, q.project_id),
@@ -78,12 +76,7 @@ export const executions = Effect.fn('executions.executions')(function* (db: Exec
       name: title ?? name,
       kind: r.card_id === null ? agent : 'playbook',
     })),
-    ...jobs.map(({ url, template, ...r }) => ({
-      ...r,
-      id: 'job-' + String(r.id),
-      card_id: null,
-      kind: template ? 'card' : url ? 'url' : 'command',
-    })),
+    ...jobs.map((r) => ({ ...r, id: 'job-' + String(r.id), card_id: null })),
   ]
     .sort((a, b) => b.started_at.getTime() - a.started_at.getTime())
     .slice(0, limit)

@@ -52,13 +52,12 @@ export const statusOverview = Effect.fn('status.statusOverview')(function* (
       db
         .select({
           id: scheduleRuns.id,
-          schedule_id: schedules.id,
-          name: schedules.name,
-          project_id: schedules.project_id,
+          schedule_id: scheduleRuns.schedule_id,
+          name: scheduleRuns.schedule_name,
+          project_id: scheduleRuns.project_id,
           started_at: scheduleRuns.started_at,
         })
         .from(scheduleRuns)
-        .innerJoin(schedules, eq(schedules.id, scheduleRuns.schedule_id))
         .where(eq(scheduleRuns.status, 'running')),
     ),
     paused: settings.paused,

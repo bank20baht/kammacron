@@ -227,6 +227,44 @@ describe('editing a cron job', () => {
     })
   })
 
+  it('a command that ran over SSH or in Docker leaves its host when it becomes a URL check', () => {
+    const start = cronEditStart(job({ agent: null, prompt: null, command: 'uptime' }), options)
+    const data = edited(edited(start, 'what', { runs: 'url' }), 'task', {
+      url: 'https://example.com',
+    })
+    expect(cronJobPatch(start, data)).toMatchObject({
+      command: null,
+      ssh_host: null,
+      docker_image: null,
+      url: 'https://example.com',
+    })
+    // still a command: the wizard does not show the host, so it does not touch it
+    const same = cronJobPatch(start, edited(start, 'task', { command: 'uptime -p' }))
+    expect(same).toEqual({ command: 'uptime -p' })
+  })
+
+  it('another kind at the same times sends no time: it would move a Run now still waiting', () => {
+    for (const over of [
+      { cron: null, interval_minutes: 60 },
+      { cron: '0 9 * * *', timezone: 'Asia/Bangkok', random_minutes: 240 },
+    ]) {
+      const start = cronEditStart(
+        job({ agent: null, prompt: null, command: 'true', ...over }),
+        options,
+      )
+      const data = edited(edited(start, 'what', { runs: 'url' }), 'task', {
+        url: 'https://example.com',
+      })
+      const patch = cronJobPatch(start, data)
+      expect(patch).toMatchObject({ command: null, url: 'https://example.com' })
+      for (const key of ['name', 'cron', 'interval_minutes', 'timezone', 'random_minutes'])
+        expect(patch).not.toHaveProperty(key)
+      // a time picked along with it is sent
+      const moved = edited(data, 'when', { when: '0 18 * * *' })
+      expect(cronJobPatch(start, moved)).toMatchObject({ cron: '0 18 * * *' })
+    }
+  })
+
   it('a URL check, its options and its zone', () => {
     const start = cronStart(options, '2')
     const data = {

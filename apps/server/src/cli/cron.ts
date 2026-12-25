@@ -89,24 +89,28 @@ const template = (v: Args['values']) =>
         duplicate: choice(v.duplicate ?? 'skip-if-open', DUPLICATES),
       }
     : null
+/** What the job runs, when a flag names it; the others go, since a job runs one thing. */
+const runner = (v: Args['values']) => {
+  if (!(v.command ?? v.url ?? v.agent ?? v.playbook ?? v['create-card'])) return {}
+  return {
+    create_card: template(v),
+    command: v.command ?? null,
+    agent: v.agent ? choice(v.agent, AGENTS) : null,
+    playbook: v.playbook ?? null,
+    url: v.url ?? null,
+    // where a command runs goes with the command: a URL check or an agent has no host
+    ...(v.command ? {} : { ssh_host: null, docker_image: null }),
+  }
+}
 const fields = (v: Args['values']) => {
   if (v.cron && v.every) return usage('Choose --cron or --every')
   // a failing command or URL opens a card whether this is passed or not: the flag is still taken
   // (and checked) for the scripts that pass it, and `--tag` names that card's tags
   if (v['on-failure']) choice(v['on-failure'], ['create-card'])
-  const runner = v.command ?? v.url ?? v.agent ?? v.playbook ?? v['create-card']
   return {
+    ...runner(v),
     ...executor(v),
     ...policy(v),
-    ...(runner
-      ? {
-          create_card: template(v),
-          command: v.command ?? null,
-          agent: v.agent ? choice(v.agent, AGENTS) : null,
-          playbook: v.playbook ?? null,
-          url: v.url ?? null,
-        }
-      : {}),
     ...(v.every ? { cron: null, interval_minutes: minutes(v.every), random_minutes: 0 } : {}),
     ...(v.cron ? { cron: v.cron } : {}),
     ...(v.timezone ? { timezone: v.timezone } : {}),
@@ -130,11 +134,7 @@ const save = Effect.fn('cron.save')(function* (ctx: Context) {
   const patch = fields(v)
   const adding = key === 'cron add'
   if (adding && !v.cron && !v.every) return usage('Specify --cron or --every')
-  if (
-    adding &&
-    ![patch.command, patch.url, patch.playbook, patch.agent, patch.create_card].some(Boolean)
-  )
-    return usage('Specify a job type')
+  if (adding && !Object.keys(runner(v)).length) return usage('Specify a job type')
   if (!Object.keys(patch).length) return usage('Specify a change')
   const id = adding ? (yield* projectOf(ctx)).id : numberOf(first)
   if (v['dry-run']) {
@@ -162,7 +162,7 @@ export const cron = Effect.fn('cron.cron')(function* (ctx: Context) {
           s.name,
           s.cron ?? String(s.interval_minutes) + 'm',
           s.enabled ? (s.next_run_at ?? 'due') : 'off',
-          s.last_result,
+          s.running_count > 0 ? 'running' : s.last_result,
         ]),
       ]),
       rows.map((s) => s.id).join('\n'),

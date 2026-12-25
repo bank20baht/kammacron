@@ -188,7 +188,12 @@ describe('the times a command ran', () => {
       .insert(schedules)
       .values({ project_id: projectId, name: 'Ping', command: 'true' })
       .returning()
-    const base = { schedule_id: must(schedule).id, project_id: projectId }
+    const base = {
+      schedule_id: must(schedule).id,
+      project_id: projectId,
+      schedule_name: 'Ping',
+      kind: 'command' as const,
+    }
     await t.ctx.db.insert(scheduleRuns).values([
       { ...base, status: 'succeeded', started_at: daysAgo(400), ended_at: daysAgo(400) },
       { ...base, status: 'succeeded', started_at: daysAgo(10), ended_at: daysAgo(10) },

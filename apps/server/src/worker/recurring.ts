@@ -81,6 +81,8 @@ export const recurringCard = Effect.fn('recurring.recurringCard')(function* (
         tx.insert(scheduleRuns).values({
           schedule_id: s.id,
           project_id: s.project_id,
+          schedule_name: s.name,
+          kind: 'card',
           started_at: now,
           ended_at: new Date(),
           status: result.status,

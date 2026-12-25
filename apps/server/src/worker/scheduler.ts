@@ -736,6 +736,8 @@ export const createScheduler = (
         ...active.values(),
         ...jobsInFlight,
       ])
+      // the scan that was in flight may have claimed one more: it does not run, and says so
+      await Promise.allSettled(jobsInFlight)
       clearTimeout(hard)
       retryAfter.clear()
     },

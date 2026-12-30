@@ -30,8 +30,8 @@ const selectorRule = (selector: string, message: string) => ({
 })
 
 /**
- * Mistakes found in this app once, made rules so they cannot come back. Each has a test of its
- * own in the review that found it; the message says what to do instead.
+ * Mistakes found in this app once, made rules so they cannot come back; the message says what to
+ * do instead.
  */
 const kammacron = {
   meta: { name: 'kammacron' },

@@ -13,11 +13,6 @@ const targets = workspacesWithScript('dev', ['apps']).map((ws, i) => ({
   color: colors[i % colors.length],
 }))
 
-if (targets.length === 0) {
-  console.log('No apps/*/package.json with a "dev" script yet — nothing to run.')
-  process.exit(0)
-}
-
 const procs = targets.map(({ name, cwd, color }) => {
   const proc = Bun.spawn(['bun', 'run', 'dev'], {
     cwd,

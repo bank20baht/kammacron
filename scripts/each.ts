@@ -1,8 +1,8 @@
 /**
  * `bun run scripts/each.ts <script>` — run `<script>` in every apps/* and
  * packages/* workspace that defines it, one after another, failing on the
- * first non-zero exit. Unlike `bun run --filter '*' <script>` it exits 0 when
- * no workspace defines the script yet, so a fresh repo passes `bun run check`.
+ * first non-zero exit, and on a name no workspace defines (a typo would
+ * otherwise pass for a check that ran).
  */
 import { workspacesWithScript } from './workspaces.ts'
 
@@ -14,8 +14,8 @@ if (!script) {
 
 const targets = workspacesWithScript(script)
 if (targets.length === 0) {
-  console.log(`No workspace defines "${script}" yet — nothing to run.`)
-  process.exit(0)
+  console.error(`No workspace defines "${script}".`)
+  process.exit(1)
 }
 
 for (const { name, cwd } of targets) {

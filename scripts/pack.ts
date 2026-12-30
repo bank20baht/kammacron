@@ -85,11 +85,7 @@ const pkg = {
 await writeFile(join(out, PACKAGE_JSON), `${JSON.stringify(pkg, null, 2)}\n`)
 await cp(join(root, 'README.md'), join(out, 'README.md'))
 await cp(join(root, 'LICENSE'), join(out, 'LICENSE'))
-// the bin needs a shebang Bun reads
-const cli = await readFile(join(out, 'cli.js'), 'utf8')
-if (!cli.startsWith('#!'))
-  await writeFile(
-    join(out, 'cli.js'),
-    `#!/usr/bin/env -S bun --no-env-file --config=/dev/null\n${cli}`,
-  )
+// the bin needs the shebang of src/cli.ts, which `bun build` keeps
+if (!(await readFile(join(out, 'cli.js'), 'utf8')).startsWith('#!'))
+  throw new Error('dist/package/cli.js has no shebang')
 console.log(`dist/package: kammacron ${version}`)

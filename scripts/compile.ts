@@ -19,15 +19,9 @@ const run = async (cmd: string[], cwd: string) => {
   if ((await proc.exited) !== 0) throw new Error(`${cmd.join(' ')} failed`)
 }
 const walk = async (dir: string): Promise<string[]> =>
-  (await readdir(dir, { withFileTypes: true })).flatMap((d) => [d]).length === 0
-    ? []
-    : (
-        await Promise.all(
-          (await readdir(dir, { withFileTypes: true })).map((d) =>
-            d.isDirectory() ? walk(join(dir, d.name)) : Promise.resolve([join(dir, d.name)]),
-          ),
-        )
-      ).flat()
+  (await readdir(dir, { recursive: true, withFileTypes: true }))
+    .filter((d) => d.isFile())
+    .map((d) => join(d.parentPath, d.name))
 
 await rm(work, { recursive: true, force: true })
 await mkdir(work, { recursive: true })

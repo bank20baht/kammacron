@@ -5,8 +5,8 @@ import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 /**
- * `secrets.json` (mode 600) beside the database: the values that must be read back in full.
- * The DB keeps only the API token's hash.
+ * `secrets.json` (mode 600) beside the database: the values that must be read back in full. A
+ * request's token is compared with this one; the hash in the DB (`api_token_hash`) decides nothing.
  */
 export type Secrets = {
   /** The bearer token of `/api` and `/mcp` (also written into the worker's `--mcp-config`). */

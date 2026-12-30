@@ -18,8 +18,8 @@ export const getSettings = Effect.fn('settings.getSettings')(function* (db: Exec
 })
 
 /**
- * On boot: makes `secrets.json` and the settings row on first start, and on later starts
- * checks they still agree (a restored DB with another install's secrets would lock the user out).
+ * On boot: makes `secrets.json` and the settings row on first start. The file is what counts: on
+ * later starts the row's hash follows it (a restored DB may hold another install's).
  */
 export const ensureSecrets = Effect.fn('settings.ensureSecrets')(function* (
   db: Executor,

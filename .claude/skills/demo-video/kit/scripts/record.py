@@ -178,7 +178,6 @@ def schedule_scene(b, name, job, first):
     s.type(boxes.first, '* * * * *', delay=90)
     s.wait(500)
     s.click(wizard.get_by_role('button', name='Add cron job'), 600)
-    s.mark('added')
     s.wait(1800)
     s.done()
 
@@ -205,7 +204,6 @@ def project_scene(b):
     s.mark('access')
     s.click(wizard.locator('label', has=s.page.locator('input[value="autopilot"]')).first, 900)
     s.click(wizard.get_by_role('button', name='Next'), 700)
-    s.mark('first')
     s.move_to(wizard.get_by_text('Not now', exact=True).first)
     s.wait(1000)
     s.click(wizard.get_by_role('button', name='Create project'), 600)
@@ -223,7 +221,6 @@ def board_scene(b):
     s.wait(1200)
     title = api('GET', '/api/cards?project_id=1')[0]['title']
     s.click(s.page.get_by_text(title).first, 900)
-    s.mark('open')
     s.wait(3500)
     s.page.keyboard.press('Escape')
     s.wait(800)
@@ -263,17 +260,13 @@ def split_scene(b, name, job, runs_max, stop):
         if not tally or {k: v for k, v in tally[-1].items() if k != 't'} != c:
             tally.append({'t': round(time.time() - left.t0, 2), **c})
 
-    def both(key):
-        left.mark(key)
-        right.mark(key)
-
     def idle(ms):
         end = time.time() + ms / 1000
         while time.time() < end:
             left.wait(300)
             note()
 
-    both('start')
+    left.mark('start')
     note()
     seen, n = set(), 0
     for n in range(1, runs_max + 1):
@@ -287,7 +280,7 @@ def split_scene(b, name, job, runs_max, stop):
             if not run_id:
                 idle(400)
         seen.add(run_id)
-        both(f'run{n}_start')
+        left.mark(f'run{n}_start')
         right.wait(900)
         row = right.page.locator(f'a[href="/runs/{run_id}"]')
         if not row.count():
@@ -296,12 +289,12 @@ def split_scene(b, name, job, runs_max, stop):
         if f'/runs/{run_id}' not in right.page.url:
             right.go(f'/runs/{run_id}')
         right.click(right.page.locator('baht-tabs button[data-key="events"]').first, 400)
-        both(f'run{n}_open')
+        left.mark(f'run{n}_open')
         while api('GET', f'/api/runs/{run_id}')['status'] == 'running':
             scroll_bottom(right.page)
             right.wait(900)
             note()
-        both(f'run{n}_end')
+        left.mark(f'run{n}_end')
         idle(2000)
         if n < runs_max and not stop():
             right.click(right.page.get_by_role('link', name='Runs').first, 600)
@@ -310,7 +303,7 @@ def split_scene(b, name, job, runs_max, stop):
         if sched['name'] == job['name']:
             api('PATCH', f'/api/schedules/{sched["id"]}', {'enabled': False})
     idle(1200)
-    both('end')
+    left.mark('end')
     left.done()
     right.done()
     marks[name] = {**left.marks, 'runs': n, 'tally': tally}

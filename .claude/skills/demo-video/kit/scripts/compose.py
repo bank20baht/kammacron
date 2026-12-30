@@ -224,13 +224,13 @@ def segments(mk, first_target, later_target):
 
 
 SPLITS = {
-    'hunt': dict(mk=H, color=BLUE, first=9 if JOURNEY else 16, later=6, start_index=0, job='Cron หาบัค', text={
+    'hunt': dict(mk=H, first=9 if JOURNEY else 16, later=6, start_index=0, job='Cron หาบัค', text={
         'intro': 'หุบ sidebar ด้วยปุ่มบนหัวแอป บอร์ดได้พื้นที่เต็ม เห็น To do ถึง Done ในแถวเดียว',
         'ff': 'รอถึงรอบของ cron · ซ้ายคือบอร์ดที่ยังว่าง ขวาคือหน้า Runs · ไม่มีใครกดอะไร',
         'run': 'AI อ่านโค้ดทั้งโปรเจกต์ แล้วสร้างการ์ดบัคขึ้นบอร์ดเองผ่าน MCP · ดูการ์ดทางซ้าย' + cards_came(),
         'tail': hunt_result(),
     }),
-    'fix': dict(mk=F, color=GREEN, first=7 if JOURNEY else 13, later=3.0 if JOURNEY else 5.5, start_index=1, job='แก้บัค', text={
+    'fix': dict(mk=F, first=7 if JOURNEY else 13, later=3.0 if JOURNEY else 5.5, start_index=1, job='แก้บัค', text={
         'ff': 'รอรอบถัดไปของ cron (ทุก 1 นาที)',
         'run1': first_fix_result(),
         'run': 'ทุกนาที รอบใหม่เริ่มเอง หยิบการ์ดใบถัดไป · โหมดโรงงาน เร่งให้ดู',
@@ -307,7 +307,7 @@ def graphics(browser):
              ('term-top', paper.terminal_bar(ONE['w'], ONE['bar'], 'shop — bash'), False, (ONE['w'], ONE['bar']))]
     urls = {}
     for key, (clip, kind, color, start, end, _, caps) in SINGLE.items():
-        items.append((f'back-{key}', paper.backdrop(color, [box(ONE)], scene=key), False, None))
+        items.append((f'back-{key}', paper.backdrop(key, [box(ONE)]), False, None))
         if kind == 'web':
             for _, _, u in url_spans(clip.split('.')[0], start, end):
                 urls.setdefault(('one', u), f'u1-{len(urls)}')
@@ -315,9 +315,9 @@ def graphics(browser):
             items.append((f'cap-{key}-{j}', paper.caption(tag, text, color), True, None))
     bars = {}
     for key, cfg in SPLITS.items():
-        items.append((f'back-{key}', paper.backdrop(cfg['color'], [box(w) for w in TWO], [
+        items.append((f'back-{key}', paper.backdrop(key, [box(w) for w in TWO], [
             (TWO[0]['x'] + 120, 12, 'บอร์ด · สด', YELLOW, False),
-            (TWO[1]['x'] + TWO[1]['w'] - 120, 12, 'Runs · สด', PINK, True)], scene=key), False, None))
+            (TWO[1]['x'] + TWO[1]['w'] - 120, 12, 'Runs · สด', PINK, True)]), False, None))
         segs = segments(cfg['mk'], cfg['first'], cfg['later'])
         for side in ('left', 'right'):
             for _, _, u in url_spans(f'{key}_{side}', cfg['mk']['start'], cfg['mk']['end']):

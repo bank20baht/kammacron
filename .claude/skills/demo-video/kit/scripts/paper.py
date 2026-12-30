@@ -5,8 +5,7 @@ seeks every animation to its time), so the motion is exact and the frames crisp.
 
 Also the static pieces the scenes use: a construction-paper backdrop with a torn caption strip,
 washi tape for the windows' corners, caption text, and paper tags. The mascot is the owner's buffalo
-in perforated paper (ลายฉลุ, docs/design/mascot.png): it stands in the wide margins of
-single-window scenes and rocks on the cards.
+in perforated paper (ลายฉลุ, docs/design/mascot.png): one a frame, in the bottom-left corner.
 """
 import base64, html, os, random, shutil, subprocess
 
@@ -45,17 +44,11 @@ html,body{{margin:0;width:{W}px;height:{H}px;overflow:hidden;font-family:{FONT};
 .paper{{position:absolute;filter:drop-shadow(5px 7px 0 rgba(43,35,64,.22))}}
 .stage{{position:absolute;inset:0;perspective:1500px;perspective-origin:50% 35%}}
 .pop{{transform-origin:50% 100%;backface-visibility:hidden;animation:pop .8s cubic-bezier(.34,1.56,.64,1) both}}
-.rise{{animation:rise .9s cubic-bezier(.2,.9,.3,1.1) both}}
 .slide{{animation:slide .6s cubic-bezier(.2,.9,.3,1.2) both}}
 .grow{{animation:grow .5s cubic-bezier(.34,1.56,.64,1) both}}
-.spin{{animation:spin 9s linear both}}
-.bob{{animation:bob 2.4s ease-in-out infinite alternate both}}
 @keyframes pop{{0%{{transform:rotateX(-86deg);opacity:0}}12%{{opacity:1}}100%{{transform:rotateX(0);opacity:1}}}}
-@keyframes rise{{from{{transform:translateY(110%)}}to{{transform:translateY(0)}}}}
 @keyframes slide{{from{{transform:translateX(-60px);opacity:0}}to{{transform:none;opacity:1}}}}
 @keyframes grow{{from{{transform:scale(0)}}to{{transform:scale(1)}}}}
-@keyframes spin{{from{{transform:rotate(0)}}to{{transform:rotate(40deg)}}}}
-@keyframes bob{{from{{transform:translateY(0)}}to{{transform:translateY(-10px)}}}}
 @keyframes rock{{0%,100%{{transform:rotate(-2deg) translateY(0)}}50%{{transform:rotate(2deg) translateY(-6px)}}}}
 @keyframes wave{{0%,100%{{transform:rotate(0)}}25%{{transform:rotate(-11deg)}}50%{{transform:rotate(3deg)}}75%{{transform:rotate(-8deg)}}}}
 @keyframes talk{{0%,30%,100%{{transform:rotate(0)}}8%{{transform:rotate(9deg)}}16%{{transform:rotate(2deg)}}23%{{transform:rotate(7deg)}}55%{{transform:rotate(0)}}62%{{transform:rotate(10deg)}}70%{{transform:rotate(1deg)}}78%{{transform:rotate(6deg)}}86%{{transform:rotate(0)}}}}
@@ -98,22 +91,19 @@ BACKGROUNDS = {
 
 
 def background_uri(scene):
-    """The scene's landscape as a data URI; None for a scene without one."""
-    name = BACKGROUNDS.get(scene)
-    if not name:
-        return None
+    """The scene's landscape as a data URI."""
+    name = BACKGROUNDS[scene]
     repo = open(os.path.join(SP, 'repo.txt')).read().strip()
     path = os.path.join(repo, 'docs/design/video-backgrounds', name + '.png')
     return 'data:image/png;base64,' + base64.b64encode(open(path, 'rb').read()).decode()
 
 
-def page_style(scene, color=PAPER):
-    """The page behind a scene: its landscape, filling the frame; else paper of a colour."""
-    uri = background_uri(scene)
-    return f'background:url({uri}) center/cover no-repeat' if uri else f'background:url({NOISE}),{color}'
+def page_style(scene):
+    """The page behind a scene: its landscape, filling the frame."""
+    return f'background:url({background_uri(scene)}) center/cover no-repeat'
 
 
-def doc(body, scene=None):
+def doc(body, scene):
     return (f'<!doctype html><html><head><meta charset="utf-8"><style>{CSS}</style></head>'
             f'<body><div class="page" style="{page_style(scene)}"></div><div class="stage">{body}</div></body></html>')
 
@@ -186,26 +176,25 @@ def cut_mascot():
     return paths
 
 
-def buffalo(width, live=True, flip=False):
+def buffalo(width):
     """
     The mascot (the owner's design: the buffalo in perforated paper, gear horns, the clock, a
-    ผ้าขาวม้า, a thumb up), facing right (`flip`: left), as a jointed puppet: `live` waves the
-    forearm on its elbow, works the jaw as if it talked, and rocks it gently; otherwise it stands.
+    ผ้าขาวม้า, a thumb up), facing right, as a jointed puppet: it waves the forearm on its elbow,
+    works the jaw as if it talked, and rocks gently.
     """
     parts = {k: _uri(v) for k, v in cut_mascot().items()}
     w, h = MASCOT_SIZE
     origin = lambda k: f'{JOINTS[k]["pivot"][0] / w * 100:.2f}% {JOINTS[k]["pivot"][1] / h * 100:.2f}%'
     layer = lambda k, cls='': (f'<img class="{cls}" src="{parts[k]}" style="position:absolute;inset:0;width:100%;height:100%;'
                               f'transform-origin:{origin(k) if k in JOINTS else "50% 50%"}">')
-    flip_t = 'transform:scaleX(-1);' if flip else ''
-    return (f'<div class="{"m-live" if live else ""}" style="position:relative;width:{width:.0f}px;height:{width * MASCOT_RATIO:.0f}px;'
-            f'transform-origin:50% 100%;filter:drop-shadow(5px 7px 0 rgba(43,35,64,.22));{flip_t}">'
+    return (f'<div class="m-live" style="position:relative;width:{width:.0f}px;height:{width * MASCOT_RATIO:.0f}px;'
+            f'transform-origin:50% 100%;filter:drop-shadow(5px 7px 0 rgba(43,35,64,.22))">'
             f'{layer("body")}{layer("jaw", "m-jaw")}{layer("arm", "m-arm")}{layer("pin")}</div>')
 
 
-def corner_mascot(live=True):
+def corner_mascot():
     """The one mascot of a frame, in the bottom-left corner."""
-    return f'<div style="position:absolute;left:{MASCOT_X}px;top:{MASCOT_Y}px">{buffalo(MASCOT_W, live)}</div>'
+    return f'<div style="position:absolute;left:{MASCOT_X}px;top:{MASCOT_Y}px">{buffalo(MASCOT_W)}</div>'
 
 
 MASCOT_PAD = 40  # room round the corner mascot for the arm to swing out
@@ -221,7 +210,7 @@ def mascot_loop(browser):
     page = browser.new_page(viewport={'width': MASCOT_W + 2 * MASCOT_PAD, 'height': MASCOT_H + 2 * MASCOT_PAD})
     page.set_content(f'<!doctype html><html><head><meta charset="utf-8"><style>{CSS}html,body{{background:transparent}}'
                      f'.m-live{{animation:none}}</style></head><body><div style="position:absolute;left:{MASCOT_PAD}px;top:{MASCOT_PAD}px">'
-                     f'{buffalo(MASCOT_W, live=True)}</div></body></html>')
+                     f'{buffalo(MASCOT_W)}</div></body></html>')
     page.wait_for_timeout(300)
     for f in range(int(MASCOT_LOOP * FPS)):
         page.evaluate(f'document.getAnimations().forEach(a => {{ a.pause(); a.currentTime = {f * 1000 / FPS:.1f} }})')
@@ -232,135 +221,12 @@ def mascot_loop(browser):
     return out
 
 
-ICONS = {
-    'board': f'''<svg viewBox="0 0 120 100" width="130"><rect x="4" y="4" width="112" height="92" rx="10" fill="{CREAM}" stroke="{INK}" stroke-width="6"/>
-      <rect x="18" y="20" width="22" height="30" rx="3" fill="{YELLOW}" stroke="{INK}" stroke-width="4"/><rect x="18" y="56" width="22" height="24" rx="3" fill="{CORAL}" stroke="{INK}" stroke-width="4"/>
-      <rect x="49" y="20" width="22" height="22" rx="3" fill="{TEAL}" stroke="{INK}" stroke-width="4"/><rect x="80" y="20" width="22" height="40" rx="3" fill="{BLUE}" stroke="{INK}" stroke-width="4"/></svg>''',
-    'clock': f'''<svg viewBox="0 0 110 110" width="120"><circle cx="55" cy="55" r="48" fill="{CREAM}" stroke="{INK}" stroke-width="6"/>
-      <path d="M55 24 V55 L76 68" fill="none" stroke="{INK}" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="55" cy="55" r="6" fill="{CORAL}" stroke="{INK}" stroke-width="3"/></svg>''',
-    'robot': f'''<svg viewBox="0 0 120 120" width="120"><line x1="60" y1="8" x2="60" y2="26" stroke="{INK}" stroke-width="6"/><circle cx="60" cy="10" r="8" fill="{YELLOW}" stroke="{INK}" stroke-width="4"/>
-      <rect x="14" y="26" width="92" height="74" rx="16" fill="{CREAM}" stroke="{INK}" stroke-width="6"/><circle cx="42" cy="58" r="10" fill="{BLUE}" stroke="{INK}" stroke-width="4"/><circle cx="78" cy="58" r="10" fill="{BLUE}" stroke="{INK}" stroke-width="4"/>
-      <rect x="40" y="78" width="40" height="9" rx="4" fill="{INK}"/></svg>''',
-    'done': f'''<svg viewBox="0 0 120 110" width="126"><rect x="6" y="6" width="108" height="98" rx="12" fill="{CREAM}" stroke="{INK}" stroke-width="6"/>
-      <path d="M30 56 L52 78 L92 34" fill="none" stroke="{GREEN}" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/></svg>''',
-}
-
-
-def hills(delay=0.0):
-    """Torn paper hills along the bottom, rising one layer after another."""
-    out = ''
-    for k, (color, top, seed) in enumerate([(TEAL, 860, 11), (GREEN, 910, 12), (YELLOW, 975, 13)]):
-        out += piece(-40, top, W + 80, H - top + 40, color, cls='rise', delay=delay + k * 0.12, seed=seed, jag=22)
-    return out
-
-
-def sun(x, y, r, delay):
-    rays = ''.join(f'<div style="position:absolute;left:{r - 9}px;top:{-r * 0.55:.0f}px;width:18px;height:{r * 0.45:.0f}px;'
-                   f'background:{YELLOW};border:4px solid {INK};border-radius:9px;transform-origin:9px {r * 1.55:.0f}px;'
-                   f'transform:rotate({a}deg)"></div>' for a in range(0, 360, 45))
-    return (f'<div class="grow" style="position:absolute;left:{x}px;top:{y}px;width:{2 * r}px;height:{2 * r}px;animation-delay:{delay:.2f}s">'
-            f'<div class="spin" style="position:absolute;inset:0;animation-delay:{delay:.2f}s">{rays}</div>'
-            f'<div style="position:absolute;inset:0;border-radius:50%;background:url({NOISE}),{YELLOW};border:5px solid {INK}"></div></div>')
-
-
-def cloud(x, y, s, delay, seed):
-    return piece(x, y, int(220 * s), int(86 * s), CREAM, cls='slide', delay=delay, seed=seed, jag=10,
-                 extra='border-radius:60px;')
-
-
 def tag(text, color, size=30, white=False):
     return (f'<span style="display:inline-block;background:url({NOISE}),{color};padding:6px 22px 10px;font-size:{size}px;'
             f'font-weight:700;border-radius:8px;filter:drop-shadow(3px 4px 0 rgba(43,35,64,.25));{"color:#fff;" if white else ""}">{html.escape(text)}</span>')
 
 
-# ---- the cards: (html, seconds, [times a piece pops, for the sound]) ----
-
-def title():
-    chips = [('Kanban', YELLOW), ('Cron Job', TEAL), ('Claude', BLUE), ('Codex', PURPLE), ('MCP', PINK)]
-    body = sun(1600, 110, 85, 0.2) + cloud(120, 120, 1.1, 0.35, 21) + cloud(1250, 300, 0.8, 0.5, 22) + hills(0)
-    body += piece(330, 250, 1260, 250, CORAL, cls='pop', delay=0.45, seed=31, jag=10,
-                  inner=f'<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:150px;font-weight:800;letter-spacing:.05em">KAMMACRON</div>')
-    body += piece(500, 520, 920, 150, CREAM, cls='pop', delay=0.8, seed=32,
-                  inner='<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;font-size:42px;font-weight:700;line-height:1.3">Kanban Board + Cron Job<br>ที่สั่ง Claude หรือ Codex ด้วย prompt ของคุณ</div>')
-    for k, (t, c) in enumerate(chips):
-        body += (f'<div class="pop" style="position:absolute;left:{470 + k * 205}px;top:710px;animation-delay:{1.05 + k * 0.12:.2f}s">'
-                 f'{tag(t, c, 32, c in (BLUE, PURPLE))}</div>')
-    body += (f'<div class="pop" style="position:absolute;left:110px;top:520px;width:300px;height:300px;animation-delay:.65s">'
-             f'<div class="paper" style="inset:0;border-radius:50%;background:url({NOISE}),{CREAM};border:6px solid {INK}"></div>'
-             f'<img src="{icon_uri()}" style="position:absolute;left:18px;top:30px;width:264px"></div>')
-    pops = [0.45, 0.65, 0.8] + [1.05 + k * 0.12 for k in range(len(chips))]
-    return doc(body), 4.2, pops
-
-
-STEPS = [
-    (YELLOW, 'board', 'ติดแท็ก auto pilot', 'การ์ดที่ agent<br>หยิบไปทำได้'),
-    (TEAL, 'clock', 'ตั้ง Cron Job ใน GUI', 'รอบเวลา + Claude/Codex<br>+ prompt ของคุณ'),
-    (BLUE, 'robot', 'ถึงรอบ agent ทำงาน', 'อ่านและอัปเดตบอร์ด<br>ผ่าน MCP'),
-    (CORAL, 'done', 'ผลกลับมาที่การ์ด', 'คอมเมนต์ + ย้ายไป Done<br>+ commit ในโปรเจกต์'),
-]
-
-
-def flow():
-    body = hills(0) + cloud(1500, 90, 0.9, 0.2, 41)
-    body += piece(640, 70, 640, 110, PURPLE, cls='pop', delay=0.15, seed=42,
-                  inner='<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:54px;font-weight:800">ทำงานยังไง</div>')
-    pops = [0.15]
-    for i, (color, icon, head, sub) in enumerate(STEPS):
-        x = 130 + i * 430
-        d = 0.55 + i * 0.55
-        pops.append(d)
-        inner = (f'<div style="position:absolute;left:0;right:0;top:26px;display:flex;justify-content:center">'
-                 f'<div style="width:76px;height:76px;border-radius:50%;background:{INK};color:{CREAM};font-size:46px;font-weight:800;display:flex;align-items:center;justify-content:center">{i + 1}</div></div>'
-                 f'<div style="position:absolute;left:0;right:0;top:118px;display:flex;justify-content:center">{ICONS[icon]}</div>'
-                 f'<div class="label" style="position:absolute;left:24px;right:24px;bottom:28px;height:200px;border-radius:6px;padding:18px 14px;text-align:center">'
-                 f'<div style="font-size:35px;font-weight:800;line-height:1.2">{head}</div>'
-                 f'<div style="font-size:26px;line-height:1.35;margin-top:10px">{sub}</div></div>')
-        body += piece(x, 240, 360, 560, color, cls='pop', delay=d, seed=50 + i, jag=9, inner=inner)
-        if i < 3:
-            body += (f'<div class="grow" style="position:absolute;left:{x + 365}px;top:490px;animation-delay:{d + 0.35:.2f}s">'
-                     f'<svg viewBox="0 0 60 50" width="58"><path d="M4 25 H44 M30 8 L50 25 L30 42" fill="none" stroke="{INK}" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg></div>')
-    return doc(body), 4.6, pops
-
-
-def summary(stats, commits):
-    tiles = [
-        (YELLOW, f'{stats["runs"]} รอบ', 'cron job ทุก 1 นาที'),
-        (TEAL, f'{stats["done"]} ใบ', 'การ์ดที่ agent ทำเสร็จ'),
-        (BLUE, ' / '.join(f'{s} วิ' for s in stats['secs']), 'เวลาของแต่ละรอบ'),
-        (PINK, f'{stats["turns"]}', 'turn ของ Claude รวม'),
-        (GREEN, f'${stats["cost"]:.3f}', 'ค่าใช้จ่ายรวม (haiku)'),
-        (PURPLE, f'{len(commits)} commit', '  '.join(c.split()[0] for c in commits)),
-    ]
-    body = hills(0)
-    body += piece(380, 60, 1160, 120, CORAL, cls='pop', delay=0.15, seed=61,
-                  inner='<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:50px;font-weight:800">สองรอบ สองการ์ด โดยไม่มีใครกดอะไรเลย</div>')
-    pops = [0.15]
-    for k, (c, v, label) in enumerate(tiles):
-        x = 200 + (k % 3) * 520
-        y = 240 + (k // 3) * 300
-        d = 0.5 + k * 0.16
-        pops.append(d)
-        white = c in (BLUE, PURPLE)
-        inner = (f'<div style="position:absolute;left:30px;top:34px;font-size:{64 if len(v) > 9 else 80}px;font-weight:800;{"color:#fff;" if white else ""}">{html.escape(v)}</div>'
-                 f'<div class="label" style="position:absolute;left:30px;right:30px;bottom:26px;padding:8px 16px 12px;border-radius:5px;font-size:27px;font-weight:700;{"font-family:" + MONO + ";font-size:24px;" if c == PURPLE else ""}">{html.escape(label)}</div>')
-        body += piece(x, y, 470, 250, c, cls='pop', delay=d, seed=70 + k, inner=inner)
-    return doc(body), 4.4, pops
-
-
-def end():
-    body = sun(160, 120, 70, 0.1) + cloud(1450, 140, 1.0, 0.25, 81) + hills(0)
-    body += (f'<div class="pop" style="position:absolute;left:810px;top:70px;width:300px;height:300px;animation-delay:.3s">'
-             f'<div class="paper" style="inset:0;border-radius:50%;background:url({NOISE}),{CREAM};border:6px solid {INK}"></div>'
-             f'<img src="{icon_uri()}" style="position:absolute;left:18px;top:30px;width:264px"></div>')
-    body += piece(430, 400, 1060, 170, CORAL, cls='pop', delay=0.55, seed=91, jag=10,
-                  inner='<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:110px;font-weight:800;letter-spacing:.05em">KAMMACRON</div>')
-    body += piece(470, 600, 980, 110, CREAM, cls='pop', delay=0.8, seed=92,
-                  inner='<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:36px;font-weight:700">ติดแท็ก auto pilot · ตั้ง cron job · ปล่อยให้ agent ทำ</div>')
-    body += (f'<div class="pop" style="position:absolute;left:660px;top:745px;animation-delay:1.05s">'
-             f'<span style="display:inline-block;background:{INK};color:{GREEN};font-family:{MONO};font-size:42px;padding:16px 36px;border-radius:14px;filter:drop-shadow(5px 7px 0 rgba(43,35,64,.25))">$ bunx kammacron start</span></div>')
-    body += f'<div class="pop" style="position:absolute;left:800px;top:880px;animation-delay:1.25s">{tag("kammacron.pages.dev", PURPLE, 34, True)}</div>'
-    return doc(body), 4.6, [0.3, 0.55, 0.8, 1.05, 1.25]
-
+# ---- the cards are functions of (html, seconds, [times a piece pops, for the sound]) ----
 
 def capture(name, page_html, seconds, browser):
     """Every frame of a card, as JPEGs, then an MP4."""
@@ -390,8 +256,8 @@ def capture(name, page_html, seconds, browser):
 BAND_Y = 912  # the caption strip's top: windows end above it
 
 
-def backdrop(color, windows, labels=(), scene=None):
-    """The scene's landscape (or paper of its colour), window outlines and shadows, a torn caption strip."""
+def backdrop(scene, windows, labels=()):
+    """The scene's landscape, window outlines and shadows, a torn caption strip."""
     body = ''
     for (x, y, w, h) in windows:
         body += (f'<div style="position:absolute;left:{x + 12}px;top:{y + 12}px;width:{w}px;height:{h}px;background:rgba(43,35,64,.35);border-radius:16px"></div>'
@@ -401,7 +267,7 @@ def backdrop(color, windows, labels=(), scene=None):
         body += f'<div style="position:absolute;{pos};top:{y}px">{tag(text, c, 24, c in (BLUE, PURPLE))}</div>'
     body += piece(-30, BAND_Y, W + 60, H - BAND_Y + 30, CREAM, seed=101, jag=14)
     return (f'<!doctype html><html><head><meta charset="utf-8"><style>{CSS}</style></head>'
-            f'<body><div class="page" style="{page_style(scene, color)}"></div>{body}</body></html>')
+            f'<body><div class="page" style="{page_style(scene)}"></div>{body}</body></html>')
 
 
 def tape(windows):
@@ -421,12 +287,6 @@ def caption(tag_text, text, color):
     body = (f'<div style="position:absolute;left:{CAPTION_LEFT}px;right:20px;top:{BAND_Y + 18}px;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px">'
             f'{tag(tag_text, color, 22, color in (BLUE, PURPLE))}'
             f'<div style="font-size:34px;font-weight:700;text-align:center;max-width:{W - CAPTION_LEFT - 40}px;line-height:1.3">{html.escape(text)}</div></div>')
-    return (f'<!doctype html><html><head><meta charset="utf-8"><style>{CSS}html,body{{background:transparent}}</style></head>'
-            f'<body>{body}</body></html>')
-
-
-def badge(text, color, top=10):
-    body = f'<div style="position:absolute;left:0;right:0;top:{top}px;display:flex;justify-content:center">{tag(text, color, 26, color in (BLUE, PURPLE, INK))}</div>'
     return (f'<!doctype html><html><head><meta charset="utf-8"><style>{CSS}html,body{{background:transparent}}</style></head>'
             f'<body>{body}</body></html>')
 
@@ -505,9 +365,7 @@ def belt(x0, x1, y, card_color, text, delay):
 
 
 def factory(stats):
-    body = ''
-    body = body.replace('</div>', '</div>', 1)
-    body += piece(480, 50, 960, 116, PURPLE, cls='pop', delay=0.1, seed=301,
+    body = piece(480, 50, 960, 116, PURPLE, cls='pop', delay=0.1, seed=301,
                   inner='<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:54px;font-weight:800">🏭 โรงงาน AI บนเครื่องของคุณ</div>')
     body += machine(110, 260, 'Cron<br>หาบัค', 'hunt', BLUE, 0.35)
     body += belt(410, 790, 520, CORAL, 'บัค', 0.6)

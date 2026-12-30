@@ -245,7 +245,6 @@ const runAs = Effect.fn('agent.runAs')(function* (
     card_id: null,
     schedule_id: schedule.id,
     agent,
-    log_path: null,
   })
   const logFile = join(logDir, `${String(created.id)}.jsonl`)
   let run = yield* updateRun(env.db, created.id, { log_path: logFile })

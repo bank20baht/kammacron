@@ -248,8 +248,7 @@ export const updateSchedule = Effect.fn('schedules.updateSchedule')(function* (
 export const listScheduleRuns = Effect.fn('schedules.listScheduleRuns')(function* (
   db: Executor,
   id: number,
-  /** At most this many; 50 when omitted. */
-  limit?: number,
+  limit: number,
 ) {
   yield* getSchedule(db, id)
   return yield* tryDb('schedules.runs', () =>
@@ -258,7 +257,7 @@ export const listScheduleRuns = Effect.fn('schedules.listScheduleRuns')(function
       .from(scheduleRuns)
       .where(eq(scheduleRuns.schedule_id, id))
       .orderBy(desc(scheduleRuns.started_at), desc(scheduleRuns.id))
-      .limit(limit ?? 50),
+      .limit(limit),
   )
 })
 

@@ -45,7 +45,7 @@ import { getSettings } from '../services/settings'
 import { spawnClaude, type ClaudeResult } from './claude'
 import {
   childEnv,
-  holdClaude,
+  holdAgent,
   openRun,
   passedSecrets,
   type HaltedBy,
@@ -342,14 +342,11 @@ const claim = Effect.fn('runner.claim')(function* (
         project_id: project.id,
         card_id: cardId,
         schedule_id: source?.id ?? null,
-        log_path: null,
       })
       const card = yield* claimCard(tx, cardId, run.id)
       if (!card) return yield* Effect.fail(new Taken())
-      return {
-        run: yield* updateRun(tx, run.id, { log_path: join(logDir, `${String(run.id)}.jsonl`) }),
-        card,
-      }
+      const logFile = join(logDir, `${String(run.id)}.jsonl`)
+      return { run: yield* updateRun(tx, run.id, { log_path: logFile }), card, logFile }
     }),
   ).pipe(
     Effect.catchIf(
@@ -400,7 +397,7 @@ const settleInterrupted = Effect.fn('runner.settleInterrupted')(function* (
 ) {
   const { env, project, card, run } = ctx
   if (result.errorKind === 'auth') {
-    holdClaude(env, 'Claude is not signed in')
+    holdAgent(env, 'claude', 'Claude is not signed in')
     yield* returnCard(env, card.id, false, '')
     if (!env.claude.told) {
       env.claude.told = true
@@ -415,7 +412,7 @@ const settleInterrupted = Effect.fn('runner.settleInterrupted')(function* (
   }
   if (result.errorKind === 'rate_limit') {
     const until = resumeAt(claudeWindows(result.rateLimit)) ?? resetFromText(result.error ?? '')
-    holdClaude(env, 'Claude usage limit reached', until)
+    holdAgent(env, 'claude', 'Claude usage limit reached', until)
     const when = until === null ? 'in an hour' : `at ${localTime(until)}`
     // what it did so far, on the card, for the run that goes on with it
     yield* handBack(
@@ -429,7 +426,6 @@ const settleInterrupted = Effect.fn('runner.settleInterrupted')(function* (
         began: ctx.head,
         childEnv: ctx.childEnvironment,
       }),
-      [card.id],
     )
     yield* addAlert(env.db, {
       level: 'info',
@@ -822,14 +818,15 @@ export const prepareCard = Effect.fn('runner.prepareCard')(function* (
   yield* tryFile('mkdir', logDir, () => mkdir(logDir, { recursive: true, mode: 0o700 }))
   const claimed = yield* claim(env, project, cardId, logDir, retry ?? false)
   if (!claimed) return { run: null, skipped: 'claimed by someone else' }
-  return { start: () => executeCard(env, project, dir, logDir, claimed.run, claimed.card) }
+  const { run, card, logFile } = claimed
+  return { start: () => executeCard(env, project, dir, logFile, run, card) }
 })
 
 const executeCard = Effect.fn('runner.executeCard')(function* (
   env: WorkerEnv,
   project: Project,
   dir: string,
-  logDir: string,
+  logFile: string,
   run: Run,
   card: Card,
 ) {
@@ -851,7 +848,7 @@ const executeCard = Effect.fn('runner.executeCard')(function* (
       runDir,
       childEnvironment: environment,
       head: yield* headOf(dir, environment),
-      logFile: run.log_path ?? join(logDir, `${String(run.id)}.jsonl`),
+      logFile,
       staleMinutes: (yield* getSettings(env.db)).stale_minutes,
       seq: { value: 0 },
       handle,

@@ -49,11 +49,10 @@ const sh = (cmd: string[]) => {
       ],
     },
   })
-  return r.exitCode
 }
 let rpcId = 0
 const tool = async (name: string, args: Record<string, unknown>) => {
-  const r = await fetch(mcp.url, {
+  await fetch(mcp.url, {
     method: 'POST',
     headers: {
       ...mcp.headers,
@@ -68,7 +67,6 @@ const tool = async (name: string, args: Record<string, unknown>) => {
       params: { name, arguments: args },
     }),
   })
-  return r.status
 }
 const commit = async (file: string, text: string) => {
   await Bun.write(file, text)

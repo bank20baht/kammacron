@@ -2,7 +2,6 @@ import { openapi } from '@elysiajs/openapi'
 import { mcpify, verifyWithOAuthProvider } from '@20baht/elysia-openapi-mcp'
 import { bindLive, livePlugin } from '@20baht/live/elysia'
 import { Elysia } from 'elysia'
-import { dirname } from 'node:path'
 
 import { authGuard, isOwner, runScopeOf } from './auth'
 import type { AppContext } from './context'
@@ -89,7 +88,7 @@ export const buildApp = (ctx: AppContext) => {
       return Response.json(
         {
           code: 'INTERNAL',
-          message: `${explain(cause).message.slice(0, 300)} (ref ${ref}: the trace is in the server log)`,
+          message: `${explain(cause).slice(0, 300)} (ref ${ref}: the trace is in the server log)`,
         },
         { status: 500 },
       )
@@ -121,21 +120,19 @@ export const buildApp = (ctx: AppContext) => {
         },
       }),
     )
-    .group(
-      '/api',
-      (api) =>
-        api
-          .use(projectRoutes(ctx))
-          .use(cardRoutes(ctx))
-          .use(fileApiRoutes(ctx))
-          .use(runRoutes(ctx))
-          .use(workerRoutes(ctx))
-          .use(statusRoutes(ctx))
-          .use(scheduleRoutes(ctx))
-          .use(localSessionRoutes(ctx))
-          .use(adminRoutes(ctx))
-          .use(systemRoutes(ctx))
-          .use(updateRoutes(dirname(ctx.filesDir))), // `<data>/files`
+    .group('/api', (api) =>
+      api
+        .use(projectRoutes(ctx))
+        .use(cardRoutes(ctx))
+        .use(fileApiRoutes(ctx))
+        .use(runRoutes(ctx))
+        .use(workerRoutes(ctx))
+        .use(statusRoutes(ctx))
+        .use(scheduleRoutes(ctx))
+        .use(localSessionRoutes(ctx))
+        .use(adminRoutes(ctx))
+        .use(systemRoutes(ctx))
+        .use(updateRoutes(ctx.worker.dataDir)),
     )
     .use(hookRoutes(ctx))
     .use(fileRoutes(ctx))

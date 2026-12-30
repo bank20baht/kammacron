@@ -148,7 +148,6 @@ export const spawnCodex = (options: AgentSpawn): AgentHandle<ClaudeResult> => {
         costUsd: null, // Codex reports tokens, not money
         usage,
         permissionDenials: [],
-        isError: errorKind !== null,
         errorKind,
         error:
           errorKind === null

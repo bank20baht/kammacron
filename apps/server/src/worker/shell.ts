@@ -25,15 +25,6 @@ const LEFT_RUNNING =
   '\n[kammacron] the command ended; a process it left running still holds its output, and what that prints from here on is not kept\n'
 
 /**
- * `sh -c <command>` in its own process group, so Stop and the timeout reach whatever it started
- * (ssh, a test runner). Output goes to `onChunk` (redacted) and its end is kept for the step row.
- *
- * The command is over when its shell exits, not when its output closes: `server & echo started`
- * leaves `server` holding the pipe, and waiting for that would keep the job "running" until the
- * timeout killed it and called a command that exited 0 a failure. What the process left behind
- * prints later is read and dropped, so it never writes to a closed pipe.
- */
-/**
  * The project directory at /work, as `docker run --mount` reads it: a list split at commas, where
  * a field holding a comma or a quote is quoted whole and its quotes doubled. Unquoted, a directory
  * named `a,b` is two fields and the run never starts.
@@ -44,6 +35,15 @@ export const dockerMount = (dir: string) => {
   return 'type=bind,' + field + ',target=/work'
 }
 
+/**
+ * `sh -c <command>` in its own process group, so Stop and the timeout reach whatever it started
+ * (ssh, a test runner). Output goes to `onChunk` (redacted) and its end is kept for the step row.
+ *
+ * The command is over when its shell exits, not when its output closes: `server & echo started`
+ * leaves `server` holding the pipe, and waiting for that would keep the job "running" until the
+ * timeout killed it and called a command that exited 0 a failure. What the process left behind
+ * prints later is read and dropped, so it never writes to a closed pipe.
+ */
 export const spawnShell = (options: {
   sshHost?: string | null
   dockerImage?: string | null

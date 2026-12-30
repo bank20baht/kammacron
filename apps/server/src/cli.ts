@@ -1,7 +1,7 @@
 #!/usr/bin/env -S bun --no-env-file --config=/dev/null
+// the flags keep the current folder's .env and bunfig.toml out: they could run code as the owner
 import { Cause } from 'effect'
 import { causeOf, logFailure, runService } from './effect/run'
-// the flags keep the current folder's .env and bunfig.toml out: they could run code as the owner
 import { realpathSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -199,7 +199,6 @@ const main = async () => {
     process.on('SIGTERM', stop)
     process.on('SIGINT', stop)
     sayIfNewer().catch(() => undefined) // not awaited: npm is never in the way of starting
-    return
   }
   const statusCommand = async () => {
     const { lock, request, url } = await runService(connect(dataDir))
@@ -219,7 +218,6 @@ const main = async () => {
       console.log(`  project ${clean(p.name)} paused: ${clean(p.reason ?? '')}`)
     console.log(`review: ${String(status.review)} card${status.review === 1 ? '' : 's'}`)
     await sayIfNewer()
-    return
   }
   const installCommand = async () => {
     for (const line of await installHere()) console.log(line)
@@ -228,7 +226,6 @@ const main = async () => {
       console.log(
         `warning: not on this PATH: ${missing.join(', ')}. The worker will not find them.`,
       )
-    return
   }
   if (command === 'worker status') return statusCommand()
   switch (command) {

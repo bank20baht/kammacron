@@ -8,9 +8,8 @@ import { addComment, moveCard } from '../services/cards'
 import type { WorkerEnv } from './env'
 import { gitIn } from './git'
 
-/** How many lines of each git list, and how much of the last thing the agent said, a note keeps. */
+/** How many lines of each git list a note keeps. */
 const NOTE_LINES = 20
-const LAST_WORDS = 600
 
 const NAMES: Record<Agent, string> = { claude: 'Claude', codex: 'Codex' }
 
@@ -60,8 +59,7 @@ const lastWords = Effect.fn('handoff.lastWords')(function* (env: WorkerEnv, runI
       .orderBy(desc(runEvents.seq))
       .limit(1),
   )
-  const text = event?.summary.trim() ?? ''
-  return text.length > LAST_WORDS ? `${text.slice(0, LAST_WORDS)}…` : text
+  return event?.summary ?? ''
 })
 
 /**
@@ -100,7 +98,6 @@ export const handBack = Effect.fn('handoff.handBack')(function* (
   env: WorkerEnv,
   runId: number,
   note: ReturnType<typeof handoverNote>,
-  cardIds?: readonly number[],
 ) {
   const held = yield* tryDb('handoff.handBack', () =>
     env.db
@@ -108,11 +105,10 @@ export const handBack = Effect.fn('handoff.handBack')(function* (
       .from(cards)
       .where(and(eq(cards.claimed_by_run, runId), eq(cards.status, 'doing'))),
   )
-  const ids = held.map((c) => c.id).filter((id) => !cardIds || cardIds.includes(id))
-  if (ids.length === 0) return []
+  const ids = held.map((c) => c.id)
+  if (ids.length === 0) return
   const body = yield* note
   yield* releaseRunClaims(env.db, runId, body, ids)
-  return ids
 })
 
 /** Lock and recheck ownership after any slow handover work. */

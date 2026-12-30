@@ -72,7 +72,7 @@ export const connect = Effect.fn('client.connect')(function* (dataDir: string) {
   if (!secrets) return yield* Effect.fail(new CliError(5, 'No local credentials in ' + dataDir))
   const url = urlOf(lock)
   const token = secrets.api_token
-  const request = <P extends string, M extends 'get' | 'post' | 'patch' | 'delete'>(
+  const request = <P extends string, M extends 'get' | 'post' | 'patch'>(
     method: M,
     path: P,
     options: {

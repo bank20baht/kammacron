@@ -20,7 +20,7 @@ const rootMessage = (thrown: unknown): string => {
   return at instanceof Error ? at.message : String(at)
 }
 
-/** The innermost `code`: Postgres's SQLSTATE (`23505`), or Node's errno name (`ENOENT`). */
+/** The innermost `code`: Node's errno name (`ENOENT`). */
 const rootCode = (thrown: unknown): string | undefined => {
   let at = thrown
   let code: string | undefined
@@ -39,10 +39,6 @@ export class DbError extends Data.TaggedError('DbError')<{
 }> {
   override get message() {
     return `database (${this.op}): ${rootMessage(this.cause)}`
-  }
-  /** Postgres's SQLSTATE, when the database gave one: `23505` is a unique key taken. */
-  get code() {
-    return rootCode(this.cause)
   }
 }
 
@@ -69,9 +65,6 @@ export class ProcessError extends Data.TaggedError('ProcessError')<{
 }> {
   override get message() {
     return `${this.command}: ${rootMessage(this.cause)}`
-  }
-  get code() {
-    return rootCode(this.cause)
   }
 }
 

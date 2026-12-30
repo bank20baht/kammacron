@@ -36,7 +36,6 @@ export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 export type Executor = Db | Tx
 
 export type Database = {
-  kind: 'pglite' | 'postgres'
   db: Db
   /** Where `@20baht/live` hears the triggers' NOTIFY. */
   listener: PgListener
@@ -105,24 +104,20 @@ export const openDatabase = async (
   const db = drizzlePglite(client, { schema })
   await migratePglite(db, { migrationsFolder })
   await client.exec(liveTriggers(LIVE_TABLES) + schedulerTriggers)
-  return { kind: 'pglite', db, listener: pgliteListener(client), close: () => client.close() }
+  return { db, listener: pgliteListener(client), close: () => client.close() }
 }
 
 /**
  * Postgres at `url` (DATABASE_URL): a pool for queries, and one connection of its own for LISTEN,
  * so several kammacron processes could share it. The data dir still holds secrets, logs and files.
  */
-export const openPostgres = async (
-  url: string,
-  migrationsFolder = migrationsDir(),
-): Promise<Database> => {
+export const openPostgres = async (url: string): Promise<Database> => {
   const pool = postgres(url, { max: 10, onnotice: () => undefined })
   const listen = postgres(url, { max: 1, onnotice: () => undefined })
   const db = drizzlePostgres(pool, { schema })
-  await migratePostgres(db, { migrationsFolder })
+  await migratePostgres(db, { migrationsFolder: migrationsDir() })
   await pool.unsafe(liveTriggers(LIVE_TABLES) + schedulerTriggers)
   return {
-    kind: 'postgres',
     db,
     listener: postgresJsListener(listen),
     close: async () => {

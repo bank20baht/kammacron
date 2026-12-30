@@ -1,7 +1,9 @@
 import { runService } from '../src/effect/run'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
+import { runs } from '../src/db/schema'
 import { claimCard, pickableCards } from '../src/services/cards'
+import { addRunEvent, createRun } from '../src/services/runs'
 import { must, testApp, type TestApp } from './helpers'
 
 type Card = {
@@ -268,13 +270,11 @@ describe('runs search', () => {
       { project_id: projectId, title: 'login bug' },
       { project_id: projectId, title: 'docs' },
     ])
-    const { createRun } = await import('../src/services/runs')
     for (const card of [must(a), must(b), must(a)])
       await runService(
         createRun(t.ctx.db, {
           project_id: projectId,
           card_id: card.id,
-          log_path: null,
         }),
       )
     const found = await t.json<{ rows: { card_id: number }[]; total: number }>(
@@ -346,12 +346,10 @@ describe('a column kept in order by hand', () => {
 describe('a run and its events', () => {
   test('the newest page, earlier pages by `before`, and how many there are', async () => {
     const [card] = await create([{ project_id: projectId, title: 'long run' }])
-    const { addRunEvent, createRun } = await import('../src/services/runs')
     const run = await runService(
       createRun(t.ctx.db, {
         project_id: projectId,
         card_id: must(card).id,
-        log_path: null,
       }),
     )
     for (let seq = 1; seq <= 450; seq++)
@@ -421,12 +419,10 @@ describe('calendar', () => {
       interval_minutes: 1440,
     })
     const [card] = await create([{ project_id: projectId, title: 'login bug' }])
-    const { createRun } = await import('../src/services/runs')
     await runService(
       createRun(t.ctx.db, {
         project_id: projectId,
         card_id: must(card).id,
-        log_path: null,
       }),
     )
     const from = new Date(Date.now() - 86_400_000).toISOString()
@@ -456,7 +452,6 @@ describe('calendar', () => {
   })
 
   test('more runs than it lists: the newest are the ones kept, and it says some are left out', async () => {
-    const { runs } = await import('../src/db/schema')
     const start = Date.now() - 10 * 86_400_000
     // one a minute, oldest first: 1001 of them
     await t.ctx.db.insert(runs).values(

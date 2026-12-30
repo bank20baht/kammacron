@@ -204,11 +204,7 @@ export const resumeAt = (windows: readonly LimitWindow[], now = Date.now()) => {
 export const localTime = (ms: number) => new Date(ms).toLocaleString('sv-SE').slice(0, 16)
 
 /** Why an agent waits for a window it used up to start over; null while every window has room. */
-const spentHeld = (
-  agent: 'claude' | 'codex',
-  windows: readonly LimitWindow[],
-  now = Date.now(),
-) => {
+const spentHeld = (agent: 'claude' | 'codex', windows: readonly LimitWindow[], now: number) => {
   const until = resumeAt(windows, now)
   return until === null ? null : `${agent} usage limit reached, until ${localTime(until)}`
 }
@@ -221,10 +217,8 @@ const spentHeld = (
 export const quotaHeld = Effect.fn('limits.quotaHeld')(function* (
   db: Executor,
   agent: 'claude' | 'codex',
-  /** This instant when omitted. */
-  now?: number,
 ) {
-  const at = now ?? Date.now()
+  const at = Date.now()
   const [row] = yield* tryDb('limits.quota', () =>
     db.select({ quota: settings.quota }).from(settings),
   )
@@ -257,7 +251,7 @@ const leftoverWaits = (
   agent: 'claude' | 'codex',
   windows: readonly LimitWindow[],
   leftover: Leftover,
-  now = Date.now(),
+  now: number,
 ) => {
   const w = watched(windows, leftover.window)
   const reset = w && resetMs(w)
@@ -278,10 +272,7 @@ export const leftoverHeld = Effect.fn('limits.leftoverHeld')(function* (
   db: Executor,
   agent: 'claude' | 'codex',
   leftover: Leftover,
-  /** This instant when omitted. */
-  now?: number,
 ) {
-  const at = now ?? Date.now()
   const limits = agent === 'claude' ? yield* claudeLimits(db) : yield* codexLimits()
-  return leftoverWaits(agent, limits.windows, leftover, at)
+  return leftoverWaits(agent, limits.windows, leftover, Date.now())
 })

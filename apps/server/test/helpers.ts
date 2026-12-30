@@ -93,8 +93,8 @@ export const testApp = async (
 }
 
 /** The value, or a failed test: in place of `!`, which the lint forbids. */
-export const must = <T>(value: T | null | undefined, what = 'value'): T => {
-  if (value === null || value === undefined) throw new Error(`expected a ${what}`)
+export const must = <T>(value: T | null | undefined): T => {
+  if (value === null || value === undefined) throw new Error('expected a value')
   return value
 }
 

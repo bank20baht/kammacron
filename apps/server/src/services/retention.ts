@@ -78,8 +78,7 @@ const logFiles = Effect.fn('retention.logFiles')(function* (dataDir: string) {
   return files
 })
 
-const dueFile = (f: LogFile, days: number | null) =>
-  days !== null && f.mtime < Date.now() - days * 86_400_000
+const dueFile = (f: LogFile, days: number) => f.mtime < Date.now() - days * 86_400_000
 
 /** The lengths in force. */
 const retentionOf = Effect.fn('retention.retentionOf')(function* (db: Executor) {
@@ -142,7 +141,7 @@ const archivedDue = (days: number) =>
 const runDue = (days: number) =>
   and(isNotNull(runs.ended_at), sql`${runs.status} <> 'running'`, older(runs.started_at, days))
 
-/** How much of each kind there is, and how much `r` (the lengths in force by default) lets go now. */
+/** How much of each kind there is, and how much `r` lets go now. */
 const dataSummary = Effect.fn('retention.dataSummary')(function* (
   db: Executor,
   dataDir: string,
@@ -354,7 +353,7 @@ const parts = () => {
   const part: Part = (name, run) =>
     Effect.catchCause(run, (cause) =>
       Effect.sync(() => {
-        failed.push(`${name}: ${explain(cause).message}`)
+        failed.push(`${name}: ${explain(cause)}`)
         return undefined
       }),
     )
@@ -526,9 +525,6 @@ export const removeProject = Effect.fn('retention.removeProject')(
           tx.select({ id: runs.id }).from(runs).where(eq(runs.project_id, id)),
         )).map((x) => x.id)
         yield* removeRuns(tx, dataDir, runIds)
-        yield* tryDb('retention.projectSchedulesForgetCards', () =>
-          tx.update(schedules).set({ last_card_id: null }).where(eq(schedules.project_id, id)),
-        )
         yield* removeCards(tx, cardIds)
         yield* tryDb('retention.deleteProjectSchedules', () =>
           tx.delete(schedules).where(eq(schedules.project_id, id)),
@@ -536,10 +532,9 @@ export const removeProject = Effect.fn('retention.removeProject')(
         yield* tryDb('retention.deleteProjectAlerts', () =>
           tx.delete(alerts).where(eq(alerts.project_id, id)),
         )
-        const [gone] = yield* tryDb('retention.deleteProject', () =>
-          tx.delete(projects).where(eq(projects.id, id)).returning(),
+        yield* tryDb('retention.deleteProject', () =>
+          tx.delete(projects).where(eq(projects.id, id)),
         )
-        return gone ?? null
       }),
     ),
 )

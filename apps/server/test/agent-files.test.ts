@@ -59,7 +59,6 @@ describe('the newest session files', () => {
     const days = (await runService(recentSessions(root))).map((f) => f.path.split('/').at(-2))
     // two weeks of days: the 20th back to the 7th
     expect(days.join(' ')).toBe('20 19 18 17 16 15 14 13 12 11 10 09 08 07')
-    expect((await runService(recentSessions(root, 2))).length).toBe(2)
   })
 
   test('one that cannot be read (a link to nothing) is left out, the others stay', async () => {

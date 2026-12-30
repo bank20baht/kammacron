@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { DrizzleQueryError } from 'drizzle-orm'
-import { Cause, Context, Effect, Exit } from 'effect'
+import { Cause, Effect, Exit } from 'effect'
 
 import type { Executor, Tx } from '../db'
 import { ServiceError } from '../services/errors'
@@ -123,20 +123,6 @@ export const runService = async <A, E>(effect: Effect.Effect<A, E>): Promise<A> 
   throw thrown
 }
 
-/** The named functions a failure passed, outermost first: `runner.runCard › shell.run`. */
-const pathOf = (cause: Cause.Cause<unknown>): string => {
-  const [reason] = cause.reasons
-  if (!reason) return ''
-  const names: string[] = []
-  let frame = Context.getOrUndefined(Cause.reasonAnnotations(reason), Cause.StackTrace)
-  while (frame) {
-    // each function is there twice: where it was called, and where it is written
-    if (!frame.name.endsWith(' (definition)')) names.unshift(frame.name)
-    frame = frame.parent
-  }
-  return names.join(' › ')
-}
-
 /**
  * Takes the values out of every failed query behind a failure, before it is put into words. Drizzle
  * writes them into its message ("params: …"), and they are whatever was being saved: a cron job's
@@ -165,18 +151,10 @@ const withoutValues = (cause: Cause.Cause<unknown>): Cause.Cause<unknown> => {
   return cause
 }
 
-/**
- * A failure as words: `message` for a person (what failed), `where` for whoever looks for it
- * (the functions it passed), `trace` for the log (all of it, with files and lines).
- */
-export const explain = (failure: Cause.Cause<unknown>) => {
-  const cause = withoutValues(failure)
-  const thrown = Cause.squash(cause)
-  return {
-    message: thrown instanceof Error ? thrown.message : String(thrown),
-    where: pathOf(cause),
-    trace: Cause.pretty(cause),
-  }
+/** What failed, in words for a person. Where it failed is in the log (`logFailure`). */
+export const explain = (failure: Cause.Cause<unknown>): string => {
+  const thrown = Cause.squash(withoutValues(failure))
+  return thrown instanceof Error ? thrown.message : String(thrown)
 }
 
 /**
@@ -195,11 +173,11 @@ export const logFailure = (what: string, cause: Cause.Cause<unknown>): string =>
  * For a failure of kammacron's own that is recorded where a person reads it (an alert, a run's
  * `error`): logs it whole, and gives the words to record, ending in the ref. Not for a text that is
  * compared with the last one ("the same failure again"): the ref differs every time, so compare
- * `explain(cause).message` and record this.
+ * `explain(cause)` and record this.
  */
 export const logged = (what: string, cause: Cause.Cause<unknown>): string => {
   const ref = logFailure(what, cause)
-  return `${explain(cause).message} (ref ${ref})`
+  return `${explain(cause)} (ref ${ref})`
 }
 
 /** For work nobody waits for (a timer's tick): its failure is logged, and it ends without one. */

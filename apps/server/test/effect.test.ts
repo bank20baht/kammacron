@@ -62,7 +62,6 @@ describe('what goes into Effect has a name', () => {
     expect((error as DbError).message).toBe(
       'database (alerts.broken): relation "no_such_table" does not exist',
     )
-    expect((error as DbError).code).toBe('42P01')
   })
 
   test('a missing file is a FileError with the path and the code', async () => {
@@ -127,7 +126,9 @@ describe('what goes into Effect has a name', () => {
     const rows = await database.db.select().from(alerts)
     expect(rows.map((row) => row.message)).not.toContain('gone')
     // the trace crosses the transaction: the body's function, then the one that opened it
-    expect(explain(cause).where).toBe('test.outer › test.body')
+    const trace = Cause.pretty(cause)
+    expect(trace).toContain('at test.body (')
+    expect(trace).toContain('at test.outer (')
   })
 
   test('a bug in a transaction rolls it back too, and stays a defect', async () => {
@@ -162,10 +163,10 @@ describe('what comes out of Effect keeps the failure whole', () => {
     expect(thrown).toBe(refusal)
     const cause = causeOf(thrown)
     if (!cause) throw new Error('the cause should have been kept')
-    const told = explain(cause)
-    expect(told.message).toBe('a comment needs a body')
-    expect(told.where).toBe('routes.cards.comment › cards.commentOnCard')
-    expect(told.trace).toContain('at cards.commentOnCard (')
+    expect(explain(cause)).toBe('a comment needs a body')
+    const trace = Cause.pretty(cause)
+    expect(trace).toContain('at cards.commentOnCard (')
+    expect(trace).toContain('at routes.cards.comment (')
     expect(causeOf(new Error('thrown elsewhere'))).toBeUndefined()
   })
 

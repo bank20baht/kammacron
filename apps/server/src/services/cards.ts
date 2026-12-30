@@ -75,7 +75,7 @@ export const listCards = Effect.fn('cards.listCards')(function* (
   return yield* tryDb('cards.list', () => (limit === undefined ? found : found.limit(limit)))
 })
 
-const cardRow = Effect.fn('cards.cardRow')(function* (db: Executor, id: number) {
+export const cardRow = Effect.fn('cards.cardRow')(function* (db: Executor, id: number) {
   const [row] = yield* tryDb('cards.byId', () => db.select().from(cards).where(eq(cards.id, id)))
   if (!row) return yield* notFound('card', id)
   return row
@@ -522,17 +522,15 @@ export const pickableCards = Effect.fn('cards.pickableCards')(function* (
 })
 
 /** The `auto-pilot` cards an agent schedule may take, best first, whether the worker is on or not. */
-export const autopilotCards = Effect.fn('cards.autopilotCards')(
-  // at most `limit`; 20 when omitted
-  (db: Executor, projectId: number, limit?: number) =>
-    tryDb('cards.autopilot', () =>
-      db
-        .select()
-        .from(cards)
-        .where(and(openToAgents(db, projectId), arrayContains(cards.tags, [AUTOPILOT_TAG])))
-        .orderBy(...BEST_FIRST)
-        .limit(limit ?? 20),
-    ),
+export const autopilotCards = Effect.fn('cards.autopilotCards')((db: Executor, projectId: number) =>
+  tryDb('cards.autopilot', () =>
+    db
+      .select()
+      .from(cards)
+      .where(and(openToAgents(db, projectId), arrayContains(cards.tags, [AUTOPILOT_TAG])))
+      .orderBy(...BEST_FIRST)
+      .limit(20),
+  ),
 )
 
 /** Takes a `todo` card for a run: one statement, so of two claimers exactly one wins. */

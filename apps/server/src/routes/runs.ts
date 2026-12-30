@@ -54,26 +54,14 @@ export const runRoutes = (ctx: AppContext) =>
       live: liveRoute(ctx.live, { topics: () => ['runs'], key: 'id' }),
       detail: { operationId: 'list_runs', summary: 'Worker runs, newest first' },
     })
-    .post(
-      '/runs/search',
-      ({ body, status }) =>
-        runService(
-          searchRuns(ctx.db, body).pipe(
-            // a query the table cannot read is the caller's; the database failing is not
-            Effect.catchTag('ServiceError', ({ code, message }) =>
-              Effect.succeed(status(400, { code, message })),
-            ),
-          ),
-        ),
-      {
-        body: t.Record(t.String(), t.Unknown(), { description: 'A <baht-table> query' }),
-        live: liveRoute(ctx.live, { topics: () => ['runs'], key: 'id', rows: 'rows' }),
-        detail: {
-          operationId: 'search_runs',
-          summary: 'Runs searched, filtered, sorted and paged',
-        },
+    .post('/runs/search', ({ body }) => runService(searchRuns(ctx.db, body)), {
+      body: t.Record(t.String(), t.Unknown(), { description: 'A <baht-table> query' }),
+      live: liveRoute(ctx.live, { topics: () => ['runs'], key: 'id', rows: 'rows' }),
+      detail: {
+        operationId: 'search_runs',
+        summary: 'Runs searched, filtered, sorted and paged',
       },
-    )
+    })
     .get(
       '/runs/:id',
       ({ params, query }) =>

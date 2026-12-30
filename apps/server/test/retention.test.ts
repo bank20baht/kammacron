@@ -47,9 +47,7 @@ const daysAgo = (days: number) => sql`now() - make_interval(days => ${days})`
 
 /** A finished run started `days` ago, with a step's output and a log file of that age. */
 const oldRun = async (days: number) => {
-  const run = await runService(
-    createRun(t.ctx.db, { project_id: projectId, card_id: null, log_path: null }),
-  )
+  const run = await runService(createRun(t.ctx.db, { project_id: projectId, card_id: null }))
   await t.ctx.db
     .update(runs)
     .set({ status: 'succeeded', started_at: daysAgo(days), ended_at: daysAgo(days) })
@@ -100,9 +98,7 @@ describe('retention', () => {
     const open = await newCard('still to do')
     for (const id of [done, fresh]) await runService(moveCard(t.ctx.db, id, { status: 'done' }))
     await runService(addComment(t.ctx.db, done, { author: 'user', body: 'noted' }))
-    const run = await runService(
-      createRun(t.ctx.db, { project_id: projectId, card_id: done, log_path: null }),
-    )
+    const run = await runService(createRun(t.ctx.db, { project_id: projectId, card_id: done }))
     await t.ctx.db.insert(attachments).values({
       card_id: done,
       sha256: 'a'.repeat(64),
@@ -232,7 +228,7 @@ describe('a long backlog', () => {
 describe('what only a person removes', () => {
   test('a project goes only when its name is typed, with its cards, runs and cron jobs', async () => {
     const card = await newCard('a card')
-    await runService(createRun(t.ctx.db, { project_id: projectId, card_id: card, log_path: null }))
+    await runService(createRun(t.ctx.db, { project_id: projectId, card_id: card }))
     await t.json('POST', `/api/projects/${String(projectId)}/schedules`, {
       name: 'check',
       command: 'true',
@@ -262,9 +258,7 @@ describe('what only a person removes', () => {
         cron: '0 9 * * 1',
       },
     )
-    const run = await runService(
-      createRun(t.ctx.db, { project_id: projectId, card_id: null, log_path: null }),
-    )
+    const run = await runService(createRun(t.ctx.db, { project_id: projectId, card_id: null }))
     await t.ctx.db.update(runs).set({ schedule_id: job.id }).where(eq(runs.id, run.id))
 
     t.ctx.worker.runTokens.set('run-token', { runId: run.id, projectId })
@@ -372,7 +366,7 @@ describe('a part of the clean-up that fails', () => {
     const scheduler = createScheduler(t.ctx.worker)
     await scheduler.start()
     await scheduler.stop()
-    const status = await runService(scheduler.status())
+    const status = scheduler.status()
     expect(status.housekeeping_at).not.toBeNull()
     expect(status.housekeeping_error).toContain('expired OAuth rows')
     const told = await t.ctx.db.select().from(alerts)

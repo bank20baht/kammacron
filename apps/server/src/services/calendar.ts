@@ -1,12 +1,11 @@
-import type { DbError } from '../effect/errors'
 import { tryDb, trySync } from '../effect/run'
 import { and, asc, desc, eq, gte, lt, lte, ne, sql } from 'drizzle-orm'
 import { Effect } from 'effect'
 
 import type { Db } from '../db'
 import { cards, projects, runs, scheduleRuns, schedules } from '../db/schema'
-import { CalendarRangeError } from './calendar-errors'
 import { cronTimes } from './cron'
+import { badRequest } from './errors'
 import { getSettings } from './settings'
 
 /** How often the housekeeping runs, from the process start. */
@@ -99,18 +98,13 @@ type Range = { from: Date; to: Date }
  */
 const timesAhead = (s: ScheduleRow, cron: string, range: Range): Date[] => {
   const from = new Date(Math.max(range.from.getTime(), Date.now()))
-  const after = (at: Date) => cronTimes(cron, at, range.to, undefined, undefined, s.timezone)
+  const after = (at: Date) => cronTimes(cron, at, range.to, s.timezone)
   const picked = s.random_minutes > 0 ? s.next_run_at : null
   if (!picked || picked < from) return after(from)
   return picked < range.to ? [picked, ...after(new Date(picked.getTime() + 60_000))] : []
 }
 
-const scheduleJob = (
-  s: ScheduleRow,
-  p: ProjectRow,
-  off: string | null,
-  range: Range | null,
-): CronJob => ({
+const scheduleJob = (s: ScheduleRow, p: ProjectRow, off: string | null, range: Range): CronJob => ({
   key: `schedule:${String(s.id)}`,
   kind: 'schedule',
   name: s.name,
@@ -120,7 +114,7 @@ const scheduleJob = (
   command: whatRuns(s),
   every_minutes: s.interval_minutes,
   cron: s.cron,
-  times: s.cron && range && !off ? timesAhead(s, s.cron, range).map((d) => d.toISOString()) : null,
+  times: s.cron && !off ? timesAhead(s, s.cron, range).map((d) => d.toISOString()) : null,
   random_minutes: s.random_minutes,
   next_at: off ? null : (iso(s.next_run_at) ?? new Date().toISOString()),
   last_at: iso(s.last_run_at),
@@ -172,13 +166,13 @@ const schedulesOff = (
 }
 
 /**
- * Every job that runs on a timer, with its interval (or cron expression) and its next and last
- * time; with a range, the times each cron schedule runs in it.
+ * Every job that runs on a timer, with its interval (or cron expression), its next and last time,
+ * and the times each cron schedule runs in the range.
  */
 const listCronJobs = Effect.fn('calendar.listCronJobs')(function* (
   db: Db,
   status: LoopStatus,
-  range?: Range,
+  range: Range,
 ) {
   const settings = yield* getSettings(db)
   const live = (yield* tryDb('calendar.projects', () =>
@@ -197,7 +191,7 @@ const listCronJobs = Effect.fn('calendar.listCronJobs')(function* (
       const off = s.enabled
         ? schedulesOff(p, settings.paused, status !== null, !s.create_card && !s.url)
         : 'schedule off'
-      return [scheduleJob(s, p, off, range ?? null)]
+      return [scheduleJob(s, p, off, range)]
     }),
   )
   return [...live.map((p) => workerJob(p, offOf(p))), ...scheduleJobs, housekeepingJob(status)]
@@ -325,19 +319,14 @@ const MAX_RANGE_MS = 62 * 86_400_000
 /** The calendar of a range: every job on a timer with its times in it, and what ran in it. */
 export const readCalendar = Effect.fn('calendar.readCalendar')(function* (
   db: Db,
-  loopStatus: () => Effect.Effect<LoopStatus, DbError>,
+  loop: LoopStatus,
   query: { from: string; to: string },
 ) {
   const from = new Date(query.from)
   const to = new Date(query.to)
-  if (!(from < to) || to.getTime() - from.getTime() > MAX_RANGE_MS) {
-    return yield* new CalendarRangeError({
-      code: 'BAD_RANGE',
-      message: 'from must come before to, at most 62 days apart',
-    })
-  }
+  if (!(from < to) || to.getTime() - from.getTime() > MAX_RANGE_MS)
+    return yield* badRequest('BAD_RANGE', 'from must come before to, at most 62 days apart')
 
-  const loop = yield* loopStatus()
   const jobs = yield* listCronJobs(db, loop, { from, to })
   const history = yield* runsBetween(db, from, to)
   const days = yield* commandDaysBetween(db, from, to)

@@ -160,7 +160,6 @@ const commandOnce = async (
   }
 }
 
-/** One GET of the job's URL: passes on the status expected, else any from 200 to 399. */
 /** The start of a response body, without reading the rest: a failing page may be megabytes. */
 const startOf = async (response: Response, bytes = 16 * 1024) => {
   const reader = response.body?.getReader()
@@ -182,6 +181,7 @@ const startOf = async (response: Response, bytes = 16 * 1024) => {
   return new TextDecoder().decode(Buffer.concat(chunks).subarray(0, bytes))
 }
 
+/** One GET of the job's URL: passes on the status expected, else any from 200 to 399. */
 const urlOnce = async (
   schedule: Schedule,
   hold: (running: { stop: () => void; kill: () => void }) => void,
@@ -258,8 +258,9 @@ const failureLine = (schedule: Schedule, last: Attempt) => {
     : `${command} failed with exit ${String(last.exitCode)}.`
 }
 
-/** The card a schedule opened last, while it is still open. */
 type Settlement = { db: Executor; notify: (title: string, message: string) => void }
+
+/** The card a schedule opened last, while it is still open. */
 const openCard = Effect.fn('jobs.openCard')(function* (env: Settlement, cardId: number | null) {
   if (cardId === null) return null
   const [card] = yield* tryDb('jobs.openCard', () =>

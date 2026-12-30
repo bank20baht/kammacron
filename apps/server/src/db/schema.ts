@@ -368,11 +368,6 @@ export const alerts = pgTable(
   (t) => [index('alerts_card').on(t.card_id), index('alerts_run').on(t.run_id)],
 )
 
-/**
- * A cron job of a project. It runs exactly one of: a shell command (a failure opens a card), a
- * playbook (a card each time, which the worker runs), or an agent (Claude or Codex with the
- * schedule's own prompt, in the project directory, with the board's MCP tools).
- */
 export const DUPLICATES = ['skip-if-open', 'always-create', 'reopen'] as const
 export const BACKOFF = ['linear', 'exponential'] as const
 export const MISSED = ['run-once', 'skip'] as const
@@ -385,6 +380,12 @@ export type RecurringCard = {
 }
 export const OVERLAPS = ['skip', 'queue', 'parallel'] as const
 
+/**
+ * A cron job of a project. It does exactly one of: a shell command or a check of a URL (a failure
+ * opens a card), a playbook (a card each time, which the worker runs), a card on the board, or an
+ * agent (Claude or Codex with the schedule's own prompt, in the project directory, with the
+ * board's MCP tools).
+ */
 export const schedules = pgTable('schedules', {
   id: serial('id').primaryKey(),
   project_id: integer('project_id')
@@ -455,10 +456,6 @@ export const schedules = pgTable('schedules', {
   ...timestamps,
 })
 
-/**
- * One time a command or URL schedule ran (or was skipped, the last one still going): what the
- * calendar and the job's history draw. `running` rows left by a process that stopped become `stale`.
- */
 export const SCHEDULE_RUN_STATUSES = [
   'running',
   'succeeded',
@@ -472,6 +469,10 @@ export const SCHEDULE_RUN_STATUSES = [
 /** What a run of a schedule was: a command, a URL check, or a card it opened. */
 export const JOB_KINDS = ['command', 'url', 'card'] as const
 
+/**
+ * One time a command or URL schedule ran (or was skipped, the last one still going): what the
+ * calendar and the job's history draw. `running` rows left by a process that stopped become `stale`.
+ */
 export const scheduleRuns = pgTable(
   'schedule_runs',
   {

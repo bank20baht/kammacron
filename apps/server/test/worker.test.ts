@@ -1,6 +1,6 @@
 import { runService } from '../src/effect/run'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -22,6 +22,7 @@ import { getProject } from '../src/services/projects'
 import { getRunWithEvents } from '../src/services/runs'
 import { exec } from '../src/worker/git'
 import type { HaltedBy } from '../src/worker/env'
+import { workerRules } from '../src/worker/prompt'
 import { runCard } from '../src/worker/runner'
 import { createScheduler } from '../src/worker/scheduler'
 import { must, testApp, type TestApp } from './helpers'
@@ -82,7 +83,6 @@ beforeEach(async () => {
   await git(repo, 'add', 'README.md')
   await git(repo, 'commit', '-qm', 'init')
   await git(repo, 'push', '-q', 'origin', 'main')
-  await git(repo, 'remote', 'set-head', 'origin', '--auto')
 
   const project = await t.json<{ id: number }>('POST', '/api/projects', {
     slug: 'demo',
@@ -171,7 +171,8 @@ describe('the default playbook: one Claude step', () => {
     expect(must(r).status).toBe('succeeded')
     expect(await Bun.file(join(repo, 'README.md')).text()).toBe('# mine, half done\n')
     expect(await git(repo, 'branch', '--format=%(refname:short)')).toBe('main')
-    expect(await Bun.file(join(repo, '.kammacron')).exists()).toBe(false)
+    // and nothing of kammacron's own is left in it
+    expect(await git(repo, 'status', '--porcelain')).toBe('M README.md')
   })
 
   test('Claude hands the card to a person: review, and the run says so', async () => {
@@ -509,7 +510,6 @@ describe('a playbook of steps', () => {
   })
 
   test('the Claude step is told the steps around it', async () => {
-    const { workerRules } = await import('../src/worker/prompt')
     const steps: PlaybookStep[] = [
       { kind: 'claude', name: 'Claude' },
       { kind: 'run', name: 'Deploy', command: "ssh app './deploy.sh'" },
@@ -541,7 +541,7 @@ describe('several playbooks', () => {
     expect(await Bun.file(join(repo, 'default-ran')).exists()).toBe(true)
   })
 
-  test('a card tagged with a playbook is picked without the claude tag', async () => {
+  test('a card tagged with a playbook is picked without the auto-pilot tag', async () => {
     await playbook([{ kind: 'claude', name: 'Claude' }], {
       backup: [{ kind: 'run', name: 'Backup', command: 'touch backed-up' }],
     })
@@ -779,7 +779,6 @@ describe('when kammacron itself breaks', () => {
   })
 
   test('a round sweeps a card stuck in doing: back to todo, and to review the second time', async () => {
-    await mkdir(join(t.dataDir, 'logs'), { recursive: true })
     // no auto-pilot tag: the round sweeps it and does not then run it
     const card = await newCard('stuck', [])
     const stick = async () => {
@@ -828,7 +827,6 @@ describe('a card in doing with no run', () => {
     (await t.ctx.db.select().from(alerts).where(eq(alerts.card_id, id))).map((a) => a.message)
 
   test('past the stale time it stays where it is, no agent starts on it, and the person is told once', async () => {
-    await mkdir(join(t.dataDir, 'logs'), { recursive: true })
     // open to agents: taken back to todo, the worker would start a second agent on it
     const id = await heldSince('taken by my own client', ['auto-pilot'])
     await round()
@@ -842,7 +840,6 @@ describe('a card in doing with no run', () => {
   })
 
   test('an edit starts the count again, and so another warning when it is passed', async () => {
-    await mkdir(join(t.dataDir, 'logs'), { recursive: true })
     const id = await heldSince('still mine', [])
     await round()
     // the person edits it: not stale now, and nothing more is said
@@ -865,7 +862,6 @@ describe('a card in doing with no run', () => {
   })
 
   test('a card marked as a person’s is left alone without a word', async () => {
-    await mkdir(join(t.dataDir, 'logs'), { recursive: true })
     const id = await heldSince('mine', [], { human: true })
     await round()
     expect((await runService(getCard(t.ctx.db, id))).status).toBe('doing')

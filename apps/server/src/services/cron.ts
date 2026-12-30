@@ -281,30 +281,31 @@ export const nextCron = (
   return repeated && repeated < usual ? repeated : usual
 }
 
+const TIMES_MAX = 2000
+const TIMES_PER_DAY = 48
+
 /**
- * The times the expression names in `[from, to)`: at most `perDay` of each (local) day, then on
- * to the next day, and at most `cap` in all. A job every 5 minutes over a month is 8640 times;
+ * The times the expression names in `[from, to)`: at most `TIMES_PER_DAY` of each (local) day, then
+ * on to the next day, and at most `TIMES_MAX` in all. A job every 5 minutes over a month is 8640 times;
  * a calendar needs each day's first few (to see how often, and that the day has runs), not all.
  */
 export const cronTimes = (
   expression: string,
   from: Date,
   to: Date,
-  cap = 2000,
-  perDay = 48,
   zone: string | null = null,
 ): Date[] => {
   const out: Date[] = []
   let day = ''
   let inDay = 0
   let at = nextCron(expression, new Date(from.getTime() - 60_000), zone)
-  while (at && at < to && out.length < cap) {
+  while (at && at < to && out.length < TIMES_MAX) {
     const key = at.toDateString()
     if (key !== day) {
       day = key
       inDay = 0
     }
-    if (inDay < perDay) {
+    if (inDay < TIMES_PER_DAY) {
       out.push(at)
       inDay++
       at = nextCron(expression, at, zone)
@@ -345,8 +346,7 @@ const randomIn = (
   const first = Math.max(start.getTime(), Math.ceil(notBefore / MINUTE) * MINUTE)
   const minutes = Math.floor((start.getTime() + length - first) / MINUTE)
   if (minutes < 0) return null
-  // random() is below 1; the min is for one that is not
-  return new Date(first + Math.min(minutes, Math.floor(random() * (minutes + 1))) * MINUTE)
+  return new Date(first + Math.floor(random() * (minutes + 1)) * MINUTE)
 }
 
 /**

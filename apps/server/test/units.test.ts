@@ -19,8 +19,9 @@ import {
 } from '../src/services/limits'
 import { staticRoutes } from '../src/static'
 import type { Project } from '../src/services/projects'
-import { classify, eventsOf, redact, spawnJsonLines } from '../src/worker/claude'
+import { classify, eventsOf, spawnJsonLines } from '../src/worker/claude'
 import { checkDir, exec, gitIn, localGit } from '../src/worker/git'
+import { redact } from '../src/worker/redact'
 import { addUsage, toolLists } from '../src/worker/runner'
 
 const project = (patch: Partial<Project> = {}) =>
@@ -505,17 +506,6 @@ describe('exec', () => {
     expect(Date.now() - t0).toBeLessThan(5000)
     expect(r.code).not.toBe(0)
     expect(r.stdout).not.toContain('late')
-  })
-
-  test('keeps only the tail when asked', async () => {
-    const r = await runService(
-      exec(['sh', '-c', 'yes line | head -n 50000; echo END'], {
-        cwd: tmpdir(),
-        tail: 50,
-      }),
-    )
-    expect(r.stdout.length).toBe(50)
-    expect(r.stdout.trim().endsWith('END')).toBe(true)
   })
 })
 

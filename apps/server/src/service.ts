@@ -184,11 +184,10 @@ const UNLOAD_MS = 30_000
 export const unload = Effect.fn('service.unload')(function* (
   domain: string,
   run: Run = (args, options) => runService(exec(args, options)),
-  waitMs: number = UNLOAD_MS,
 ) {
   const target = `${domain}/${LABEL}`
   yield* fromTask('service.unload', () => run(['launchctl', 'bootout', target], { cwd: '/' }))
-  const until = Date.now() + waitMs
+  const until = Date.now() + UNLOAD_MS
   // `print` answers 0 for as long as the job is there
   while (Date.now() < until) {
     if (

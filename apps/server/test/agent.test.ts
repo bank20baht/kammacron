@@ -361,26 +361,27 @@ describe('a random time', () => {
   })
 
   test('a job saved while its window is open runs in what is left of it, once', () => {
-    const job = { ...daily, cron: '0 9 * * *' }
     const now = at('2026-11-26T10:30:20')
-    expect(firstScheduleRun(job, now, () => 0)).toEqual(at('2026-11-26T10:31:00'))
-    expect(firstScheduleRun(job, now, last)).toEqual(at('2026-11-26T13:00:00'))
+    expect(firstScheduleRun(daily, now, () => 0)).toEqual(at('2026-11-26T10:31:00'))
+    expect(firstScheduleRun(daily, now, last)).toEqual(at('2026-11-26T13:00:00'))
     // it already ran in this window: the next one
-    const ran = { ...job, last_run_at: at('2026-11-26T09:40:00') }
+    const ran = { ...daily, last_run_at: at('2026-11-26T09:40:00') }
     expect(firstScheduleRun(ran, now, () => 0)).toEqual(at('2026-11-27T09:00:00'))
     // yesterday's run says nothing of today's window
-    const yesterday = { ...job, last_run_at: at('2026-11-25T12:00:00') }
+    const yesterday = { ...daily, last_run_at: at('2026-11-25T12:00:00') }
     expect(firstScheduleRun(yesterday, now, () => 0)).toEqual(at('2026-11-26T10:31:00'))
     // the window is over, or not open yet
-    expect(firstScheduleRun(job, at('2026-11-26T13:30:00'), () => 0)).toEqual(
+    expect(firstScheduleRun(daily, at('2026-11-26T13:30:00'), () => 0)).toEqual(
       at('2026-11-27T09:00:00'),
     )
-    expect(firstScheduleRun(job, at('2026-11-26T08:00:00'), last)).toEqual(
+    expect(firstScheduleRun(daily, at('2026-11-26T08:00:00'), last)).toEqual(
       at('2026-11-26T13:00:00'),
     )
     // no window: the next time; and a time that never comes is none
-    expect(firstScheduleRun({ ...job, random_minutes: 0 }, now)).toEqual(at('2026-11-27T09:00:00'))
-    expect(firstScheduleRun({ ...job, cron: '0 0 31 2 *' }, now)).toBeNull()
+    expect(firstScheduleRun({ ...daily, random_minutes: 0 }, now)).toEqual(
+      at('2026-11-27T09:00:00'),
+    )
+    expect(firstScheduleRun({ ...daily, cron: '0 0 31 2 *' }, now)).toBeNull()
   })
 })
 
@@ -588,39 +589,32 @@ describe('agent schedules', () => {
   })
 
   test('past its weekly pace, a Codex schedule waits and makes no run', async () => {
-    const saved = process.env['CODEX_HOME']
-    process.env['CODEX_HOME'] = join(dir, '.codex')
-    try {
-      // a week that began yesterday, 60% spent: two sevenths of 70% allowed by now
-      const resets = Math.floor(Date.now() / 1000) + 6 * 24 * 60 * 60 - 60
-      const now = new Date()
-      const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) =>
-        String(n).padStart(2, '0'),
-      )
-      await Bun.write(
-        join(dir, '.codex', 'sessions', ...day, 'rollout-a.jsonl'),
-        `${JSON.stringify({
-          timestamp: now.toISOString(),
-          payload: {
-            rate_limits: {
-              primary: { used_percent: 5, window_minutes: 300, resets_at: resets },
-              secondary: { used_percent: 60, window_minutes: 10080, resets_at: resets },
-            },
+    // a week that began yesterday, 60% spent: two sevenths of 70% allowed by now
+    const resets = Math.floor(Date.now() / 1000) + 6 * 24 * 60 * 60 - 60
+    const now = new Date()
+    const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) =>
+      String(n).padStart(2, '0'),
+    )
+    await Bun.write(
+      join(dir, '.codex', 'sessions', ...day, 'rollout-a.jsonl'),
+      `${JSON.stringify({
+        timestamp: now.toISOString(),
+        payload: {
+          rate_limits: {
+            primary: { used_percent: 5, window_minutes: 300, resets_at: resets },
+            secondary: { used_percent: 60, window_minutes: 10080, resets_at: resets },
           },
-        })}\n`,
-      )
-      await t.json('PATCH', '/api/settings', {
-        quota: { codex: { enabled: true, weekly_target: 0.7 } },
-      })
-      const s = await schedule({})
-      await fire('take')
-      expect(await runService(listRuns(t.ctx.db, { project_id: projectId }))).toEqual([])
-      const [row] = await t.ctx.db.select().from(schedules).where(eq(schedules.id, s.id))
-      expect(row?.last_result).toBe('waits: codex weekly pace: 60% used, 20% allowed so far')
-    } finally {
-      if (saved === undefined) delete process.env['CODEX_HOME']
-      else process.env['CODEX_HOME'] = saved
-    }
+        },
+      })}\n`,
+    )
+    await t.json('PATCH', '/api/settings', {
+      quota: { codex: { enabled: true, weekly_target: 0.7 } },
+    })
+    const s = await schedule({})
+    await fire('take')
+    expect(await runService(listRuns(t.ctx.db, { project_id: projectId }))).toEqual([])
+    const [row] = await t.ctx.db.select().from(schedules).where(eq(schedules.id, s.id))
+    expect(row?.last_result).toBe('waits: codex weekly pace: 60% used, 20% allowed so far')
   })
 
   test('at its usage limit Codex is held for an hour, and its next time waits', async () => {

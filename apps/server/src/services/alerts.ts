@@ -32,14 +32,14 @@ export const addAlert = Effect.fn('alerts.addAlert')(function* (db: Executor, al
 })
 
 export const listAlerts = Effect.fn('alerts.listAlerts')(
-  (db: Executor, { unread = false, limit = 50 }: { unread?: boolean; limit?: number } = {}) =>
+  (db: Executor, { unread = false }: { unread?: boolean } = {}) =>
     tryDb('alerts.list', () =>
       db
         .select()
         .from(alerts)
         .where(unread ? eq(alerts.read, false) : undefined)
         .orderBy(desc(alerts.id))
-        .limit(limit),
+        .limit(50),
     ),
 )
 

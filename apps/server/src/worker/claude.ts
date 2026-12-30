@@ -32,7 +32,6 @@ export type ClaudeResult = {
   costUsd: number | null
   usage: unknown
   permissionDenials: unknown[]
-  isError: boolean
   /** Why it did not end normally; null when it did. */
   errorKind: 'auth' | 'rate_limit' | 'max_turns' | 'stopped' | 'crash' | null
   error: string | null
@@ -182,12 +181,7 @@ export type AgentSpawn = {
   timeoutMs: number
 }
 
-export type ClaudeSpawn = AgentSpawn
-
 export type AgentHandle<T> = { result: Promise<T>; stop: () => void; pid: number }
-export type ClaudeHandle = AgentHandle<ClaudeResult>
-
-export { redact }
 
 /** How much of an agent's stderr is kept: its end, where the reason it stopped is. */
 const STDERR_TAIL = 16_000
@@ -273,7 +267,7 @@ export const spawnJsonLines = <L, T>(
 }
 
 /** Spawns `claude -p` with the prompt on stdin and reads its stream-json, line by line. */
-export const spawnClaude = (options: ClaudeSpawn): ClaudeHandle => {
+export const spawnClaude = (options: AgentSpawn): AgentHandle<ClaudeResult> => {
   let last: StreamLine | null = null
   let sessionId: string | null = null
   let rateLimit: unknown = null
@@ -302,7 +296,6 @@ export const spawnClaude = (options: ClaudeSpawn): ClaudeHandle => {
         costUsd: r?.total_cost_usd ?? null,
         usage: r?.usage ?? null,
         permissionDenials: r?.permission_denials ?? [],
-        isError: errorKind !== null,
         errorKind,
         error:
           errorKind === null

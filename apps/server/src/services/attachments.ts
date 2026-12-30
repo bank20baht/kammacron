@@ -60,7 +60,6 @@ export const storeAttachment = Effect.fn('attachments.storeAttachment')(function
     bytes: Uint8Array
     filename: string
     uploaded_by: 'user' | 'mcp'
-    card_id?: number | null | undefined
   },
 ) {
   if (input.bytes.byteLength === 0) return yield* invalid('EMPTY_FILE', 'the file is empty')
@@ -89,7 +88,6 @@ export const storeAttachment = Effect.fn('attachments.storeAttachment')(function
           size: input.bytes.byteLength,
           filename,
           uploaded_by: input.uploaded_by,
-          card_id: input.card_id ?? null,
         })
         .returning(),
     ),

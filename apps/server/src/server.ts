@@ -28,8 +28,6 @@ export type ServerOptions = {
   worker?: boolean | undefined
   /** Postgres instead of PGlite (else DATABASE_URL, else PGlite in the data dir). */
   databaseUrl?: string | undefined
-  /** The built web app; found beside the bundle (`./web`) or in `apps/web/dist` when omitted. */
-  webDir?: string | undefined
 }
 
 export const DEFAULT_PORT = 7420
@@ -49,11 +47,10 @@ export type ServerLock = {
 
 const lockPath = (dataDir: string) => join(dataDir, 'server.json')
 
-/** The web app: as given, then `web/` beside this file (the npm package), then the dev build. */
-const findWebDir = Effect.fn('server.findWebDir')(function* (given?: string) {
+/** The web app: KAMMACRON_WEB_DIR, then `web/` beside this file (the npm package), then the dev build. */
+const findWebDir = Effect.fn('server.findWebDir')(function* () {
   const here = dirname(fileURLToPath(import.meta.url))
   const candidates = [
-    given,
     process.env['KAMMACRON_WEB_DIR'],
     join(here, 'web'),
     join(here, '..', '..', 'web', 'dist', 'web', 'browser'),
@@ -171,7 +168,7 @@ const listen = Effect.fn('server.listen')(function* (
       database,
       dataDir,
       worker: options.worker,
-      webDir: yield* findWebDir(options.webDir),
+      webDir: yield* findWebDir(),
       serverUrl: () => `http://${clientHost(host)}:${String(listening.port ?? port)}`,
       bindHost: new URL(`http://${clientHost(host)}`).hostname,
     })

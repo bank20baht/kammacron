@@ -14,7 +14,7 @@ import { markInterruptedRuns } from '../services/runs'
 import { cleanUp } from '../services/retention'
 import { claudeLimits, quotaHeld, resumeAt } from '../services/limits'
 import { getSettings } from '../services/settings'
-import { claudeHeld, haltRun, type WorkerEnv } from './env'
+import { agentHeld, haltRun, type WorkerEnv } from './env'
 import { recurringCard, skipMissed } from './recurring'
 import { releaseRunClaims } from './handoff'
 import { runAgentSchedule } from './agent'
@@ -34,9 +34,6 @@ const JOB_STOP_MS = 2000
 const inRound = and(isNull(schedules.command), isNull(schedules.url))
 
 type SchedulerStatus = {
-  running: { run_id: number; project_id: number; card_id: number | null }[]
-  queued: number[]
-  last_tick: string | null
   /** When the daily housekeeping (old run events, orphan files, OAuth rows) last ran. */
   housekeeping_at: string | null
   /** What stopped a part of it that time; null when all of it ran. */
@@ -61,11 +58,7 @@ export const createScheduler = (
   let scannedWhileBusy: Set<number> | undefined
   let unlisten: (() => Promise<void>) | undefined
   let started = false
-  let lastTick: Date | null = null
   const retryAfter = new Map<number, number>()
-  /** Shutting down: nothing new starts. */
-  let stopping = false
-  /** Commands and URL checks going now, for Stop; how many of each schedule; and their promises. */
   // Keep the final chunk briefly so followers can catch the last few lines after exit.
   const finalTails = new Map<number, { text: string; offset: number }>()
   const finished = (id: number, tail: { text: string; offset: number }) => {
@@ -75,6 +68,7 @@ export const createScheduler = (
       finalTails.delete(id)
     }, 15000).unref()
   }
+  /** Commands and URL checks going now, for Stop; how many of each schedule; and their promises. */
   const jobs: Jobs = new Map()
   const byProject = new Map<number, number>()
   const going = new Map<number, number>()
@@ -157,7 +151,7 @@ export const createScheduler = (
    * next one that does without it.
    */
   const nextCard = Effect.fn('scheduler.nextCard')(function* (project: Project) {
-    const held = claudeHeld(env) ?? (yield* quotaHeld(env.db, 'claude'))
+    const held = agentHeld(env, 'claude') ?? (yield* quotaHeld(env.db, 'claude'))
     const pickable = yield* pickableCards(env.db, project.id, held ? 10_000 : 1)
     const card = held ? pickable.find((c) => !needsClaude(project, c)) : pickable[0]
     return { card, waiting: card === undefined && pickable.length > 0 ? held : null }
@@ -170,7 +164,7 @@ export const createScheduler = (
   const runCards = Effect.fn('scheduler.runCards')(function* (project: Project) {
     let done = 0
     for (; done < project.max_cards_per_run; done++) {
-      if (stopping || (yield* getSettings(env.db)).paused) break
+      if (env.stopping || (yield* getSettings(env.db)).paused) break
       const fresh = yield* getProject(env.db, project.id)
       if (!runnable(fresh)) break
       const { card, waiting } = yield* nextCard(fresh)
@@ -200,11 +194,8 @@ export const createScheduler = (
 
   /** Only the schedules that are due; and the cards a playbook schedule just opened. */
   const scheduleRound = Effect.fn('scheduler.scheduleRound')(function* (projectId: number) {
-    const settings = yield* getSettings(env.db)
     const project = yield* getProject(env.db, projectId)
-    if (settings.paused || !schedulable(project)) return
-    const opened = yield* runSchedules(project)
-    if (opened && runnable(project)) yield* runCards(project)
+    if (yield* runSchedules(project)) yield* runCards(project)
   })
 
   /** One round of a project: stale sweep, its due schedules, then up to max cards. */
@@ -235,10 +226,7 @@ export const createScheduler = (
     )
   })
 
-  /**
-   * Schedules of a project's round that are due: a playbook opens a card, an agent runs. Whether a
-   * playbook opened a card the round should run.
-   */
+  /** The schedule read again just before it runs; null when it is off or no longer due. */
   const dueSchedule = Effect.fn('scheduler.dueSchedule')(function* (id: number, project: Project) {
     const [row] = yield* tryDb('scheduler.dueSchedule', () =>
       env.db
@@ -249,6 +237,11 @@ export const createScheduler = (
     if (!row?.enabled || (row.next_run_at && row.next_run_at > new Date())) return null
     return project.repo_path || row.create_card ? row : null
   })
+
+  /**
+   * Schedules of a project's round that are due: a playbook opens a card, an agent runs. Whether a
+   * playbook opened a card the round should run.
+   */
   const runSchedules = Effect.fn('scheduler.runSchedules')(function* (project: Project) {
     const due = yield* tryDb('scheduler.dueSchedules', () =>
       env.db
@@ -266,9 +259,8 @@ export const createScheduler = (
         .orderBy(sql`${schedules.next_run_at} asc nulls first`, asc(schedules.id)),
     )
     let opened = false
-    if (due.length === 0) return opened
     for (const candidate of due) {
-      if (stopping || (yield* getSettings(env.db)).paused) return opened
+      if (env.stopping || (yield* getSettings(env.db)).paused) return opened
       const fresh = yield* getProject(env.db, project.id)
       if (!schedulable(fresh)) return opened
       const schedule = yield* dueSchedule(candidate.id, fresh)
@@ -393,7 +385,7 @@ export const createScheduler = (
     if (pumping || queue.length === 0) return
     pumping = (async () => {
       const settings = await runService(getSettings(env.db))
-      while (!stopping && queue.length > 0 && active.size < Math.max(1, settings.concurrency)) {
+      while (!env.stopping && queue.length > 0 && active.size < Math.max(1, settings.concurrency)) {
         const index = queue.findIndex((id) => !active.has(id))
         if (index < 0) return
         const [projectId] = queue.splice(index, 1)
@@ -428,7 +420,7 @@ export const createScheduler = (
   const fullRound = new Set<number>()
 
   const enqueue = (projectId: number, full = true) => {
-    if (stopping || active.has(projectId)) return
+    if (env.stopping || active.has(projectId)) return
     if (full) fullRound.add(projectId)
     if (!queue.includes(projectId)) queue.push(projectId)
   }
@@ -440,7 +432,7 @@ export const createScheduler = (
   }
 
   const arm = (at: number) => {
-    if (!started || stopping || at >= wakeAt) return
+    if (!started || env.stopping || at >= wakeAt) return
     clearTimer()
     wakeAt = at
     timer = setTimeout(
@@ -453,16 +445,15 @@ export const createScheduler = (
   }
 
   const wake = () => {
-    if (!started || stopping) return
+    if (!started || env.stopping) return
     if (scanInFlight) pendingWake = true
     else arm(Date.now() + EVENT_BATCH_MS)
   }
 
   const scan = Effect.fn('scheduler.scan')(function* () {
-    lastTick = new Date()
-    const fallbackAt = lastTick.getTime() + RECONCILE_MS
+    const fallbackAt = Date.now() + RECONCILE_MS
     const settings = yield* getSettings(env.db)
-    if (settings.paused || stopping) return fallbackAt
+    if (settings.paused || env.stopping) return fallbackAt
 
     // If a round completes during these reads, its finally block requests a fresh scan. A
     // deadline read while the project was still active must not requeue the completed round.
@@ -520,7 +511,7 @@ export const createScheduler = (
       const at = Math.max(nextAt?.getTime() ?? now, retryAfter.get(id) ?? now)
       if (at <= now) enqueue(id, full)
       // Work queued for capacity is woken by pump() when a running project finishes.
-      else if (at > now && !queue.includes(id)) nextWake = Math.min(nextWake, at)
+      else if (!queue.includes(id)) nextWake = Math.min(nextWake, at)
     }
     for (const row of workerTimes) consider(row, true)
     for (const row of scheduleTimes) consider(row, false)
@@ -567,21 +558,22 @@ export const createScheduler = (
   })
 
   /**
-   * Starts the commands and URL checks that are due, each on its own; when the next one is due.
-   * One still going when its time comes again is skipped, waits for the end, or runs beside it,
-   * as the job says (`overlap`).
+   * One job whose time has come. One still going from the time before is skipped, waits for the
+   * end, or runs beside it, as the job says (`overlap`).
    */
   const dispatchJob = Effect.fn('scheduler.dispatchJob')(function* (
     schedule: Schedule,
     project: Pick<Project, 'id' | 'repo_path' | 'name' | 'job_limit'>,
   ) {
-    if (stopping) return
+    if (env.stopping) return
     const running = going.get(schedule.id) ?? 0
     if (running > 0 && schedule.overlap === 'queue') return
     if (running > 0 && schedule.overlap === 'skip') yield* skipJob(env, schedule)
     else if (jobsInFlight.size < MAX_JOBS && (byProject.get(project.id) ?? 0) < project.job_limit)
       yield* startJob(project, schedule)
   })
+
+  /** Starts the commands and URL checks that are due, each on its own; when the next one is due. */
   const startDueJobs = Effect.fn('scheduler.startDueJobs')(function* () {
     const rows = yield* tryDb('scheduler.jobTimes', () =>
       env.db
@@ -611,7 +603,7 @@ export const createScheduler = (
     const now = Date.now()
     let nextWake = Infinity
     for (const { schedule, project } of rows) {
-      if (stopping) break
+      if (env.stopping) break
       const at = schedule.next_run_at?.getTime() ?? now
       if (at > now) {
         nextWake = Math.min(nextWake, at)
@@ -626,7 +618,7 @@ export const createScheduler = (
 
   const tick = () => {
     if (scanInFlight) return scanInFlight
-    if (stopping) return Promise.resolve()
+    if (env.stopping) return Promise.resolve()
     clearTimer()
     let nextWake = Date.now() + RETRY_MS
     scanInFlight = runService(scan())
@@ -662,7 +654,7 @@ export const createScheduler = (
   let housekeepingTimer: ReturnType<typeof setInterval> | undefined
   let housekeepingInFlight: Promise<void> | undefined
   const runHousekeeping = () => {
-    if (stopping || housekeepingInFlight) return
+    if (env.stopping || housekeepingInFlight) return
     housekeepingInFlight = runService(housekeeping().pipe(orLog('recording housekeeping'))).finally(
       () => {
         housekeepingInFlight = undefined
@@ -677,7 +669,6 @@ export const createScheduler = (
    */
   const start = Effect.fn('scheduler.start')(function* () {
     if (started) return
-    stopping = false
     env.stopping = false
     const until = resumeAt((yield* claudeLimits(env.db)).windows)
     if (until !== null) env.claude.hold = { until, reason: 'Claude usage limit reached' }
@@ -713,7 +704,6 @@ export const createScheduler = (
   return {
     start: () => runService(start()),
     stop: async () => {
-      stopping = true
       env.stopping = true
       started = false
       const unsubscribe = unlisten?.()
@@ -745,10 +735,13 @@ export const createScheduler = (
       const project = yield* getProject(env.db, card.project_id)
       if (!runnable(project))
         return yield* conflict('UNAVAILABLE', 'Enable the project worker and check its directory')
-      if (needsClaude(project, card) && (claudeHeld(env) ?? (yield* quotaHeld(env.db, 'claude'))))
+      if (
+        needsClaude(project, card) &&
+        (agentHeld(env, 'claude') ?? (yield* quotaHeld(env.db, 'claude')))
+      )
         return yield* conflict('HELD', 'Claude is on hold')
       const settings = yield* getSettings(env.db)
-      if (stopping || settings.paused) return yield* conflict('PAUSED', 'The worker is paused')
+      if (env.stopping || settings.paused) return yield* conflict('PAUSED', 'The worker is paused')
       if (
         active.has(project.id) ||
         queue.includes(project.id) ||
@@ -792,7 +785,6 @@ export const createScheduler = (
       haltRun(handle, 'user')
       return true
     },
-    /** Stop for a command or URL check: every time of that schedule going now. */
     jobTail: (id: number) => jobs.get(id)?.tail() ?? finalTails.get(id) ?? null,
     stopJob: (id: number) => {
       const job = jobs.get(id)
@@ -804,6 +796,7 @@ export const createScheduler = (
       for (const job of jobs.values()) job.stop()
       return { stopped: env.handles.size + jobs.size }
     },
+    /** Stop for a command or URL check: every time of that schedule going now. */
     stopSchedule: (scheduleId: number) => {
       const mine = [...jobs.values()].filter((job) => job.scheduleId === scheduleId)
       for (const job of mine) job.stop()
@@ -815,20 +808,9 @@ export const createScheduler = (
       while (scanInFlight || active.size > 0 || queue.length > 0 || jobsInFlight.size > 0)
         await Promise.allSettled([scanInFlight, ...active.values(), ...jobsInFlight, Bun.sleep(20)])
     },
-    status: Effect.fn('scheduler.status')(function* () {
-      const running = yield* tryDb('scheduler.status', () =>
-        env.db
-          .select({ run_id: runs.id, project_id: runs.project_id, card_id: runs.card_id })
-          .from(runs)
-          .where(eq(runs.status, 'running')),
-      )
-      return {
-        running,
-        queued: [...queue],
-        last_tick: lastTick?.toISOString() ?? null,
-        housekeeping_at: housekept?.at.toISOString() ?? null,
-        housekeeping_error: housekept?.error ?? null,
-      } satisfies SchedulerStatus
+    status: (): SchedulerStatus => ({
+      housekeeping_at: housekept?.at.toISOString() ?? null,
+      housekeeping_error: housekept?.error ?? null,
     }),
   }
 }

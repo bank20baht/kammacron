@@ -1,5 +1,4 @@
 import { liveMacro, liveRoute } from '@20baht/live/elysia'
-import { Effect } from 'effect'
 import { Elysia, t } from 'elysia'
 
 import type { AppContext } from '../context'
@@ -43,15 +42,7 @@ export const statusRoutes = (ctx: AppContext) =>
     })
     .get(
       '/calendar',
-      ({ query, status }) =>
-        runService(
-          readCalendar(ctx.db, () => ctx.scheduler?.status() ?? Effect.succeed(null), query).pipe(
-            // a range it refuses is the caller's; the database failing is not
-            Effect.catchTag('CalendarRangeError', ({ code, message }) =>
-              Effect.succeed(status(400, { code, message })),
-            ),
-          ),
-        ),
+      ({ query }) => runService(readCalendar(ctx.db, ctx.scheduler?.status() ?? null, query)),
       {
         query: t.Object({
           from: t.String({ format: 'date-time', description: 'Start of the range (ISO instant)' }),

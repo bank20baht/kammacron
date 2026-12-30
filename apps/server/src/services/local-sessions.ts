@@ -378,11 +378,8 @@ type ClaudeEntry = {
 }
 
 /** A folder's entries; none when it is not there or cannot be listed. */
-const namesIn = Effect.fnUntraced(function* (dir: string) {
-  return yield* tryFile('list', dir, () => readdir(dir)).pipe(
-    Effect.orElseSucceed(() => [] as string[]),
-  )
-})
+const namesIn = (dir: string) =>
+  tryFile('list', dir, () => readdir(dir)).pipe(Effect.orElseSucceed(() => [] as string[]))
 
 const claudeEntries = Effect.fn('local-sessions.claudeEntries')(function* (home: string) {
   const dir = join(home, 'sessions')
@@ -721,13 +718,8 @@ const alive = Effect.fnUntraced(function* (pid: number) {
  * Ends a session's process, as Ctrl+C twice would: SIGINT (the conversation is kept, and
  * `claude --resume` or `codex resume` takes it up again), then SIGTERM, then SIGKILL, a few
  * seconds apart, until it is gone. Only a pid the list gives now: never any process at all.
- * `wait` is the pause between two looks at the process (a sleep, when omitted).
  */
-export const stopProcess = Effect.fn('local-sessions.stopProcess')(function* (
-  pid: number,
-  wait?: (ms: number) => Effect.Effect<unknown>,
-) {
-  const pause = wait ?? ((ms: number) => Effect.sleep(ms))
+export const stopProcess = Effect.fn('local-sessions.stopProcess')(function* (pid: number) {
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGKILL'] as const) {
     try {
       process.kill(pid, signal)
@@ -735,7 +727,7 @@ export const stopProcess = Effect.fn('local-sessions.stopProcess')(function* (
       return true // gone already
     }
     for (let i = 0; i < 15; i++) {
-      yield* pause(200)
+      yield* Effect.sleep(200)
       if (!(yield* alive(pid))) return true
     }
   }

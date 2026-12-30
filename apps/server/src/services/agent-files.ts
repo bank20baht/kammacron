@@ -16,24 +16,23 @@ export const record = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
 
 /** A JSON file's value; null when it is not there or does not read (one half written, say). */
-export const readJson = Effect.fnUntraced(function* (path: string) {
-  return yield* tryFile('read', path, () => Bun.file(path).json() as Promise<unknown>).pipe(
+export const readJson = (path: string) =>
+  tryFile('read', path, () => Bun.file(path).json() as Promise<unknown>).pipe(
     Effect.orElseSucceed(() => null),
   )
-})
 
 /** How much of a session file's end is read at once. */
 export const TAIL_BYTES = 512 * 1024
 
 const NEWLINE = 0x0a
 
-/** The last bytes of a file (`TAIL_BYTES` when not said): a session's newest lines are at its end. */
-export const tail = Effect.fnUntraced(function* (path: string, bytes?: number) {
-  return yield* tryFile('read', path, async () => {
+/** The last `TAIL_BYTES` of a file: a session's newest lines are at its end. */
+export const tail = (path: string) =>
+  tryFile('read', path, async () => {
     const file = await open(path, 'r')
     try {
       const { size } = await file.stat()
-      const start = Math.max(0, size - (bytes ?? TAIL_BYTES))
+      const start = Math.max(0, size - TAIL_BYTES)
       const buffer = Buffer.alloc(size - start)
       const { bytesRead } = await file.read(buffer, 0, buffer.length, start)
       return buffer.toString('utf8', 0, bytesRead)
@@ -41,15 +40,14 @@ export const tail = Effect.fnUntraced(function* (path: string, bytes?: number) {
       await file.close()
     }
   })
-})
 
 /** A session file's first line is tens of kilobytes; one with no line end in this much is not one. */
 const HEAD_BYTES = 64 * 1024
 const HEAD_MAX = 16 * HEAD_BYTES
 
 /** A file's first line, read a little at a time; null when it has none within `HEAD_MAX`. */
-export const firstLine = Effect.fnUntraced(function* (path: string) {
-  return yield* tryFile('read', path, async () => {
+export const firstLine = (path: string) =>
+  tryFile('read', path, async () => {
     const file = await open(path, 'r')
     try {
       const parts: Buffer[] = []
@@ -67,7 +65,6 @@ export const firstLine = Effect.fnUntraced(function* (path: string) {
       await file.close()
     }
   })
-})
 
 /**
  * The whole lines in a file's bytes from `start` to `end`. `aligned`: a line begins at `start`;
@@ -140,15 +137,11 @@ const newestDays = Effect.fn('agent-files.newestDays')(function* (root: string, 
 const RECENT_DAYS = 14
 
 /**
- * The session files of the newest `days` days that have any (`RECENT_DAYS` when not said), newest
- * written first.
+ * The session files of the newest `RECENT_DAYS` days that have any, newest written first.
  */
-export const recentSessions = Effect.fn('agent-files.recentSessions')(function* (
-  root: string,
-  days?: number,
-) {
+export const recentSessions = Effect.fn('agent-files.recentSessions')(function* (root: string) {
   const files: { path: string; mtime: number }[] = []
-  for (const dir of yield* newestDays(root, days ?? RECENT_DAYS)) {
+  for (const dir of yield* newestDays(root, RECENT_DAYS)) {
     const names = (yield* tryFile('list', dir, () => readdir(dir)).pipe(
       Effect.orElseSucceed(() => [] as string[]),
     )).filter((name) => name.endsWith('.jsonl'))

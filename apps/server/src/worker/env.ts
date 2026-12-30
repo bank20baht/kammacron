@@ -55,18 +55,11 @@ export const holdAgent = (
   env[agent].hold = { until: until ?? Date.now() + HOLD_MS, reason }
 }
 
-export const holdClaude = (env: WorkerEnv, reason: string, until: number | null = null) => {
-  holdAgent(env, 'claude', reason, until)
-}
-
 /** The reason, while the agent's runs are held. */
 export const agentHeld = (env: WorkerEnv, agent: Agent) => {
   const hold = env[agent].hold
   return hold && hold.until > Date.now() ? hold.reason : null
 }
-
-/** The reason, while Claude steps are held. */
-export const claudeHeld = (env: WorkerEnv) => agentHeld(env, 'claude')
 
 export type WorkerEnv = {
   db: Db
@@ -75,7 +68,7 @@ export type WorkerEnv = {
   claude: ClaudeState
   /** Why Codex runs are waiting (not signed in, a spent window), when they are. */
   codex: { hold: Hold | null }
-  /** Tokens of the runs going now: each reaches the MCP tools, for its own card. */
+  /** Tokens of the runs going now: each reaches the MCP tools, for its own card or (an agent schedule) its project's cards. */
   runTokens: Map<string, RunScope>
   /** Where the worker's MCP client reaches this server. */
   serverUrl: () => string

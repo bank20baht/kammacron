@@ -1,11 +1,10 @@
 import { Effect } from 'effect'
 
 import type { AppContext } from '../context'
-import { approveCard } from '../worker/approve'
 import { childEnv } from '../worker/env'
 import { checkDir } from '../worker/git'
-import { getCard, moveCard, updateCard } from './cards'
-import { conflict } from './errors'
+import { addComment, cardRow, getCard, moveCard, updateCard } from './cards'
+import { conflict, invalid } from './errors'
 import { getProject, updateProject } from './projects'
 import { getSettings } from './settings'
 
@@ -47,19 +46,25 @@ export const checkRepo = Effect.fn('worker.checkRepo')(function* (ctx: WorkerCon
   return yield* checkDir(path, env)
 })
 
-/** The person agrees with what a card in review left. */
-export const approveReview = Effect.fn('worker.approveReview')((ctx: WorkerContext, id: number) =>
-  approveCard(ctx.db, id),
-)
-
-/** The person takes the card: it is theirs (`human`), and the worker leaves it. */
-export const takeAsPerson = Effect.fn('worker.takeAsPerson')(function* (
+/**
+ * Approve: the person read what the run left and agrees; the card is done. kammacron merges and
+ * pushes nothing itself: where the work went is the playbook's business.
+ */
+export const approveReview = Effect.fn('worker.approveReview')(function* (
   ctx: WorkerContext,
   id: number,
 ) {
-  yield* getCard(ctx.db, id)
-  return yield* updateCard(ctx.db, id, { human: true })
+  const card = yield* cardRow(ctx.db, id)
+  if (card.status !== 'review')
+    return yield* invalid('NOT_IN_REVIEW', `card #${String(id)} is ${card.status}, not review`)
+  yield* addComment(ctx.db, id, { author: 'user', body: 'Approved.' })
+  return yield* moveCard(ctx.db, id, { status: 'done' })
 })
+
+/** The person takes the card: it is theirs (`human`), and the worker leaves it. */
+export const takeAsPerson = Effect.fn('worker.takeAsPerson')((ctx: WorkerContext, id: number) =>
+  updateCard(ctx.db, id, { human: true }),
+)
 
 export const returnCard = Effect.fn('worker.returnCard')((ctx: WorkerContext, id: number) =>
   moveCard(ctx.db, id, { status: 'todo' }),

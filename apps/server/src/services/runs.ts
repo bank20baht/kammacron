@@ -78,8 +78,6 @@ export const getRunWithEvents = Effect.fn('runs.getRunWithEvents')(function* (
   db: Executor,
   id: number,
   page: { after?: number | undefined; before?: number | undefined } = {},
-  /** At most this many events; a page of them when omitted. */
-  limit?: number,
 ) {
   const run = yield* getRun(db, id)
   const ofRun = eq(runEvents.run_id, id)
@@ -92,7 +90,7 @@ export const getRunWithEvents = Effect.fn('runs.getRunWithEvents')(function* (
             .from(runEvents)
             .where(before === undefined ? ofRun : and(ofRun, lt(runEvents.seq, before)))
             .orderBy(desc(runEvents.seq))
-            .limit(limit ?? RUN_EVENTS_PAGE),
+            .limit(RUN_EVENTS_PAGE),
         )).reverse()
       : yield* tryDb('runs.eventsAfter', () =>
           db
@@ -100,7 +98,7 @@ export const getRunWithEvents = Effect.fn('runs.getRunWithEvents')(function* (
             .from(runEvents)
             .where(and(ofRun, gt(runEvents.seq, after)))
             .orderBy(asc(runEvents.seq))
-            .limit(limit ?? RUN_EVENTS_PAGE),
+            .limit(RUN_EVENTS_PAGE),
         )
   const [total] = yield* tryDb('runs.countEvents', () =>
     db.select({ n: count() }).from(runEvents).where(ofRun),
@@ -181,7 +179,6 @@ export const createRun = Effect.fn('runs.createRun')(function* (
     card_id: number | null
     schedule_id?: number | null
     agent?: Agent
-    log_path: string | null
   },
 ) {
   return firstRow(
@@ -221,20 +218,13 @@ export const addRunEvent = Effect.fn('runs.addRunEvent')(
 )
 
 /** Earlier runs of a card, newest first, for the prompt of the next. */
-export const previousRuns = Effect.fn('runs.previousRuns')(
-  // at most `limit`; 5 when omitted
-  (db: Executor, cardId: number, limit?: number) =>
-    tryDb('runs.previous', () =>
-      db
-        .select()
-        .from(runs)
-        .where(eq(runs.card_id, cardId))
-        .orderBy(desc(runs.id))
-        .limit(limit ?? 5),
-    ),
+export const previousRuns = Effect.fn('runs.previousRuns')((db: Executor, cardId: number) =>
+  tryDb('runs.previous', () =>
+    db.select().from(runs).where(eq(runs.card_id, cardId)).orderBy(desc(runs.id)).limit(5),
+  ),
 )
 
-/** On boot: a run still `running` died with the process. Returns their cards (null: none). */
+/** On boot: a run still `running` died with the process. */
 export const markInterruptedRuns = Effect.fn('runs.markInterruptedRuns')(function* (db: Executor) {
   const gone = yield* tryDb('runs.markInterrupted', () =>
     db
@@ -246,13 +236,12 @@ export const markInterruptedRuns = Effect.fn('runs.markInterruptedRuns')(functio
         error_kind: 'crash',
       })
       .where(eq(runs.status, 'running'))
-      .returning({ id: runs.id, card_id: runs.card_id }),
+      .returning({ id: runs.id }),
   )
   yield* stopRunningSteps(
     db,
     gone.map((g) => g.id),
   )
-  return gone
 })
 
 /** Every running step of these runs ends as stopped (the server went away under them). */

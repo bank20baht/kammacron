@@ -1,18 +1,8 @@
-import { tryChild, runService, fromTask } from '../effect/run'
+import { tryChild, fromTask } from '../effect/run'
 import { Effect } from 'effect'
 import { join } from 'node:path'
 
 export type Exec = { code: number; stdout: string; stderr: string }
-
-/** A stream as text: all of it, or only its last `tail` characters. */
-const readText = async (stream: ReadableStream<Uint8Array>, tail?: number) => {
-  if (tail === undefined) return new Response(stream).text()
-  const decoder = new TextDecoder()
-  let text = ''
-  for await (const chunk of stream)
-    text = (text + decoder.decode(chunk, { stream: true })).slice(-tail)
-  return (text + decoder.decode()).slice(-tail)
-}
 
 /**
  * Runs a command; never throws for a non-zero exit (the caller reads `code`). It runs in a process
@@ -27,16 +17,13 @@ export const exec = Effect.fn('git.exec')(
       /** The whole environment, not additions to ours; ours when omitted. */
       env?: Record<string, string | undefined>
       timeoutMs?: number
-      input?: string
-      /** Keep only the last this many characters of stdout and of stderr (a command's long log). */
-      tail?: number
     },
   ) =>
     tryChild(cmd[0] ?? 'command', async (): Promise<Exec> => {
       const proc = Bun.spawn([...cmd], {
         cwd: options.cwd,
         env: options.env ?? process.env,
-        stdin: options.input === undefined ? 'ignore' : new TextEncoder().encode(options.input),
+        stdin: 'ignore',
         stdout: 'pipe',
         stderr: 'pipe',
         detached: true,
@@ -53,8 +40,8 @@ export const exec = Effect.fn('git.exec')(
             }, options.timeoutMs)
       try {
         const [stdout, stderr, code] = await Promise.all([
-          readText(proc.stdout, options.tail),
-          readText(proc.stderr, options.tail),
+          new Response(proc.stdout).text(),
+          new Response(proc.stderr).text(),
           proc.exited,
         ])
         return { code, stdout, stderr }
@@ -70,12 +57,7 @@ export type Git = ReturnType<typeof gitIn>
 export const gitIn = (cwd: string, env: Record<string, string | undefined> = process.env) => {
   const run = (...args: string[]) =>
     exec(['git', ...args], { cwd, env: { GIT_TERMINAL_PROMPT: '0', ...env } })
-  const out = async (...args: string[]) => {
-    const r = await runService(run(...args))
-    if (r.code !== 0) throw new Error(`git ${args.join(' ')}: ${(r.stderr || r.stdout).trim()}`)
-    return r.stdout.trim()
-  }
-  return { cwd, run, out }
+  return { run }
 }
 
 type DirCheck = {

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 
 import type { Db } from '../src/db'
 import { cards, comments, scheduleRuns, schedules, settings } from '../src/db/schema'
+import { localTime } from '../src/services/limits'
 import { must, testApp, type TestApp } from './helpers'
 
 const project = (t: TestApp) =>
@@ -385,6 +386,7 @@ test('a job that keeps failing keeps one comment up to date, and passing again c
     }
     await waitForRun(t, row.id, (r) => r.fail_streak === 1)
     await again(2)
+    const before = Date.now()
     const failingNow = await again(3)
     const cardId = must(failingNow.last_card_id)
     const said = await t.ctx.db.select().from(comments).where(eq(comments.card_id, cardId))
@@ -392,6 +394,9 @@ test('a job that keeps failing keeps one comment up to date, and passing again c
       'down',
       'Still failing: 3 times in a row',
     ])
+    // local time, as the rest of the board has it
+    const at = / last at (.+?)\. /.exec(must(said.at(-1)).body)?.[1]
+    expect([localTime(before), localTime(Date.now())]).toContain(must(at))
 
     await writeFile(join(t.dataDir, 'ok'), '')
     const passing = await again(0)

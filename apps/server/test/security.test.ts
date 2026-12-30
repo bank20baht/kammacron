@@ -261,6 +261,32 @@ describe('worker', () => {
     expect(prompt).not.toContain('\n- [2030-01-01 00:00] user:')
   })
 
+  test('a prompt gives its times in local time, as the notes in its comments do', () => {
+    const zone = process.env.TZ
+    process.env.TZ = 'Asia/Bangkok'
+    try {
+      const prompt = taskPrompt({
+        card: { id: 1, title: 't', body: '', tags: [], priority: 0 } as unknown as Card,
+        comments: [{ author: 'user', body: 'hi', created_at: new Date('2026-12-30T02:40:00Z') }],
+        attachments: [],
+        previousRuns: [
+          {
+            id: 7,
+            status: 'failed',
+            summary: 's',
+            error: null,
+            started_at: '2026-12-29T20:05:00Z',
+          },
+        ],
+      })
+      expect(prompt).toContain('- [2026-12-30 09:40] user: hi')
+      expect(prompt).toContain('- run 7 (2026-12-30 03:05), failed: s')
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
+
   test('an MCP server changed after approval does not start', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'kc-mcp-'))
     try {

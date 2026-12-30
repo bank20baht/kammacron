@@ -12,7 +12,7 @@ import { createCards, moveCard, pickableCards } from '../services/cards'
 import { getProject, type Project } from '../services/projects'
 import { markInterruptedRuns } from '../services/runs'
 import { cleanUp } from '../services/retention'
-import { claudeLimits, quotaHeld, resumeAt } from '../services/limits'
+import { claudeLimits, localTime, quotaHeld, resumeAt } from '../services/limits'
 import { getSettings } from '../services/settings'
 import { agentHeld, haltRun, type WorkerEnv } from './env'
 import { recurringCard, skipMissed } from './recurring'
@@ -332,8 +332,7 @@ export const createScheduler = (
     const [created] = yield* createCards(env.db, [
       {
         project_id: project.id,
-        // local time, as the app shows it ('sv-SE' writes 2026-11-25 23:51)
-        title: `${schedule.name} (${new Date().toLocaleString('sv-SE').slice(0, 16)})`,
+        title: `${schedule.name} (${localTime(Date.now())})`,
         body: `Opened by the schedule "${schedule.name}": run the playbook "${schedule.playbook ?? ''}".`,
         tags: [`${PLAYBOOK_TAG}${schedule.playbook ?? ''}`],
         priority: 1,

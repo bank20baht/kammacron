@@ -6,6 +6,7 @@ import type { Executor } from '../db'
 import { cards, comments, scheduleRuns, schedules } from '../db/schema'
 import { addComment, createCards, moveCard } from '../services/cards'
 import { nextScheduleRun } from '../services/cron'
+import { localTime } from '../services/limits'
 import { childEnv, passedSecrets, type WorkerEnv } from './env'
 import { redact } from './redact'
 import { spawnShell } from './shell'
@@ -269,8 +270,6 @@ const openCard = Effect.fn('jobs.openCard')(function* (env: Settlement, cardId: 
   return card && card.status !== 'done' && !card.archived ? card : null
 })
 
-const minute = () => new Date().toISOString().slice(0, 16)
-
 /**
  * A failed time: the first opens a card (and tells the person, once); the ones after keep one
  * comment on it up to date (how many in a row, the last output) rather than adding one each time,
@@ -289,7 +288,7 @@ const failing = Effect.fn('jobs.failing')(function* (
   const printed = last.output.trim().slice(-CARD_OUTPUT) || '(no output)' // plain text: no fences
   const open = yield* openCard(env, schedule.last_card_id)
   if (open) {
-    const body = `${STILL_FAILING}: ${String(streak)} times in a row, last at ${minute()}. ${failed}\n\n${printed}`
+    const body = `${STILL_FAILING}: ${String(streak)} times in a row, last at ${localTime(Date.now())}. ${failed}\n\n${printed}`
     const [rolling] = yield* tryDb('jobs.failing', () =>
       env.db
         .select({ id: comments.id })
@@ -345,7 +344,7 @@ const recovered = Effect.fn('jobs.recovered')(function* (
   if (open) {
     yield* addComment(env.db, open.id, {
       author: WORKER,
-      body: `Passing again (${minute()}) after ${times}.`,
+      body: `Passing again (${localTime(Date.now())}) after ${times}.`,
     })
     if (open.status === 'todo' && !open.human) {
       yield* moveCard(env.db, open.id, { status: 'done' })

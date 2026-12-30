@@ -1,5 +1,6 @@
 import type { Card } from '../services/cards'
 import { AUTOPILOT_TAG, type PlaybookStep } from '../db/schema'
+import { localTime } from '../services/limits'
 import type { Project } from '../services/projects'
 
 /** How the other steps of the playbook read in the rules: what runs before and after Claude. */
@@ -107,7 +108,7 @@ export const taskPrompt = (input: {
   stepPrompt?: string | undefined
 }) => {
   const { card } = input
-  const when = (d: Date | string) => new Date(d).toISOString().slice(0, 16).replace('T', ' ')
+  const when = (d: Date | string) => localTime(new Date(d).getTime())
   const parts = [
     `# Card #${String(card.id)}: ${card.title}`,
     `Tags: ${card.tags.join(', ') || '(none)'} · priority ${String(card.priority)}`,

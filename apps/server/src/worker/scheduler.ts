@@ -14,7 +14,7 @@ import { markInterruptedRuns } from '../services/runs'
 import { cleanUp } from '../services/retention'
 import { claudeLimits, localTime, quotaHeld, resumeAt } from '../services/limits'
 import { getSettings } from '../services/settings'
-import { agentHeld, haltRun, type WorkerEnv } from './env'
+import { agentHeld, haltRun, holdAgent, type WorkerEnv } from './env'
 import { recurringCard, skipMissed } from './recurring'
 import { releaseRunClaims } from './handoff'
 import { runAgentSchedule } from './agent'
@@ -670,7 +670,7 @@ export const createScheduler = (
     if (started) return
     env.stopping = false
     const until = resumeAt((yield* claudeLimits(env.db)).windows)
-    if (until !== null) env.claude.hold = { until, reason: 'Claude usage limit reached' }
+    if (until !== null) holdAgent(env, 'claude', 'Claude usage limit reached', until)
     // a command that was going when the last process stopped: its time stays, as stale
     yield* tryDb('scheduler.staleRuns', () =>
       env.db

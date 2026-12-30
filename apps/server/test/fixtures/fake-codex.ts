@@ -16,6 +16,7 @@ const out = (line: unknown) => {
   console.log(JSON.stringify(line))
 }
 const DONE_ITEM = 'item.completed'
+const FAILED = 'turn.failed'
 let rpcId = 0
 const tool = async (name: string, toolArgs: Record<string, unknown>) => {
   const r = await fetch(url, {
@@ -72,11 +73,15 @@ switch (scenario) {
   case 'fail':
     if (scenario === 'take-crash' && listed)
       await tool('move_card', { id: listed, status: 'doing' })
-    out({ type: 'turn.failed', error: { message: 'stream disconnected' } })
+    out({ type: FAILED, error: { message: 'stream disconnected' } })
+    process.exit(1)
+    break
+  case 'auth':
+    out({ type: FAILED, error: { message: 'Not logged in. Run `codex login`.' } })
     process.exit(1)
     break
   case 'limit':
-    out({ type: 'turn.failed', error: { message: "You've hit your usage limit." } })
+    out({ type: FAILED, error: { message: "You've hit your usage limit." } })
     process.exit(1)
     break
   case 'take-limit': {
@@ -87,7 +92,7 @@ switch (scenario) {
       type: DONE_ITEM,
       item: { type: 'agent_message', text: `halfway through #${listed ?? '?'}` },
     })
-    out({ type: 'turn.failed', error: { message: "You've hit your usage limit." } })
+    out({ type: FAILED, error: { message: "You've hit your usage limit." } })
     process.exit(1)
   }
 }

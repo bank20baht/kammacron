@@ -67,7 +67,7 @@ export const buildContext = Effect.fn('bootstrap.buildContext')(function* (
     stopping: false,
     runTokens,
     claude: { hold: null, told: false },
-    codex: { hold: null },
+    codex: { hold: null, told: false },
   }
   return {
     db: database.db,

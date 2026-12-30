@@ -8,6 +8,7 @@ import { eq } from 'drizzle-orm'
 
 import { schedules } from '../src/db/schema'
 import { claudeAgents, codexModels, parseAgent } from '../src/services/agents'
+import { listAlerts } from '../src/services/alerts'
 import { claudeWindows, codexLimits } from '../src/services/limits'
 import { getCard, type Card } from '../src/services/cards'
 import {
@@ -671,6 +672,33 @@ describe('agent schedules', () => {
     expect(note?.body).toContain('**Handover:** Codex stopped before it finished')
     expect(note?.body).toContain('?? halfway.txt')
     expect(note?.body).toContain(`Its last words: halfway through #${String(mine.id)}`)
+  })
+
+  test('an agent signed out is told how to sign in once, by a cron job as by a card', async () => {
+    const told: string[] = []
+    t.ctx.worker.notify = (title) => {
+      told.push(title)
+      return Promise.resolve()
+    }
+    const retry = () => {
+      t.ctx.worker.codex.hold = null
+    }
+    await schedule({ name: 'nightly' })
+    await fire('auth')
+    expect(must(t.ctx.worker.codex.hold).reason).toBe('Codex is not signed in')
+    const how = (await runService(listAlerts(t.ctx.db))).find((a) => a.level === 'error')
+    expect(how?.message).toContain('Codex is not signed in (or its sign-in expired)')
+    expect(how?.message).toContain('run `codex login`')
+    retry()
+    await fire('auth')
+    const titles = ['kammacron: Codex is not signed in', 'nightly failed', 'nightly failed']
+    expect(told).toEqual(titles)
+
+    // it worked again: the next time it is signed out, the person is told again
+    retry()
+    await fire('take')
+    await fire('auth')
+    expect(told).toEqual([...titles, ...titles.slice(0, 2)])
   })
 
   test('with a fallback, Codex runs a Claude job while Claude is held', async () => {

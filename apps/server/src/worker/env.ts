@@ -36,8 +36,8 @@ export const haltRun = (entry: RunHandle, by: HaltedBy) => {
 /** Until when an agent's runs wait, and why. */
 type Hold = { until: number; reason: string }
 
-/** Claude's trouble is Claude's alone: not signed in, or out of quota, holds its steps only. */
-type ClaudeState = {
+/** One agent's trouble is its own: not signed in, or out of quota, holds its runs only. */
+type AgentState = {
   hold: Hold | null
   /** The person has been told it is not signed in; again only after it has worked. */
   told: boolean
@@ -64,10 +64,10 @@ export const agentHeld = (env: WorkerEnv, agent: Agent) => {
 export type WorkerEnv = {
   db: Db
   dataDir: string
-  /** Why Claude steps are waiting, when they are; commands never wait for this. */
-  claude: ClaudeState
-  /** Why Codex runs are waiting (not signed in, a spent window), when they are. */
-  codex: { hold: Hold | null }
+  /** Why Claude's runs are waiting, when they are; commands never wait for this. */
+  claude: AgentState
+  /** Why Codex's runs are waiting, when they are. */
+  codex: AgentState
   /** Tokens of the runs going now: each reaches the MCP tools, for its own card or (an agent schedule) its project's cards. */
   runTokens: Map<string, RunScope>
   /** Where the worker's MCP client reaches this server. */

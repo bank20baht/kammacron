@@ -10,13 +10,13 @@ import { addAlert } from '../services/alerts'
 import { autopilotCards } from '../services/cards'
 import type { Project } from '../services/projects'
 import { addRunEvent, createRun, endStep, startStep, updateRun, type Run } from '../services/runs'
-import { claudeWindows, codexLimits, leftoverHeld, quotaHeld, resumeAt } from '../services/limits'
+import { leftoverHeld, quotaHeld } from '../services/limits'
 import { getSettings } from '../services/settings'
 import { spawnClaude, type AgentSpawn, type ClaudeResult } from './claude'
 import { spawnCodex } from './codex'
-import { agentHeld, childEnv, holdAgent, openRun, type RunHandle, type WorkerEnv } from './env'
+import { agentHeld, childEnv, openRun, type RunHandle, type WorkerEnv } from './env'
 import { handBack, handoverNote, releaseRunClaims, headOf } from './handoff'
-import { resetFromText } from './limit-text'
+import { AGENT_NAMES, holdSignedOut, holdSpent, tellSignedOut } from './hold'
 import { agentPrompt, agentRules } from './prompt'
 import {
   claudeBaseArgs,
@@ -145,12 +145,7 @@ const codexSpawn = (
     ],
   })
 
-const NAMES = { claude: 'Claude', codex: 'Codex' } as const
-
-/**
- * The agent's sign-in or usage limit: its schedules wait as Claude's cards do, an hour or until the
- * spent window resets (Claude's from its stream, Codex's from its own session files).
- */
+/** The agent's sign-in or usage limit: its schedules wait as Claude's cards do. */
 const holdIfOut = Effect.fn('agent.holdIfOut')(function* (
   env: WorkerEnv,
   project: Project,
@@ -159,13 +154,8 @@ const holdIfOut = Effect.fn('agent.holdIfOut')(function* (
   r: ClaudeResult,
 ) {
   if (r.errorKind !== 'auth' && r.errorKind !== 'rate_limit') return
-  if (r.errorKind === 'auth') holdAgent(env, agent, `${NAMES[agent]} is not signed in`)
-  else {
-    const windows = agent === 'claude' ? claudeWindows(r.rateLimit) : (yield* codexLimits()).windows
-    // the windows' reset, else the one its message names, else an hour
-    const until = resumeAt(windows) ?? resetFromText(r.error ?? '')
-    holdAgent(env, agent, `${NAMES[agent]} usage limit reached`, until)
-  }
+  if (r.errorKind === 'auth') holdSignedOut(env, agent)
+  else yield* holdSpent(env, agent, r)
   yield* addAlert(env.db, {
     level: 'warning',
     project_id: project.id,
@@ -220,7 +210,7 @@ export const runAgentSchedule = Effect.fn('agent.runAgentSchedule')(function* (
     return ran ?? { run: null, result: 'paused' }
   const otherHeld = yield* heldFor(env, other)
   if (otherHeld) return ran ?? { run: null, result: `waits: ${String(held)}; ${otherHeld}` }
-  const why = agentHeld(env, first) ?? held ?? `${NAMES[first]} could not run`
+  const why = agentHeld(env, first) ?? held ?? `${AGENT_NAMES[first]} could not run`
   const taken = yield* runAs(env, project, schedule, other, dir, why)
   return { ...taken, result: `${other} for ${first}: ${taken.result}` }
 })
@@ -291,6 +281,7 @@ const runAs = Effect.fn('agent.runAs')(function* (
         : yield* claudeSpawn(env, project, as, dir, token, rules, common)
     const result = yield* fromTask('agent.track', () => trackRun(env, run.id, entry, handle))
     yield* holdIfOut(env, project, schedule, agent, result)
+    if (!result.errorKind) env[agent].told = false
     if (result.errorKind === 'rate_limit') {
       // the cards it took: where it stopped, on each, and each back to todo for the next run
       yield* handBack(
@@ -324,6 +315,7 @@ const runAs = Effect.fn('agent.runAs')(function* (
       status: status === 'succeeded' ? 'succeeded' : status === 'failed' ? 'failed' : 'stopped',
       exit_code: result.exitCode,
     })
+    if (result.errorKind === 'auth') yield* tellSignedOut(env, agent, run.id)
     if (status === 'failed')
       yield* fromTask('sending notification', () =>
         env.notify(

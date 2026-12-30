@@ -40,12 +40,11 @@ import {
   updateRun,
   type Run,
 } from '../services/runs'
-import { claudeWindows, localTime, recordClaudeLimits, resumeAt } from '../services/limits'
+import { localTime, recordClaudeLimits } from '../services/limits'
 import { getSettings } from '../services/settings'
 import { spawnClaude, type ClaudeResult } from './claude'
 import {
   childEnv,
-  holdAgent,
   openRun,
   passedSecrets,
   type HaltedBy,
@@ -53,7 +52,7 @@ import {
   type WorkerEnv,
 } from './env'
 import { handBack, handoverNote, headOf } from './handoff'
-import { resetFromText } from './limit-text'
+import { holdSignedOut, holdSpent, tellSignedOut } from './hold'
 import { approvedServers, type McpServer } from './mcp-approvals'
 import { indented, recentComments, taskPrompt, workerRules } from './prompt'
 import { spawnShell } from './shell'
@@ -397,22 +396,13 @@ const settleInterrupted = Effect.fn('runner.settleInterrupted')(function* (
 ) {
   const { env, project, card, run } = ctx
   if (result.errorKind === 'auth') {
-    holdAgent(env, 'claude', 'Claude is not signed in')
+    holdSignedOut(env, 'claude')
     yield* returnCard(env, card.id, false, '')
-    if (!env.claude.told) {
-      env.claude.told = true
-      const message =
-        'Claude is not signed in (or its sign-in expired): cards that need it wait, everything else runs. On this machine, as the user kammacron runs as, run `claude` and sign in; then Run now, or wait for the hourly retry.'
-      yield* addAlert(env.db, { level: 'error', run_id: run.id, message })
-      yield* fromTask('runner.settleInterrupted', () =>
-        env.notify('kammacron: Claude is not signed in', message),
-      )
-    }
+    yield* tellSignedOut(env, 'claude', run.id)
     return yield* updateRun(env.db, run.id, { status: 'failed', ended_at: new Date() })
   }
   if (result.errorKind === 'rate_limit') {
-    const until = resumeAt(claudeWindows(result.rateLimit)) ?? resetFromText(result.error ?? '')
-    holdAgent(env, 'claude', 'Claude usage limit reached', until)
+    const until = yield* holdSpent(env, 'claude', result)
     const when = until === null ? 'in an hour' : `at ${localTime(until)}`
     // what it did so far, on the card, for the run that goes on with it
     yield* handBack(

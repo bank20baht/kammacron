@@ -77,7 +77,7 @@ const REFRESH_MS = 60_000
     .as-of {
       margin-inline-start: auto;
       color: var(--baht-color-text-muted);
-      font-size: var(--baht-font-size-sm);
+      font-size: var(--baht-text-sm);
     }
     .window + .window {
       margin-top: var(--baht-space-3);
@@ -88,7 +88,7 @@ const REFRESH_MS = 60_000
     .empty {
       margin: var(--baht-space-1) 0 0;
       color: var(--baht-color-text-muted);
-      font-size: var(--baht-font-size-sm);
+      font-size: var(--baht-text-sm);
     }
   `,
   template: `

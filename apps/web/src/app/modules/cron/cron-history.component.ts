@@ -85,7 +85,7 @@ const TONES = {
       padding: var(--baht-space-2);
       overflow: auto;
       border-radius: var(--baht-radius-sm);
-      background: var(--baht-color-surface-sunken);
+      background: var(--baht-color-bg-sunken);
       font-size: var(--baht-text-sm);
       white-space: pre-wrap;
       overflow-wrap: anywhere;

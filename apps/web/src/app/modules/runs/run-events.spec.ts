@@ -1,4 +1,11 @@
-import { inFilter, mergeEvents, timelineEvents, took, type RunEventRow } from './run-events'
+import {
+  deniedText,
+  inFilter,
+  mergeEvents,
+  timelineEvents,
+  took,
+  type RunEventRow,
+} from './run-events'
 
 const at = (s: number) => new Date(Date.UTC(2026, 10, 27, 2, 40, s)).toISOString()
 let seq = 0
@@ -64,6 +71,27 @@ describe('run events', () => {
     const [edit, , denied] = rows
     expect(denied && inFilter(denied, 'errors')).toBe(true)
     expect(edit && inFilter(edit, 'errors')).toBe(false)
+  })
+
+  it('says what a search looked for, and what each refused call was about', () => {
+    const search = { id: 'w', name: 'WebSearch', input: { query: 'bun cron' } }
+    expect(timelineEvents([ev('tool_use', 'WebSearch bun cron', search, 0)])[0]?.full).toBe(
+      'bun cron',
+    )
+    const denied = [
+      { tool_name: 'Bash', tool_input: { command: 'git push' } },
+      { tool_name: 'Read', tool_input: { file_path: '/etc/hosts' } },
+      { tool_name: 'WebFetch', tool_input: { url: 'https://example.com', prompt: 'read it' } },
+      { tool_name: 'mcp__docs__list', tool_input: {} },
+      { odd: true },
+    ]
+    expect(denied.map(deniedText)).toEqual([
+      'git push',
+      'Read /etc/hosts',
+      'WebFetch https://example.com',
+      'mcp__docs__list',
+      '{"odd":true}',
+    ])
   })
 
   it("pairs Codex's call with the result right after it, and reads its exit code", () => {

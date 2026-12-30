@@ -109,13 +109,28 @@ const diffOf = (tool: string | null, input: Record<string, unknown>) => {
   return null
 }
 
+/** The one field that says what a call is about, picked as the worker's summaries do (`claude.ts`). */
+const subjectOf = (input: Record<string, unknown>) =>
+  str(input['command']) ??
+  str(input['file_path']) ??
+  str(input['pattern']) ??
+  str(input['url']) ??
+  str(input['query'])
+
+/** A call the allowlist refused: a command as it was written, anything else after its tool's name. */
+export const deniedText = (denial: unknown) => {
+  const d = record(denial)
+  const input = record(d['tool_input'])
+  const command = str(input['command'])
+  if (command) return command
+  return [str(d['tool_name']), subjectOf(input)].filter(Boolean).join(' ') || JSON.stringify(denial)
+}
+
 /** What a call was asked to do, whole: the command, the path, else its input as JSON. */
 const callText = (e: RunEventRow, d: Record<string, unknown>, tool: string | null) => {
   const input = record(d['input'])
-  const command = str(input['command']) ?? str(d['command'])
-  if (command) return command
-  const path = str(input['file_path']) ?? str(input['pattern']) ?? str(input['url'])
-  if (path) return path
+  const asked = subjectOf(input) ?? str(d['command'])
+  if (asked) return asked
   if (Object.keys(input).length) return JSON.stringify(input, null, 2)
   // the summary starts with the tool's name; the rest is what it was given
   return tool && e.summary.startsWith(tool) ? e.summary.slice(tool.length).trim() : e.summary

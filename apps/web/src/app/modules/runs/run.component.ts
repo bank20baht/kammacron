@@ -19,7 +19,7 @@ import { LiveService } from '../../services/live.service'
 import { cost, duration, stamp } from '../../shared/format'
 import { liveFailed } from '../../shared/live-state'
 import { RUN_TONE, STEP_TONE } from '../../shared/tones'
-import { mergeEvents, type RunEventRow } from './run-events'
+import { deniedText, mergeEvents, type RunEventRow } from './run-events'
 import { RunTimelineComponent } from './run-timeline.component'
 import { runStatusLabel } from './runs.component'
 
@@ -361,10 +361,7 @@ export class RunComponent {
   ])
 
   protected readonly denials = computed(() =>
-    (
-      (this.run().data?.permission_denials as
-        { tool_name?: string; tool_input?: { command?: string } }[] | null) ?? []
-    ).map((d) => d.tool_input?.command ?? d.tool_name ?? JSON.stringify(d)),
+    ((this.run().data?.permission_denials as unknown[] | null) ?? []).map(deniedText),
   )
 
   protected go(url: string | undefined): void {

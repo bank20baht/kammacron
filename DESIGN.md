@@ -108,8 +108,8 @@ The components have no API calls or worker actions. Pages supply existing live s
 metrics, controls, and technical information remain real selectable HTML/library components.
 
 The current small-frame direction uses **one isolated object per decoration**, following the
-user's refinement: a hanging calendar for Calendar, toolbox for Settings, plain rectangular tabletop mirror for
-Review, and a small cloud for quiet/empty states. Fine cobalt contours, white ink, light-blue
+user's refinement: a plain rectangular tabletop mirror for Review, and a small cloud for quiet/empty
+states. Fine cobalt contours, white ink, light-blue
 stippled shading and sparse orange accents retain the Thai-cloud printmaking language. Each
 object has a simple, complete silhouette and transparent margins; no people, buffalo scenes,
 landscapes, architecture, object piles or backing rectangles appear in small card artwork.
@@ -123,10 +123,9 @@ borders, filigree, ceremonial finishes or luxury styling. A break uses an ordina
 Review uses a cheap rectangular standing mirror, and schedules use a plain round wall clock.
 The earlier ornamental object set is archived in `docs/design/ornamental-object-archive/`.
 
-A quiet Bank signature appears as a tiny faded banknote corner tucked into the calendar binding
-and toolbox lid seam, each under 5% of the main object's area. The cost metric uses one modest
-folded banknote. These are generic illustrated notes with no denomination, portrait, official
-seal, serial number or readable text; they communicate money without adding live financial data.
+The cost metric uses one modest folded banknote. It is a generic illustrated note with no
+denomination, portrait, official seal, serial number or readable text; it communicates money
+without adding live financial data.
 
 The illustrations have a 1:1 canvas and are sized for 48–96px display. Cards reserve separate
 content and object regions; small artwork does not justify oversized empty panels. Metric art
@@ -145,8 +144,7 @@ references remain in `docs/design/`, and object-specific prompts are in the curr
 | Onboarding | The user-supplied full brand logo remains in the library header.                                                                                                |
 | Alerts     | Existing severity-first notification bell retains the library UI without added scenery.                                                                         |
 
-Page headers have no object of their own: each has its crayon scene (`src/styles.css`), and the calendar,
-toolbox and wheel drawn for them stay in the assets, unused.
+Page headers have no object of their own: each has its crayon scene (`src/styles.css`).
 
 No time-of-day, MCP-connected, reverted, or all-tasks-complete artwork is inferred from incomplete
 state. Those scenes can be added when an actual consumer needs them and supplies authoritative

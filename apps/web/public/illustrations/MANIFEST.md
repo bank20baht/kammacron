@@ -5,7 +5,7 @@ or workshop. One main object, plain practical construction, honest material text
 wear. No kanok/flame motifs, lotus emblems, filigree, carved borders or ceremonial/luxury styling.
 The buffalo remains the primary brand logo, separate from small card decorations.
 
-All ten assets are **384 × 384 WebP, 1:1**, alpha-transparent with uncropped silhouettes, intended
+All seven assets are **384 × 384 WebP, 1:1**, alpha-transparent with uncropped silhouettes, intended
 for 48–96px display (up to 128px for empty clouds). Fine cobalt/white/light-blue printmaking grain
 is retained; restrained orange is used for a functional part, rust or worn paint. The banknote
 accent uses faded gray-green within artwork only. No new functional UI color tokens are added.
@@ -22,19 +22,14 @@ Labels, metrics, statuses and actual dates remain real UI content.
 | mug        | objects/mug.webp      | Paused worker                    | Sturdy enamel work mug, a work-break metaphor       |
 | mirror     | objects/mirror.webp   | Review metric                    | Cheap rectangular tabletop mirror with simple stand |
 | clock      | objects/clock.webp    | Cron jobs with no project        | Plain round wall clock, straight ticks, no numerals |
-| wheel      | objects/wheel.webp    | None now                         | Old broken timber cart wheel with plain iron hub    |
 | rice       | objects/rice.webp     | Completed metric                 | Rice sheaf tied with plain rough twine              |
-| calendar   | objects/calendar.webp | None now                         | Ordinary worn hanging paper calendar, blank cells   |
-| toolbox    | objects/toolbox.webp  | None now                         | Sturdy blue-painted workman's box with plain hasp   |
 | banknote   | objects/banknote.webp | Cost metric                      | One modest folded generic note                      |
 
-## Quiet Bank signature
+## Banknote
 
-A small folded banknote corner is tucked behind the calendar's upper-right binding, and a tiny
-edge peeks from the toolbox lid seam. Each remains below 5% of its main object's area and is easy
-to miss at UI size. The cost card uses one folded note in its existing small decorative corner.
-These are generic illustrated notes with abstract faint hatching, no actual denomination, portrait,
-official seal, serial number or readable text. No currency data is baked into the art.
+The cost card uses one folded note in its existing small decorative corner. It is a generic
+illustrated note with abstract faint hatching, no actual denomination, portrait, official seal,
+serial number or readable text. No currency data is baked into the art.
 
 ## Generation
 
@@ -53,8 +48,5 @@ Shared edit direction followed by the subject-specific requirements:
 | mug        | REPLACE THE HOURGLASS ENTIRELY with ONE stout old enamel workman's mug, white enamel with a plain cobalt rim and a strong simple handle. A few honest small chips reveal steel, modest worn paint, a tiny orange rust spot. Everyday rural Southern Thai tea/coffee mug used during a work break. Not a porcelain teacup, not ornate, no saucer, spoon, hourglass, money or steam composition.                                                                                                                                                                                                                                                               |
 | mirror     | REPLACE THE MAGNIFYING GLASS ENTIRELY with ONE humble RECTANGULAR TABLETOP MIRROR on a sturdy simple folding stand. A cheap old cobalt-painted wood/metal frame, plain rectangular pale-blue reflective glass, one small scuff; practical rural household mirror. No curved decorative frame, handheld mirror, handle, magnifying glass, reflected scenery, face, money or ornament.                                                                                                                                                                                                                                                                         |
 | clock      | ONE ORDINARY ROUND WALL CLOCK from an old rural kitchen/workshop, plain cobalt plastic or metal circular case, white face, simple dark-blue hands and straight tick marks, slightly scuffed case. No numerals. REMOVE hanging chains, pointed ornaments, decorative surround and all kanok. No money or other props.                                                                                                                                                                                                                                                                                                                                         |
-| wheel      | ONE old BROKEN WOODEN CART WHEEL, simple rough timber spokes, plain worn iron hub/collar and a visibly split rim or snapped spoke. Honest old wood texture and practical joinery. REMOVE ALL ENGRAVED DECORATION from the hub. No cart, fancy carving, loose props or money.                                                                                                                                                                                                                                                                                                                                                                                 |
 | rice       | ONE modest sheaf of harvested rice tied with ordinary rough twine, a plain functional knot and uneven stalk ends. REMOVE ORNAMENTAL RIBBONS AND FLAME MOTIFS. Airy blue contour and faint orange straw/twine accent, no other props or money.                                                                                                                                                                                                                                                                                                                                                                                                                |
-| calendar   | ONE ordinary hanging tear-off calendar like a free calendar from a rural village shop: simple plain paper pad, practical wire hook/binding, worn lower corners, blank light-blue grid cells and one tiny orange cell. REMOVE all floral/kanok ornament from the header. Add only a VERY SMALL folded faded gray-green BANKNOTE CORNER tucked behind the upper-right binding, less than 5% of the main object area, easy to miss: a quiet personal Bank signature. Generic decorative banknote pattern only, no denomination, portrait, official seal, serial number or readable lettering. No money floating around.                                         |
-| toolbox    | ONE old sturdy WORKMAN'S TOOLBOX made of plain blue-painted plywood/steel, strong simple handle, utilitarian metal hasp, practical straight joints, rubbed corners and a little paint wear. NOT a jewelry box. REMOVE ALL CARVED OR FLORAL PATTERNS and decorative metalwork. A very tiny folded faded gray-green BANKNOTE EDGE peeks from a lid seam near a lower-visibility corner, less than 5% of the toolbox area, quiet and subordinate, with only generic faint hatching, no portrait, denomination, seal, serial number or text. No loose tools or other props.                                                                                      |
 | banknote   | REPLACE THE ORNAMENTED COIN ENTIRELY with ONE OLD FOLDED BANKNOTE, like a modest bit of cash kept in a rural worker's pocket. Small unpretentious slightly creased paper, muted gray-green with fine cobalt hatching and white/light-blue areas, only tiny warm wear. Show a simple rectangular folded paper silhouette and abstract currency-like border. Generic decorative illustration only, no actual currency design, monarch portrait, official seal, security features, denomination, numerals, serial number or readable text. Not luxurious, no stack, coin, wallet, props or kanok. This is a small subordinate cost-card decoration, not a hero. |

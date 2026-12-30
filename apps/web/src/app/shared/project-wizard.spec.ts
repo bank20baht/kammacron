@@ -1,11 +1,9 @@
 import { t } from '../core/i18n/i18n.service'
-import { NOT_NOW, firstJob, folderName, projectBody, projectWizard, slugOf } from './project-wizard'
+import { NOT_NOW, firstJob, folderName, projectBody, projectWizard } from './project-wizard'
 
 describe('project wizard', () => {
-  it('names a project from its folder, and a slug from its name', () => {
+  it('names a project from its folder', () => {
     expect(folderName('/Users/me/code/my-app/')).toBe('my-app')
-    expect(slugOf('Baan Kanom')).toBe('baan-kanom')
-    expect(slugOf('บ้านขนม')).toBe('project')
   })
 
   it('offers a first job only when an agent is there', () => {
@@ -25,7 +23,6 @@ describe('project wizard', () => {
     }
     expect(projectBody(data)).toEqual({
       project: {
-        slug: 'shop',
         name: 'shop',
         repo_path: '/code/shop',
         mode: 'autopilot',

@@ -143,7 +143,15 @@ export const projectRoutes = (ctx: AppContext) => {
         '/projects',
         ({ body }) => runService(createProject(ctx.db, body, ctx.worker.dataDir)),
         {
-          body: t.Object({ slug: t.String(), ...ProjectFields }),
+          body: t.Object({
+            slug: t.Optional(
+              t.String({
+                description:
+                  'Lowercase, digits and "-"; without one it is made from the name, numbered when taken',
+              }),
+            ),
+            ...ProjectFields,
+          }),
           detail: { operationId: 'create_project', summary: 'Create a project' },
         },
       )

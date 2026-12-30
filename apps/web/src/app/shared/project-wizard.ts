@@ -143,19 +143,11 @@ export const projectWizard = (
 export const folderName = (path: string): string =>
   path.trim().replace(/\/+$/, '').split('/').pop() ?? ''
 
-/** A slug from a name: lower case, words joined by `-`. */
-export const slugOf = (name: string): string =>
-  name
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'project'
-
 type Data = Record<string, Record<string, unknown> | undefined>
 
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null)
 
-/** The project as `POST /projects` takes it, and the first job's template, if one was picked. */
+/** The project as `POST /projects` takes it (the server makes its slug from the name), and the first job's template, if one was picked. */
 export const projectBody = (data: Data) => {
   const s = PROJECT_STEPS
   const folder = data[s.folder] ?? {}
@@ -165,7 +157,6 @@ export const projectBody = (data: Data) => {
   const tags = access['allowed_bash']
   return {
     project: {
-      slug: slugOf(name),
       name,
       repo_path: text(folder['repo_path']),
       mode: access['mode'] === 'autopilot' ? ('autopilot' as const) : ('watch' as const),

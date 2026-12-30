@@ -13,12 +13,15 @@ import { conflict, invalid, notFound, type ServiceError } from './errors'
 import { removeProject } from './retention'
 
 export type Project = typeof projects.$inferSelect
-export type ProjectInput = Omit<
+type ProjectInput = Omit<
   typeof projects.$inferInsert,
   'id' | 'created_at' | 'updated_at' | 'last_checked_at' | 'last_check_result'
 >
 export type ProjectPatch = Partial<ProjectInput>
+/** Without a slug, one is made from the name. */
+type NewProject = Omit<ProjectInput, 'slug'> & Pick<ProjectPatch, 'slug'>
 
+const SLUG_MAX = 63
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/
 
 const checkSlug = (slug: string) => {
@@ -79,6 +82,33 @@ const slugTaken = Effect.fn('projects.slugTaken')(function* (
 })
 
 /**
+ * A slug made from the name, for a project sent without one: lower case, words joined by `-`. A
+ * name in another script (งานบ้าน) leaves no letter to make it from and gives `project`. One that
+ * is taken, by an archived project too, gets the next free number.
+ */
+const freeSlug = Effect.fn('projects.freeSlug')(function* (db: Executor, name: string) {
+  const base =
+    name
+      .normalize('NFKD')
+      .toLowerCase()
+      // an accent is a mark of its own by now: dropped, so `café` is one word
+      .replace(/\p{M}+/gu, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+/, '') || 'project'
+  const rows = yield* tryDb('projects.slugs', () =>
+    db.select({ slug: projects.slug }).from(projects),
+  )
+  const taken = new Set(rows.map((p) => p.slug))
+  const numbered = (n: number) => {
+    const end = n === 1 ? '' : `-${String(n)}`
+    return base.slice(0, SLUG_MAX - end.length).replace(/-+$/, '') + end
+  }
+  let n = 1
+  while (taken.has(numbered(n))) n += 1
+  return numbered(n)
+})
+
+/**
  * The cron jobs a card's move wakes are the project's own. Another project's would be kept and
  * never woken (the move looks for it among the card's project's), a rule that does nothing.
  */
@@ -122,19 +152,23 @@ export const getProject = Effect.fn('projects.getProject')(function* (db: Execut
 
 export const createProject = Effect.fn('projects.createProject')(function* (
   db: Executor,
-  input: ProjectInput,
+  input: NewProject,
   dataDir: string,
 ) {
   const error =
-    checkSlug(input.slug) ??
+    (input.slug === undefined ? undefined : checkSlug(input.slug)) ??
     checkPlaybooks(input.playbooks) ??
     checkRepoPath(input.repo_path) ??
-    (yield* slugTaken(db, input.slug)) ??
+    (input.slug === undefined ? undefined : yield* slugTaken(db, input.slug)) ??
     (yield* checkMoveRules(db, null, input))
   if (error) return yield* error
+  const slug = input.slug ?? (yield* freeSlug(db, input.name))
   const project = firstRow(
     yield* tryDb('projects.insert', () =>
-      db.insert(projects).values(keptRepoPath(input)).returning(),
+      db
+        .insert(projects)
+        .values(keptRepoPath({ ...input, slug }))
+        .returning(),
     ),
   )
   if (input.enabled_mcp_servers !== undefined) yield* approveMcpServers(dataDir, project)

@@ -33,6 +33,39 @@ const job = (projectId: number, name: string) =>
   })
 
 describe("a project's slug", () => {
+  const slugFor = async (name: string) =>
+    (await t.json<Project>('POST', '/api/projects', { name })).slug
+
+  test('is made from the name when none is sent, and numbered when it is taken', async () => {
+    expect(await slugFor('Baan Kanom!')).toBe('baan-kanom')
+    expect(await slugFor('  Café (old) ')).toBe('cafe-old')
+    // `demo` is there already
+    expect(await slugFor('Demo')).toBe('demo-2')
+    expect(await slugFor('demo')).toBe('demo-3')
+  })
+
+  test('a name in another script gives `project`, and a second one is not refused', async () => {
+    expect(await slugFor('บ้านขนม')).toBe('project')
+    expect(await slugFor('งานบ้าน')).toBe('project-2')
+    // an archived project keeps its slug
+    const third = await t.json<Project>('POST', '/api/projects', { name: 'สวนยาง' })
+    await t.json('PATCH', `/api/projects/${String(third.id)}`, { archived: true })
+    expect(await slugFor('ร้านกาแฟ')).toBe('project-4')
+  })
+
+  test('a long name is cut to what a slug may be, its number included', async () => {
+    const name = 'a'.repeat(61) + ' bcd'
+    expect(await slugFor(name)).toBe('a'.repeat(61) + '-b')
+    expect(await slugFor(name)).toBe('a'.repeat(61) + '-2')
+  })
+
+  test('one that is sent is still checked', async () => {
+    const bad = await refusal('POST', '/api/projects', { slug: 'Not Good', name: 'X' })
+    expect(bad).toMatchObject({ status: 422, code: 'BAD_SLUG' })
+    const taken = await refusal('POST', '/api/projects', { slug: 'demo', name: 'X' })
+    expect(taken).toMatchObject({ status: 409, code: 'SLUG_TAKEN' })
+  })
+
   test('renaming to one that is taken is refused as taken, not an error of the database', async () => {
     const other = await t.json<Project>('POST', '/api/projects', { slug: 'other', name: 'Other' })
     const taken = await refusal('PATCH', `/api/projects/${String(other.id)}`, { slug: 'demo' })

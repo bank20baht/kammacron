@@ -166,5 +166,8 @@ export const codexModels = Effect.fn('agents.codexModels')(function* () {
     }))
 })
 
-/** Whether a command is there to run, on the PATH the worker gives what it starts. */
-export const hasCli = (bin: string, path: string) => Bun.which(bin, { PATH: path }) !== null
+/** Where a command is, on the PATH the worker gives what it starts; null when it is not there. */
+export const findCli = (bin: string, path: string) => Bun.which(bin, { PATH: path })
+
+/** Whether a command is there to run, on that PATH. */
+export const hasCli = (bin: string, path: string) => findCli(bin, path) !== null

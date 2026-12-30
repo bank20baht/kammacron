@@ -9,13 +9,16 @@ import type { Executor } from '../db'
 import { runs } from '../db/schema'
 import { childEnv } from '../worker/env'
 import { exec } from '../worker/git'
+import { findCli } from './agents'
 import { getSettings } from './settings'
 
-/** Where a tool is on the worker's PATH, and its version line. */
-const locate = Effect.fn('admin.locate')(function* (name: string, env: Record<string, string>) {
-  const where = yield* exec(['sh', '-c', `command -v ${name}`], { cwd: homedir(), env })
-  if (where.code !== 0) return { name, path: null, version: null }
-  const path = where.stdout.trim()
+/** Where a tool is on the worker's PATH, and its version line; `bin` is the command run for it. */
+const locate = Effect.fn('admin.locate')(function* (
+  { name, bin }: { name: string; bin: string },
+  env: Record<string, string>,
+) {
+  const path = findCli(bin, env['PATH'] ?? '')
+  if (path === null) return { name, path, version: null }
   const version = yield* exec([path, '--version'], { cwd: homedir(), env, timeoutMs: 10_000 })
   return { name, path, version: (version.stdout || version.stderr).trim().split('\n')[0] ?? null }
 })
@@ -27,7 +30,12 @@ export const systemInfo = Effect.fn('admin.systemInfo')(function* (ctx: SystemCo
   const env = yield* childEnv(ctx.worker)
   const settings = yield* getSettings(ctx.db)
   const tools = yield* Effect.all(
-    ['claude', 'codex', 'git', 'bun'].map((name) => locate(name, env)),
+    [
+      { name: 'claude', bin: ctx.worker.claudeBin },
+      { name: 'codex', bin: ctx.worker.codexBin },
+      { name: 'git', bin: 'git' },
+      { name: 'bun', bin: 'bun' },
+    ].map((tool) => locate(tool, env)),
     { concurrency: 'unbounded' },
   )
   return {

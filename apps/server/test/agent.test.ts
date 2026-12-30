@@ -1,6 +1,6 @@
 import { runService } from '../src/effect/run'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -825,6 +825,25 @@ describe('agent schedules', () => {
     t.ctx.worker.claudeBin = join(dir, 'no-claude-here')
     t.ctx.worker.codexBin = 'kammacron-no-such-codex'
     expect(await options()).toEqual({ claude: null, codex: null })
+  })
+
+  test("Settings' tools are the ones the worker runs, KAMMACRON_CLAUDE_BIN's too", async () => {
+    const path = async (name: string) => {
+      const { tools } = await t.json<{ tools: { name: string; path: string | null }[] }>(
+        'GET',
+        '/api/system',
+      )
+      return must(tools.find((tool) => tool.name === name)).path
+    }
+    // not on the PATH: only its full path finds it
+    const bin = join(dir, 'my-claude')
+    await Bun.write(bin, '#!/bin/sh\necho 9.9.9\n')
+    await chmod(bin, 0o755)
+    t.ctx.worker.claudeBin = bin
+    expect(await path('claude')).toBe(bin)
+    expect(await path('git')).toEndWith('/git')
+    t.ctx.worker.claudeBin = join(dir, 'no-claude-here')
+    expect(await path('claude')).toBeNull()
   })
 
   test("a Claude cron job runs as the project's agent, which keeps the board's tools", async () => {

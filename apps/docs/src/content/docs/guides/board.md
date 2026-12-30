@@ -1,7 +1,6 @@
 ---
 title: Create and move cards
 description: Assign work to a person or agent and set priorities and dependencies.
-sticker: kanban
 ---
 
 1. Open **Board**, choose a project and click **New card**.

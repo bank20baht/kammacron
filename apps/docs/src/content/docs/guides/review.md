@@ -1,7 +1,6 @@
 ---
 title: Review a card
 description: Approve a result, request changes or take over a task.
-sticker: verified
 ---
 
 Open **Review**, choose a card and read the reason and latest comments. Choose an action and confirm.

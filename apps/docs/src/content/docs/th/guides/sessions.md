@@ -1,7 +1,6 @@
 ---
 title: เซสชัน
 description: ดูสถานะและการใช้โทเคนของ Claude Code และ Codex หยุดงานหรือเปิดบทสนทนาเดิม
-sticker: metrics
 ---
 
 เปิด **Sessions** เพื่อดู Claude Code และ Codex ที่ทำงานบนเครื่องนี้ รวมถึงเซสชันที่เปิดเองนอก kammacron

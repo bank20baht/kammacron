@@ -1,7 +1,6 @@
 ---
 title: ให้ worker รับงาน
 description: เปิดให้ worker รับการ์ดตามคิว รัน Playbook และตรวจงานที่หยุดกลางทาง
-sticker: ai-agent
 ---
 
 ใช้ worker เมื่อต้องการรัน [Playbook](/th/guides/playbook/) กับการ์ดแต่ละใบ ถ้าจะตั้งเวลาให้ Claude หรือ Codex ทำตามคำสั่งที่เขียนเอง ให้[สร้าง cron job](/th/guides/schedules/#agent)

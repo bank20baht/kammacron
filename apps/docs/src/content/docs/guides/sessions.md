@@ -1,7 +1,6 @@
 ---
 title: Sessions
 description: Check activity and token use, stop a session and resume it later.
-sticker: metrics
 ---
 
 Open **Sessions** to see Claude Code and Codex activity on this machine, including sessions started outside kammacron.

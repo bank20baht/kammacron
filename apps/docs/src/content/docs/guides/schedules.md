@@ -1,7 +1,6 @@
 ---
 title: Cron jobs and the calendar
 description: Schedule a command, URL check, agent or playbook and check its result.
-sticker: cron
 ---
 
 Open **Cron jobs**, pick a [project with a folder](/start/first-steps/) and click **Add cron job**. Make sure the project is active.

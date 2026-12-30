@@ -1,7 +1,6 @@
 ---
 title: Cron job และปฏิทิน
 description: ตั้งเวลารันคำสั่ง ตรวจ URL ให้ AI ทำงาน หรือเรียก Playbook แล้วตรวจผล
-sticker: cron
 ---
 
 ไปที่ **Cron jobs** เลือก[โปรเจกต์ที่มีโฟลเดอร์](/th/start/first-steps/) แล้วกด **Add cron job** ตรวจว่าโปรเจกต์ไม่ได้หยุดพักอยู่

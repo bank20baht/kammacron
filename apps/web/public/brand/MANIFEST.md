@@ -7,7 +7,7 @@ wordmark and tagline is kept as `docs/design/app-icon-wordmark-2026-11-26.png`. 
 
 | Export                                                  | From the master                                   | Size      |
 | ------------------------------------------------------- | ------------------------------------------------- | --------- |
-| `brand/app-icon.webp` (web and docs, docs `src/assets`) | the whole canvas                                  | 768 × 512 |
+| `brand/app-icon.webp` (web and docs)                    | the whole canvas                                  | 768 × 512 |
 | `brand/app-mark.webp` (docs, docs `src/assets`)         | the art's square (x 300–1237, y 23–1000, centred) | 256 × 256 |
 | `brand/app-mark.webp` (web: the shell draws it at 40px) | the docs export, scaled down                      | 96 × 96   |
 | `apple-touch-icon.png` (web and docs)                   | the square, 92 %                                  | 180 × 180 |
@@ -43,8 +43,8 @@ an uncropped square with transparent padding. The full logo preserves its 3:2 as
 exports preserve the source aspect ratio with transparent padding; they are never stretched.
 WebP exports use quality 92 and PNG exports retain alpha where the source is transparent.
 
-Matching public exports are in `apps/docs/public/`; Starlight's optimized logo/hero sources are
-in `apps/docs/src/assets/app-mark.webp` and `app-icon.webp`. Favicon links carry `v=buffalo-1`; logo/touch-icon links carry `v=transparent-2`
+Matching public exports are in `apps/docs/public/`; Starlight's optimized logo source is
+`apps/docs/src/assets/app-mark.webp`. Favicon links carry `v=buffalo-1`; logo/touch-icon links carry `v=transparent-2`
 to refresh browser caches. AppShell keeps real selectable brand text and its original navigation;
 the adjacent portrait uses empty alt text to avoid duplicating the accessible name.
 

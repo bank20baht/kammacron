@@ -1,7 +1,6 @@
 ---
 title: Install
 description: Start kammacron with Bun on macOS or Linux and sign in.
-sticker: terminal
 ---
 
 You need **macOS or Linux** and [Bun](https://bun.sh) **1.3+**. Claude and Codex are optional.

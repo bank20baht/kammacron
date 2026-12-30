@@ -1,7 +1,6 @@
 ---
 title: ติดตั้ง
 description: เปิด kammacron ด้วย Bun บน macOS หรือ Linux แล้วเข้าสู่ระบบ
-sticker: terminal
 ---
 
 ใช้ **macOS หรือ Linux** กับ [Bun](https://bun.sh) **1.3 ขึ้นไป** เริ่มได้โดยไม่ต้องติดตั้ง Claude หรือ Codex

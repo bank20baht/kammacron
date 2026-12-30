@@ -1,7 +1,6 @@
 ---
 title: Project worker
 description: Run a playbook for queued cards and troubleshoot interrupted work.
-sticker: ai-agent
 ---
 
 Use the worker to run a [playbook](/guides/playbook/) for each eligible card. For Claude or Codex with your own prompt on a timer, [add a cron job](/guides/schedules/#agent).

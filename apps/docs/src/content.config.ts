@@ -10,7 +10,7 @@ export const collections = {
     loader: docsLoader(),
     schema: docsSchema({
       extend: z.object({
-        /** A guide's one sticker, beside its title (components/PageTitle.astro); a name not in the set fails the build. */
+        /** One sticker beside the title of a guide with no scene behind it (components/PageTitle.astro); a name not in the set fails the build. */
         sticker: z
           .string()
           .refine(isStickerName, { error: 'not a @20baht/stickers name' })

@@ -80,6 +80,21 @@ const show = async (job: Partial<typeof JOB>) => {
 }
 
 describe('a cron job in the list', () => {
+  it('says how often it runs in the words the calendar uses', async () => {
+    for (const [interval_minutes, words] of [
+      [45, 'every 45 min'],
+      [360, 'every 6 h'],
+      [1440, 'daily'],
+    ] as const) {
+      const { fixture } = await show({ interval_minutes })
+      expect((fixture.nativeElement as HTMLElement).querySelector('.row')?.textContent).toContain(
+        words,
+      )
+      fixture.destroy()
+      TestBed.resetTestingModule()
+    }
+  })
+
   it('has Stop while any of its runs goes, whatever the last one to end said', async () => {
     // two runs beside each other: the second ended with "exit 0", the first still goes
     const { fixture, button, asked } = await show({ running_count: 1, last_result: 'exit 0' })

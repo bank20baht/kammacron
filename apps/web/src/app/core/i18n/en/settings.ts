@@ -18,7 +18,6 @@ export const settings = {
     loadError: 'The projects did not load',
     add: 'Add project',
     columns: { name: 'Name', slug: 'Slug', worker: 'Worker', checked: 'Last checked' },
-    every: 'every {minutes} min',
     paused: 'paused',
     boardOnly: 'board only',
     notYet: 'not yet',

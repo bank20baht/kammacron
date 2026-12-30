@@ -17,6 +17,7 @@ import { firstValueFrom } from 'rxjs'
 
 import { I18n, type AppLocale, type Translate } from '../../core/i18n/i18n.service'
 import { LiveService } from '../../services/live.service'
+import { every } from '../../shared/cron'
 import { ago } from '../../shared/format'
 import { accessForm, workerForm } from '../../shared/forms'
 import { attemptWithNotice, type Notice } from '../../shared/attempt'
@@ -132,7 +133,7 @@ export class SettingsComponent {
       worker: p.paused_reason
         ? this.t('settings.projects.paused')
         : p.worker_enabled && p.repo_path
-          ? this.t('settings.projects.every', { minutes: p.interval_minutes })
+          ? every(this.t, p.interval_minutes)
           : this.t('settings.projects.boardOnly'),
       checked: p.last_checked_at ? ago(p.last_checked_at) : this.t('settings.projects.notYet'),
     })),

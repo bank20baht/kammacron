@@ -20,6 +20,7 @@ import { IllustrationComponent } from '../../shared/illustration/illustration.co
 import type { HasDraft } from '../../core/draft.guard'
 import { I18n } from '../../core/i18n/i18n.service'
 import { LiveService } from '../../services/live.service'
+import { every } from '../../shared/cron'
 import { ago } from '../../shared/format'
 import { quickAddForm } from '../../shared/forms'
 import { liveFailed } from '../../shared/live-state'
@@ -213,7 +214,7 @@ export class BoardComponent implements HasDraft {
     if (!p) return ''
     if (p.paused_reason) return this.t('board.workerPaused')
     if (!p.repo_path || !p.worker_enabled) return this.t('board.workerBoardOnly')
-    return this.t('board.workerEvery', { minutes: p.interval_minutes })
+    return this.t('board.workerEvery', { every: every(this.t, p.interval_minutes) })
   })
 
   // a new card

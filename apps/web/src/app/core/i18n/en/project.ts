@@ -35,7 +35,6 @@ export const project = {
     },
     noPlaybook: 'This project has no playbook yet',
     line: '{when} · last {last} · {result}',
-    every: 'every {minutes} min',
     leftover: 'before the {window} window resets with {percent}% unspent',
     leftoverWindow: { short: '5-hour', week: 'weekly' },
     board: 'with the board',

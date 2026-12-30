@@ -10,7 +10,7 @@ export const board = {
   createCard: 'Create card',
   workerPaused: 'Worker: paused',
   workerBoardOnly: 'Worker: board only',
-  workerEvery: 'Worker: every {minutes} min',
+  workerEvery: 'Worker: {every}',
   lastCheck: 'Last check {ago}: {result}',
   nextCheck: '· Next check {ago}',
   nextCheckDue: '· Next check: due',

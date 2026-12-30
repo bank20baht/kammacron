@@ -8,7 +8,7 @@ import { firstValueFrom } from 'rxjs'
 
 import { I18n } from '../../core/i18n/i18n.service'
 import { LiveService } from '../../services/live.service'
-import { cronWords, describeRandom } from '../../shared/cron'
+import { cronWords, describeRandom, every } from '../../shared/cron'
 import { ago } from '../../shared/format'
 import { liveFailed } from '../../shared/live-state'
 import type { CronJob } from '../../shared/cron-wizard'
@@ -358,8 +358,6 @@ export class CronJobsComponent {
         window: this.t(`project.schedules.leftoverWindow.${s.leftover.window}`),
         percent: Math.round(s.leftover.left * 100),
       })
-    return s.cron
-      ? cronWords(s.cron)
-      : this.t('project.schedules.every', { minutes: s.interval_minutes })
+    return s.cron ? cronWords(s.cron) : every(this.t, s.interval_minutes)
   }
 }

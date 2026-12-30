@@ -14,8 +14,6 @@ import type { AccordionItem, Crumb, TabItem } from '@20baht/ui'
 import { Api, describeError } from '@kammacron/kit'
 import { firstValueFrom } from 'rxjs'
 
-import { runIllustration } from '../../shared/illustration/illustration.registry'
-import { IllustrationComponent } from '../../shared/illustration/illustration.component'
 import { I18n } from '../../core/i18n/i18n.service'
 import { LiveService } from '../../services/live.service'
 import { cost, duration, stamp } from '../../shared/format'
@@ -43,7 +41,7 @@ type StepStatus = 'running' | 'succeeded' | 'failed' | 'stopped' | 'skipped'
 /** One run: what went wrong first, then the facts, Claude's summary and every event (live). */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IllustrationComponent, BAHT_UI, RouterLink, RunTimelineComponent],
+  imports: [BAHT_UI, RouterLink, RunTimelineComponent],
   selector: 'web-run',
   styles: `
     .row {
@@ -121,7 +119,6 @@ type StepStatus = 'running' | 'succeeded' | 'failed' | 'stopped' | 'skipped'
       @if (run().data; as r) {
         <baht-breadcrumbs [items]="crumbs()" (bahtNavigate)="go('/runs')"></baht-breadcrumbs>
         <baht-page-header [heading]="t('run.heading', { id: r.id })">
-          <app-illustration data-slot="art" [art]="runIllustration(r.status)" />
           @if (r.status === 'running') {
             <baht-button variant="danger" [loading]="busy()" (click)="stop()">{{
               t('run.stop')
@@ -287,7 +284,6 @@ type StepStatus = 'running' | 'succeeded' | 'failed' | 'stopped' | 'skipped'
   `,
 })
 export class RunComponent {
-  protected readonly runIllustration = runIllustration
   private readonly live = inject(LiveService).live
   private readonly api = inject(Api).client.api
   private readonly router = inject(Router)

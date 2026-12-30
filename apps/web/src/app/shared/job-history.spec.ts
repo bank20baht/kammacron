@@ -4,11 +4,8 @@ const run = (id: number, status: JobRun['status'], ms: number | null): JobRun =>
   id,
   status,
   started_at: '2026-12-05T10:00:00Z',
-  ended_at: null,
-  exit_code: null,
   output: null,
   attempts: 1,
-  http_status: null,
   duration_ms: ms,
 })
 

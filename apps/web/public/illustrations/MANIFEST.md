@@ -15,18 +15,18 @@ remain in `docs/design/landscape-archive/`. Neither archive is shipped as runtim
 Current URLs use `v=workshop-2` to refresh caches. Both themes use the same transparent objects.
 Labels, metrics, statuses and actual dates remain real UI content.
 
-| Identifier | Filename              | Intended component/state                 | Object                                              |
-| ---------- | --------------------- | ---------------------------------------- | --------------------------------------------------- |
-| cloud      | objects/cloud.webp    | Idle worker; Board context; empty states | Ordinary puffy cloud, no spirals or motifs          |
-| gear       | objects/gear.webp     | Running worker/run; run-count metric     | Plain worn steel gear                               |
-| mug        | objects/mug.webp      | Paused worker/project; stopped run       | Sturdy enamel work mug, a work-break metaphor       |
-| mirror     | objects/mirror.webp   | Review header/run/metric                 | Cheap rectangular tabletop mirror with simple stand |
-| clock      | objects/clock.webp    | Project schedules                        | Plain round wall clock, straight ticks, no numerals |
-| wheel      | objects/wheel.webp    | Failed run                               | Old broken timber cart wheel with plain iron hub    |
-| rice       | objects/rice.webp     | Successful run; completed metric         | Rice sheaf tied with plain rough twine              |
-| calendar   | objects/calendar.webp | Calendar header                          | Ordinary worn hanging paper calendar, blank cells   |
-| toolbox    | objects/toolbox.webp  | Settings/project headers                 | Sturdy blue-painted workman's box with plain hasp   |
-| banknote   | objects/banknote.webp | Cost metric                              | One modest folded generic note                      |
+| Identifier | Filename              | Intended component/state         | Object                                              |
+| ---------- | --------------------- | -------------------------------- | --------------------------------------------------- |
+| cloud      | objects/cloud.webp    | Idle worker; empty states        | Ordinary puffy cloud, no spirals or motifs          |
+| gear       | objects/gear.webp     | Running worker; run-count metric | Plain worn steel gear                               |
+| mug        | objects/mug.webp      | Paused worker                    | Sturdy enamel work mug, a work-break metaphor       |
+| mirror     | objects/mirror.webp   | Review metric                    | Cheap rectangular tabletop mirror with simple stand |
+| clock      | objects/clock.webp    | Cron jobs with no project        | Plain round wall clock, straight ticks, no numerals |
+| wheel      | objects/wheel.webp    | None now                         | Old broken timber cart wheel with plain iron hub    |
+| rice       | objects/rice.webp     | Completed metric                 | Rice sheaf tied with plain rough twine              |
+| calendar   | objects/calendar.webp | None now                         | Ordinary worn hanging paper calendar, blank cells   |
+| toolbox    | objects/toolbox.webp  | None now                         | Sturdy blue-painted workman's box with plain hasp   |
+| banknote   | objects/banknote.webp | Cost metric                      | One modest folded generic note                      |
 
 ## Quiet Bank signature
 

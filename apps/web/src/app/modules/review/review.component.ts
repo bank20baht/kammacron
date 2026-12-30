@@ -138,9 +138,7 @@ const ONE_COLUMN = '(width < 900px)'
       <baht-page-header
         [heading]="t('review.heading')"
         [description]="cards().data ? t('review.count', { count: count() }) : ''"
-      >
-        <app-illustration data-slot="art" art="mirror" />
-      </baht-page-header>
+      ></baht-page-header>
       @if (cards().data; as all) {
         <!-- a card that left the queue with a draft in it is still shown: see showing -->
         @if (all.length === 0 && selected() === null) {

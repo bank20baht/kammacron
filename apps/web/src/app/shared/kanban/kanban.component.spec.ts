@@ -15,6 +15,7 @@ type Item = KanbanItem & { title: string }
   imports: [KanbanComponent, KanbanTileDirective],
   template: `
     <app-kanban
+      label="Cards"
       [columns]="columns"
       [lanes]="lanes()"
       [selected]="selected()"

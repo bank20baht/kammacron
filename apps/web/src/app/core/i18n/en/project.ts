@@ -23,10 +23,8 @@ export const project = {
   },
   unsaved: 'Unsaved changes to this project',
   schedules: {
-    heading: 'Cron jobs',
     subtitle:
       'Run Claude or Codex with your own prompt, a command or a URL check (when it fails, a card opens), or a playbook, on a timer',
-    runs: 'Runs',
     when: 'When',
     kind: {
       claude: 'Claude',
@@ -35,7 +33,6 @@ export const project = {
       url: 'URL check',
       playbook: 'Playbook',
     },
-    previewMissing: 'Fill in when it runs',
     noPlaybook: 'This project has no playbook yet',
     line: '{when} · last {last} · {result}',
     every: 'every {minutes} min',
@@ -53,7 +50,6 @@ export const project = {
     turnOff: 'Turn off',
     turnOn: 'Turn on',
     empty: 'No cron job yet.',
-    add: 'Add cron job',
     remove: 'Remove',
     removeConfirm: 'Remove the cron job “{name}”? Its runs stay. To only stop it, turn it off.',
     removed: 'Cron job removed',
@@ -72,7 +68,6 @@ export const project = {
     addClaude: 'Claude step',
     addRun: 'Command',
     addSsh: 'Command over SSH',
-    save: 'Save playbook',
     saved: 'Playbook saved',
     unsaved: 'Unsaved changes to the playbook',
     empty: 'A playbook needs at least one step.',
@@ -96,13 +91,11 @@ export const project = {
       'Its cards, runs, cron jobs and log files go with it, for good. To only stop it, turn its worker and cron jobs off.',
     remove: 'Remove project',
     prompt: 'Type “{name}” to remove it and everything in it.',
-    removed: 'Project “{name}” removed',
   },
   messages: {
     saved: 'Saved',
     queued: 'A round is queued: watch the board and Runs',
     resumed: 'Resumed',
-    scheduleAdded: 'Schedule added',
     on: 'On',
     off: 'Off',
   },

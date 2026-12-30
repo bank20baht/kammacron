@@ -48,7 +48,6 @@ export const sessions = {
   read: '{count} read',
   noTokens: 'none',
   last: 'Last written {ago}',
-  idleFor: 'Idle since {ago}',
   noProcess: 'The desktop app: stop it there',
   empty: 'No Claude Code or Codex session is open on this machine.',
   noneWorking: 'Nothing is working: no tokens are being spent.',

@@ -1,8 +1,9 @@
 <div class="app-page">
   @let s = saved();
-  <baht-page-header [heading]="t('settings.heading')" [description]="t('settings.description')">
-    <app-illustration data-slot="art" art="toolbox" />
-  </baht-page-header>
+  <baht-page-header
+    [heading]="t('settings.heading')"
+    [description]="t('settings.description')"
+  ></baht-page-header>
   @if (message(); as m) {
     <baht-alert
       [tone]="m.tone"
@@ -162,7 +163,7 @@
       </div>
     </baht-tabs>
 
-    <baht-card class="status">
+    <baht-card>
       @if (!s && settings.error()) {
         <p class="muted">{{ t('settings.status.unknown') }}</p>
       } @else if (!s) {

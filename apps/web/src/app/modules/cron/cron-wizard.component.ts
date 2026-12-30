@@ -118,7 +118,6 @@ export class CronWizardComponent {
   private readonly chosen = signal<string | null>(null)
   /** What the chosen project's machine can run; null while it is read. */
   private readonly options = signal<AgentOptions | null>(null)
-  private readonly loaded = signal(false)
   /**
    * The server's clock, asked for when the modal opens: the Time zone choice names it. A read
    * that fails leaves the choice without a name; the job is saved the same either way.
@@ -129,13 +128,14 @@ export class CronWizardComponent {
   })
   /** The steps for the chosen project: a new one keeps the run (the same `workflow_id`). */
   protected readonly definition = computed(() => {
-    if (!this.loaded()) return null
+    const options = this.options()
+    if (!options) return null
     const id = this.chosen()
     const list = this.projects()
     const job = this.job()
     return cronWizard(this.t, {
       projects: this.fixed() || job ? null : list,
-      options: this.options(),
+      options,
       playbooks: (list.find((p) => String(p.id) === id)?.playbooks ?? []).map((p) => p.name),
       interval: keptInterval(job),
       serverZone: valueOf(this.system)?.timezone ?? null,
@@ -147,9 +147,7 @@ export class CronWizardComponent {
   protected readonly projectName = computed(() => {
     if (!this.fixed() && !this.job()) return null
     const id = this.chosen()
-    const name = this.projects().find((p) => String(p.id) === id)?.name
-    // the board's wizard is handed projects without names: then nothing is said
-    return name?.trim() ? name : null
+    return this.projects().find((p) => String(p.id) === id)?.name ?? null
   })
 
   constructor() {
@@ -164,7 +162,7 @@ export class CronWizardComponent {
         ) || null
       untracked(() => {
         this.error.set(null)
-        this.loaded.set(false)
+        this.options.set(null)
         this.draft.touched = false
         void this.load(id, true)
       })
@@ -192,7 +190,6 @@ export class CronWizardComponent {
       const job = this.job()
       this.start.set(job ? cronEditStart(job, options) : cronStart(options, id))
     }
-    this.loaded.set(true)
   }
 
   /** Another project picked: its agents and models, the run kept. */

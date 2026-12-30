@@ -177,14 +177,14 @@
                 } @else if (card.tags.includes(autopilot)) {
                   <baht-badge tone="neutral" [label]="t('card.autopilot')"></baht-badge>
                 }
-                @for (tag of shownTags()(card.tags); track tag) {
+                @for (tag of shownTags(card.tags); track tag) {
                   <baht-badge tone="mono" [label]="tag"></baht-badge>
                 }
-                @if (hiddenTags()(card.tags); as hidden) {
+                @if (hiddenTags(card.tags); as hidden) {
                   <baht-badge
                     tone="outline"
                     [label]="t('board.moreTags', { count: hidden })"
-                    [attr.title]="otherTags()(card.tags).join(', ')"
+                    [attr.title]="otherTags(card.tags).join(', ')"
                   ></baht-badge>
                 }
               </div>
@@ -205,15 +205,13 @@
           </ng-template>
           <ng-template kanbanFooter let-column>
             @if (column.key === 'todo' && project()) {
-              <div class="quick">
-                <baht-form
-                  #qa="bahtForm"
-                  [form]="quickAddForm()"
-                  submit-on-enter
-                  [busy]="busy()"
-                  (bahtSubmit)="quickAdd(qa)"
-                ></baht-form>
-              </div>
+              <baht-form
+                #qa="bahtForm"
+                [form]="quickAddForm()"
+                submit-on-enter
+                [busy]="busy()"
+                (bahtSubmit)="quickAdd(qa)"
+              ></baht-form>
             }
           </ng-template>
         </app-kanban>
@@ -243,7 +241,7 @@
 
 <web-new-card
   [open]="creating()"
-  [projects]="cardProjects()"
+  [projects]="openProjects()"
   [project]="project()?.id ?? null"
   (closed)="creating.set(false)"
   (created)="open($event)"

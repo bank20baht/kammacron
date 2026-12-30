@@ -4,11 +4,8 @@ export type JobRun = {
   status: 'running' | 'succeeded' | 'failed' | 'timed_out' | 'stopped' | 'skipped' | 'stale'
   /** The server's instants: an ISO string over the wire, a Date once the client has read it. */
   started_at: string | Date
-  ended_at: string | Date | null
-  exit_code: number | null
   output: string | null
   attempts: number
-  http_status: number | null
   duration_ms: number | null
 }
 

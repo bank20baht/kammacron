@@ -1,4 +1,4 @@
-<div class="columns" role="group" [attr.aria-label]="label() ?? t('kanban.label')">
+<div class="columns" role="group" [attr.aria-label]="label()">
   @for (column of columns(); track column.key) {
     <section
       class="column"
@@ -37,7 +37,7 @@
           }
         </article>
       } @empty {
-        <p class="empty">{{ emptyText() ?? t('kanban.empty') }}</p>
+        <p class="empty">{{ t('kanban.empty') }}</p>
       }
       @if (lane.length > count) {
         <baht-button size="sm" variant="ghost" (click)="showMore(column.key)">{{

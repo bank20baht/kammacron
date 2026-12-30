@@ -15,7 +15,6 @@ import { defineForm } from '@20baht/ui/engine'
 import { Api, describeError } from '@kammacron/kit'
 import { firstValueFrom } from 'rxjs'
 
-import { IllustrationComponent } from '../../shared/illustration/illustration.component'
 import { I18n, type AppLocale, type Translate } from '../../core/i18n/i18n.service'
 import { LiveService } from '../../services/live.service'
 import { ago } from '../../shared/format'
@@ -76,7 +75,6 @@ const languageForm = (t: Translate, locales: readonly AppLocale[]) =>
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    IllustrationComponent,
     BAHT_UI,
     NgTemplateOutlet,
     DataSettingsComponent,
@@ -118,7 +116,6 @@ export class SettingsComponent {
 
   protected readonly message = signal<Notice | null>(null)
   protected readonly busy = signal(false)
-  protected readonly ago = ago
   protected readonly i18n = inject(I18n)
   protected readonly t = this.i18n.t
   protected readonly tabs = computed<TabItem[]>(() =>

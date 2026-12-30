@@ -73,9 +73,7 @@ import '@20baht/ui/components/skeleton'
       ></baht-alert>
     }
     <baht-card
-      [heading]="
-        projectName() ? t('cron.listHeadingOf', { name: projectName() }) : t('cron.listHeading')
-      "
+      [heading]="t('cron.listHeadingOf', { name: projectName() })"
       [subtitle]="t('project.schedules.subtitle')"
     >
       <baht-button data-slot="actions" variant="primary" icon="plus" (click)="add()">{{
@@ -261,7 +259,7 @@ export class CronJobsComponent {
   /** The project's playbooks: what a playbook job can run. */
   readonly playbooks = input<readonly { name: string }[]>([])
   /** The project's name: said in the heading and the wizard, so it is plain whose jobs these are. */
-  readonly projectName = input<string>('')
+  readonly projectName = input.required<string>()
 
   /** Bumped by Try again: the subscription is taken anew. */
   protected readonly attempt = signal(0)

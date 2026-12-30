@@ -68,6 +68,7 @@ const show = async (job: Partial<typeof JOB>) => {
   })
   const fixture = TestBed.createComponent(CronJobsComponent)
   fixture.componentRef.setInput('projectId', '1')
+  fixture.componentRef.setInput('projectName', 'Shop')
   fixture.detectChanges()
   await fixture.whenStable()
   const row = (fixture.nativeElement as HTMLElement).querySelector('.row')

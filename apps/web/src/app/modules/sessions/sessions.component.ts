@@ -19,8 +19,6 @@ import { compact, sessionGroups, summaryOf, type LocalSession } from './local-se
 
 // the elements this component's template draws: they arrive with it (see src/elements.ts)
 import '@20baht/ui/components/alert'
-import '@20baht/ui/components/badge'
-import '@20baht/ui/components/button'
 import '@20baht/ui/components/card'
 import '@20baht/ui/components/empty-state'
 import '@20baht/ui/components/error-state'
@@ -45,9 +43,6 @@ const REFRESH_MS = 3000
       flex-wrap: wrap;
       align-items: center;
       gap: var(--baht-space-2);
-    }
-    .grow {
-      flex: 1;
     }
     .rows {
       display: grid;

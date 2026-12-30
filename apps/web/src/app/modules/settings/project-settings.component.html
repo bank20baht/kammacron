@@ -12,10 +12,6 @@
   } @else {
     <baht-breadcrumbs [items]="crumbs()" (bahtNavigate)="go('/settings')"></baht-breadcrumbs>
     <baht-page-header [heading]="p.name">
-      <app-illustration
-        data-slot="art"
-        [art]="p.paused_reason ? 'mug' : current() === 'schedules' ? 'clock' : 'toolbox'"
-      />
       <baht-button variant="secondary" (click)="go('/board/' + p.slug)">{{
         t('project.openBoard')
       }}</baht-button>

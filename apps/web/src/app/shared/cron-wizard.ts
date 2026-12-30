@@ -32,7 +32,6 @@ const choice = (
     key: string
     label: string
     help?: string
-    required?: boolean
     value?: string
   },
   options: { key: string; label: string; description?: string; icon?: string }[],
@@ -91,7 +90,7 @@ export const CRON_STEPS = { what: 'what', task: 'task', when: 'when' } as const
 export type CronWizardInput = {
   /** The projects to pick from; null when the job's project is already known. */
   projects: readonly { id: number; name: string }[] | null
-  options: AgentOptions | null
+  options: AgentOptions
   playbooks: readonly string[]
   /**
    * Editing a job that runs every few minutes rather than at set times: When starts empty and may
@@ -137,11 +136,11 @@ const showWhen = (id: string, when: Condition, form: string, fields: string[]): 
 export const cronWizard = (t: Translate, c: CronWizardInput): WorkflowDefinition => {
   const s = CRON_STEPS
   const kinds = scheduleKinds(c.options)
-  const agents = c.options?.claude?.agents ?? []
-  const claudeModels = c.options?.claude?.models ?? []
-  const codexModels = c.options?.codex?.models ?? []
+  const agents = c.options.claude?.agents ?? []
+  const claudeModels = c.options.claude?.models ?? []
+  const codexModels = c.options.codex?.models ?? []
   /** Both agents are on this machine: either may take over the other's job. */
-  const both = Boolean(c.options?.claude && c.options.codex)
+  const both = Boolean(c.options.claude && c.options.codex)
 
   const what: FieldDescriptor[] = [
     ...(c.projects && c.projects.length > 1
@@ -524,12 +523,11 @@ const OTHER_AGENT = { claude: 'codex', codex: 'claude' } as const
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null)
 
 /** What a new job runs first: the first agent this machine has, else a command. */
-const firstKind = (options: AgentOptions | null): ScheduleKind =>
-  scheduleKinds(options)[0] ?? 'command'
+const firstKind = (options: AgentOptions): ScheduleKind => scheduleKinds(options)[0] ?? 'command'
 
 /** The data a new run starts from. */
 export const cronStart = (
-  options: AgentOptions | null,
+  options: AgentOptions,
   projectId: string | null,
 ): Record<string, Record<string, unknown>> => {
   const s = CRON_STEPS
@@ -714,14 +712,14 @@ const jobKind = (job: CronJob): ScheduleKind =>
   job.agent ? kindOf(job.agent) : job.playbook ? 'playbook' : job.url ? 'url' : 'command'
 
 /** The Model fields for a job's model: a listed one picked, else "Other…" with it typed in. */
-const modelStart = (job: CronJob, options: AgentOptions | null) => {
+const modelStart = (job: CronJob, options: AgentOptions) => {
   const fields: Record<string, unknown> = {
     model_claude: MODEL_DEFAULT,
     model_codex: MODEL_DEFAULT,
   }
   const kind = job.agent === 'claude' || job.agent === 'codex' ? job.agent : null
   if (!kind || !job.model) return fields
-  const listed = (options?.[kind]?.models ?? []).some((m) => m.id === job.model)
+  const listed = (options[kind]?.models ?? []).some((m) => m.id === job.model)
   fields[`model_${kind}`] = listed ? job.model : MODEL_OTHER
   if (!listed) fields['model_other'] = job.model
   return fields
@@ -730,7 +728,7 @@ const modelStart = (job: CronJob, options: AgentOptions | null) => {
 /** The data an edit starts from: the job as it is, each field where the wizard keeps it. */
 export const cronEditStart = (
   job: CronJob,
-  options: AgentOptions | null,
+  options: AgentOptions,
 ): Record<string, Record<string, unknown>> => {
   const s = CRON_STEPS
   return {

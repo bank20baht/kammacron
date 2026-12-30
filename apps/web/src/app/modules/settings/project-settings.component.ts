@@ -17,7 +17,6 @@ import type { BahtTabs, Crumb, TabItem } from '@20baht/ui'
 import { Api, describeError } from '@kammacron/kit'
 import { firstValueFrom } from 'rxjs'
 
-import { IllustrationComponent } from '../../shared/illustration/illustration.component'
 import type { HasDraft } from '../../core/draft.guard'
 import { I18n } from '../../core/i18n/i18n.service'
 import { ago } from '../../shared/format'
@@ -59,7 +58,7 @@ const SECTIONS = ['general', 'playbook', 'worker', 'permissions', 'schedules', '
 /** One project's settings, its playbook, the directory check, Run now, and its schedules. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IllustrationComponent, BAHT_UI, PlaybookEditorComponent, CronJobsComponent],
+  imports: [BAHT_UI, PlaybookEditorComponent, CronJobsComponent],
   selector: 'web-project-settings',
   styles: `
     .row {
@@ -78,9 +77,6 @@ const SECTIONS = ['general', 'playbook', 'worker', 'permissions', 'schedules', '
     }
     .muted {
       color: var(--baht-color-text-muted);
-    }
-    .grow {
-      flex: 1;
     }
   `,
   templateUrl: './project-settings.component.html',

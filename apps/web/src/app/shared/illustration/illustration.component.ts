@@ -24,15 +24,10 @@ import { ILLUSTRATIONS, type Illustration } from './illustration.registry'
     }
   `,
   template: `
-    @if (src(); as source) {
-      <img [src]="source" alt="" width="384" height="384" loading="lazy" decoding="async" />
-    }
+    <img [src]="src()" alt="" width="384" height="384" loading="lazy" decoding="async" />
   `,
 })
 export class IllustrationComponent {
-  readonly art = input<Illustration | null>(null)
-  protected readonly src = computed(() => {
-    const art = this.art()
-    return art ? ILLUSTRATIONS[art] : null
-  })
+  readonly art = input.required<Illustration>()
+  protected readonly src = computed(() => ILLUSTRATIONS[this.art()])
 }

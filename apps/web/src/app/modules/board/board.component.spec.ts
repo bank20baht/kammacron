@@ -27,7 +27,6 @@ const PROJECT = {
   slug: 'shop',
   name: 'Shop',
   repo_path: null,
-  archived: false,
   playbooks: [],
 }
 const tile = (id: number, status: string, position: number) => ({

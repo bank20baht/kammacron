@@ -4,9 +4,7 @@ export const cron = {
   description:
     'Run Claude or Codex with your own prompt, a command, or a playbook, on a timer. Pick a project, then add a job below.',
   project: 'Project',
-  listHeading: 'Jobs of this project',
   listHeadingOf: 'Jobs of {name}',
-  addHeading: 'Add a cron job',
   asAgent: 'as {agent}',
   /** The job's badge: the agent that takes over at the usage limit. */
   fallback: 'else {agent}',
@@ -80,7 +78,6 @@ export const cron = {
       skipped: 'skipped',
       stale: 'cut short',
     },
-    close: 'Close',
   },
   limits: {
     claude: 'Claude',

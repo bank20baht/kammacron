@@ -71,7 +71,7 @@ describe('schedule', () => {
     const keys = cronWizard(t, {
       projects: two,
       playbooks: [],
-      options: null,
+      options: { claude: null, codex: null },
     }).forms[0]?.fields.map((f) => f.key)
     expect(keys).toEqual(['project_id', 'name', 'runs'])
   })

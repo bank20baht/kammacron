@@ -62,7 +62,6 @@ import '@20baht/ui/components/card'
   template: `
     <!-- fill: cards in one grid row as tall as the tallest -->
     <baht-card accent="primary" fill>
-      <!-- Application composition: artwork and live content share this layout container. -->
       <div class="panel" [class.metric]="metric()">
         <div class="copy"><ng-content /></div>
         <app-illustration [art]="art()" />

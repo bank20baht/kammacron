@@ -19,7 +19,6 @@ import type {
 } from '@20baht/ui'
 import { calendarRange } from '@20baht/ui/components/calendar'
 
-import { IllustrationComponent } from '../../shared/illustration/illustration.component'
 import { dateLocale, I18n, type Translate } from '../../core/i18n/i18n.service'
 import { LiveService } from '../../services/live.service'
 import {
@@ -108,7 +107,7 @@ const validDay = (key: string | undefined): key is string =>
  */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IllustrationComponent, BAHT_UI],
+  imports: [BAHT_UI],
   selector: 'web-calendar',
   styles: `
     .tools {
@@ -121,14 +120,11 @@ const validDay = (key: string | undefined): key is string =>
       color: var(--baht-color-text-muted);
       font-size: var(--baht-text-sm);
     }
-    /* a phone: the calendar comes up close under a short header, the art small beside the title */
+    /* a phone: the calendar comes up close under a short header */
     @media (width < 600px) {
       .app-page {
         gap: var(--baht-space-3);
         padding: var(--baht-space-3);
-      }
-      baht-page-header {
-        --baht-page-header-art-size: 2.5rem;
       }
       .tools {
         gap: var(--baht-space-2);
@@ -143,9 +139,7 @@ const validDay = (key: string | undefined): key is string =>
       <baht-page-header
         [heading]="t('calendar.heading')"
         [description]="narrow() ? '' : t('calendar.description')"
-      >
-        <app-illustration data-slot="art" art="calendar" />
-      </baht-page-header>
+      ></baht-page-header>
       <div class="tools">
         <span class="muted">{{ t('calendar.show') }}</span>
         <baht-filter

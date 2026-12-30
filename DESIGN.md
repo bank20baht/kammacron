@@ -53,7 +53,7 @@ switch lands in one frame (the toggle holds transitions while it draws the new t
 
 `@20baht/stickers` (animated isometric slabs, coloured from the `--baht-*` tokens, so they follow
 both themes) add life where a page has none of its own, and nowhere else. The illustrated objects
-above stay the page headers' art; a sticker never sits beside one.
+stay on cards and empty states; a sticker never sits beside one.
 
 | Where                       | Sticker                                                                                 | Why there                                           |
 | --------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------- |
@@ -61,7 +61,7 @@ above stay the page headers' art; a sticker never sits beside one.
 | Welcome, the two step cards | `terminal`, `kanban`                                                                    | Seen once; a small sticker in each card's corner    |
 | Not found                   | `street-sign` in the card; `power-pole`, `cloud`, `motorbike-taxi`, `tuk-tuk` behind it | A soi that goes nowhere; nothing else on the page   |
 | A project with no cron job  | `cron`                                                                                  | The one moving thing on an empty list               |
-| Docs, each guide's title    | one a guide (frontmatter `sticker:`)                                                    | Reference pages and Playbooks (its graph) have none |
+| Docs, a guide's title       | one a guide (frontmatter `sticker:`), where no scene is behind the title                | Reference pages and Playbooks (its graph) have none |
 
 Each pops in once a beat after the page shows, rests on its still frame, and replays on hover;
 under reduced motion it is the still frame from the start. They are decorative (`aria-hidden`):
@@ -100,7 +100,7 @@ for both themes. Cropping and resizing do not add any backing surface.
 
 `apps/web/src/app/shared/illustration/` contains only presentation concerns:
 
-- `illustration.registry.ts`: asset identifiers, run-state and worker-state mappings.
+- `illustration.registry.ts`: asset identifiers and the worker-state mapping.
 - `illustration.component.ts`: decorative, noninteractive image for public artwork slots.
 - `illustrated-card.component.ts`: a library Card with editorial split or metric-corner composition.
 
@@ -135,17 +135,18 @@ references remain in `docs/design/`, and object-specific prompts are in the curr
 
 ## Placement and meaning
 
-| Area                         | Object and source of truth                                                                                                                                                |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Board                        | Small cloud as project/empty-state context; enamel mug only when the project is paused. No art on task cards.                                                             |
-| Runs                         | Worker Card follows `/api/status`: paused → enamel mug, running → gear, otherwise → cloud. Explicit status badge remains.                                                 |
-| Run detail                   | Actual status: running → gear, succeeded → harvested rice bundle, review → tabletop mirror, failed → broken wheel, stopped → enamel mug. Unknown/stale → no illustration. |
-| Review                       | Tabletop mirror in the header; one cloud in the empty queue. Diff and approval stay primary.                                                                              |
-| Calendar                     | A single hanging tear-off calendar with blank cells. Actual dates and events remain in the library Calendar.                                                              |
-| Stats                        | Runs → gear; completed work → rice bundle; review → tabletop mirror; cost → one folded banknote. These identify metric categories, not inferred current status.           |
-| Settings / project schedules | One toolbox; the schedules section uses a small clock. Project pause uses an enamel mug.                                                                                  |
-| Onboarding                   | The user-supplied full brand logo remains in the library header.                                                                                                          |
-| Alerts                       | Existing severity-first notification bell retains the library UI without added scenery.                                                                                   |
+| Area       | Object and source of truth                                                                                                                                      |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Board      | Small cloud as project/empty-state context; enamel mug only when the project is paused. No art on task cards.                                                   |
+| Runs       | Worker Card follows `/api/status`: paused → enamel mug, running → gear, otherwise → cloud. Explicit status badge remains.                                       |
+| Review     | One cloud in the empty queue. Diff and approval stay primary.                                                                                                   |
+| Stats      | Runs → gear; completed work → rice bundle; review → tabletop mirror; cost → one folded banknote. These identify metric categories, not inferred current status. |
+| Cron jobs  | Small clock while there is no project yet.                                                                                                                      |
+| Onboarding | The user-supplied full brand logo remains in the library header.                                                                                                |
+| Alerts     | Existing severity-first notification bell retains the library UI without added scenery.                                                                         |
+
+Page headers have no object of their own: each has its crayon scene (`src/styles.css`), and the calendar,
+toolbox and wheel drawn for them stay in the assets, unused.
 
 No time-of-day, MCP-connected, reverted, or all-tasks-complete artwork is inferred from incomplete
 state. Those scenes can be added when an actual consumer needs them and supplies authoritative
@@ -159,7 +160,7 @@ intrinsic size, use asynchronous decoding and lazy loading. There are no new ani
 additional reduced-motion handling is necessary. Existing library motion preferences apply.
 
 Worker panels keep a small separate object track beside their text, including on mobile. Metric
-panels reserve a compact corner region. Public header artwork sizing shrinks
+panels reserve a compact corner region. The welcome page's header artwork shrinks
 on narrow screens. Existing library typography, focus behavior, controls, responsive shell and
 calendar behavior are preserved.
 

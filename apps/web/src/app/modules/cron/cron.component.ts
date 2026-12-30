@@ -41,9 +41,10 @@ import '@20baht/ui/components/tabs'
   `,
   template: `
     <div class="app-page">
-      <baht-page-header [heading]="t('cron.heading')" [description]="t('cron.description')">
-        <app-illustration data-slot="art" art="clock" />
-      </baht-page-header>
+      <baht-page-header
+        [heading]="t('cron.heading')"
+        [description]="t('cron.description')"
+      ></baht-page-header>
       <web-usage-limits></web-usage-limits>
       @if (projects().data; as list) {
         @if (list.length === 0) {
@@ -103,12 +104,11 @@ export class CronComponent {
     return this.live.subscribe('GET', '/api/projects', { query: {} })
   })
   protected readonly failed = computed(() => liveFailed(this.projects()))
-  private readonly open = computed(() => (this.projects().data ?? []).filter((p) => !p.archived))
   protected readonly tabs = computed<TabItem[]>(() =>
-    this.open().map((p) => ({ key: p.slug, label: p.name })),
+    (this.projects().data ?? []).map((p) => ({ key: p.slug, label: p.name })),
   )
   protected readonly current = computed(() => {
-    const list = this.open()
+    const list = this.projects().data ?? []
     return list.find((p) => p.slug === this.project()) ?? list[0]
   })
 

@@ -3,10 +3,8 @@ export const common = {
   save: 'Save',
   saveChanges: 'Save changes',
   cancel: 'Cancel',
-  discard: 'Discard',
   copy: 'Copy',
   none: '—',
-  loading: 'Loading…',
   retry: 'Try again',
   loadErrorHint: 'The server could not be reached. Try again when it is back.',
   /** The question a draft asks before it is put away (a page left, a dialog closed). */

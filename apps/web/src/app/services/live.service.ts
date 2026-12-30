@@ -34,7 +34,7 @@ export class LiveService {
         try {
           return await client.mutate(request, options)
         } catch (error) {
-          // by its status, not its class: a federated remote may bring its own copy of the client
+          // the client leaves a refused write to its caller (LIB_GAP.md): the session ended
           if ((error as { status?: unknown } | null)?.status === 401) this.session.expired()
           throw error
         }

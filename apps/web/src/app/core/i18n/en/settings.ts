@@ -38,7 +38,6 @@ export const settings = {
       notNow: 'Not now',
       notNowHelp: 'Add one later',
       create: 'Create project',
-      created: 'Project “{name}” created',
     },
   },
   mcp: {

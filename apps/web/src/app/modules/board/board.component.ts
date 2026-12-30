@@ -137,15 +137,12 @@ export class BoardComponent implements HasDraft {
   )
   protected readonly ago = ago
   protected readonly autopilot = AUTOPILOT
-  protected readonly otherTags = computed(
-    () => (tags: readonly string[]) => tags.filter((tag) => tag !== AUTOPILOT),
-  )
-  protected readonly shownTags = computed(
-    () => (tags: readonly string[]) => this.otherTags()(tags).slice(0, TILE_TAGS),
-  )
-  protected readonly hiddenTags = computed(
-    () => (tags: readonly string[]) => Math.max(0, this.otherTags()(tags).length - TILE_TAGS),
-  )
+  protected readonly otherTags = (tags: readonly string[]) =>
+    tags.filter((tag) => tag !== AUTOPILOT)
+  protected readonly shownTags = (tags: readonly string[]) =>
+    this.otherTags(tags).slice(0, TILE_TAGS)
+  protected readonly hiddenTags = (tags: readonly string[]) =>
+    Math.max(0, this.otherTags(tags).length - TILE_TAGS)
   protected readonly openCard = computed(() => {
     const id = Number(this.card())
     return Number.isInteger(id) && id > 0 ? id : null
@@ -233,9 +230,7 @@ export class BoardComponent implements HasDraft {
   /** What was just added, with a way to it. */
   protected readonly notice = signal<{ text: string; slug: string } | null>(null)
   protected readonly openProjects = computed(() =>
-    (this.projects().data ?? [])
-      .filter((p) => !p.archived)
-      .map((p) => ({ id: p.id, name: p.name, playbooks: p.playbooks })),
+    (this.projects().data ?? []).map((p) => ({ id: p.id, name: p.name, playbooks: p.playbooks })),
   )
   /** The job goes to the project on screen, else the first. */
   protected readonly jobProject = computed(() => {
@@ -278,11 +273,6 @@ export class BoardComponent implements HasDraft {
   protected open(id: number | null): void {
     void this.router.navigate([], { queryParams: { card: id }, queryParamsHandling: 'merge' })
   }
-
-  /** The projects a new card can go to, and the one on screen. */
-  protected readonly cardProjects = computed(() =>
-    (this.projects().data ?? []).map((p) => ({ id: p.id, name: p.name })),
-  )
 
   /** Quick add in To do: a Claude card in this project, titled and nothing else. */
   protected async quickAdd(form: FormOf<typeof quickAddForm>): Promise<void> {

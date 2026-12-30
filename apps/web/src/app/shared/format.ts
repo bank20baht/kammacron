@@ -2,7 +2,7 @@ import { duration as span, money, relativeTime } from '@20baht/std/formats'
 
 import { currentLocale } from '../core/i18n/i18n.service'
 
-/* Every format reads the app's locale (core/i18n), so it follows a change of language. */
+/* These read the app's locale (core/i18n), so they follow a change of language; `stamp` is the same in all. */
 
 /** "3 minutes ago", "in 2 hours"; `—` when there is no date. */
 export const ago = (value: string | Date | null | undefined): string =>

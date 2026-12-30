@@ -392,10 +392,8 @@ export const MODEL_OTHER = 'other'
 export const NO_AGENT = '-'
 
 /** The kinds a project's cron job can run here: Claude and Codex only when this machine has them. */
-export const scheduleKinds = (options: AgentOptions | null) =>
-  SCHEDULE_KINDS.filter(
-    (k) => (k !== 'claude' && k !== 'codex') || (options !== null && options[k] !== null),
-  )
+export const scheduleKinds = (options: AgentOptions) =>
+  SCHEDULE_KINDS.filter((k) => (k !== 'claude' && k !== 'codex') || options[k] !== null)
 
 /** The name of a new playbook: what the tag `playbook:<name>` says. */
 export const playbookNameForm = (t: Translate) =>

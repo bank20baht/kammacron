@@ -60,7 +60,6 @@ export const forms = {
     publicUrlHelp:
       'Set and restart: claude.ai and Claude Desktop connect to /mcp with OAuth, and this host is allowed',
   },
-  newProject: { name: 'New project', slug: 'Slug', projectName: 'Name' },
   project: {
     name: 'Project',
     projectName: 'Name',
@@ -102,15 +101,7 @@ export const forms = {
     allowHelp: 'For this step only, e.g. Bash(ssh app:*)',
   },
   schedule: {
-    name: 'Schedule',
     scheduleName: 'Name',
-    namePlaceholder: {
-      claude: 'take an auto-pilot card',
-      codex: 'take an auto-pilot card',
-      command: 'nightly tests',
-      url: 'site is up',
-      playbook: 'weekly release',
-    },
     kindHelp: {
       claude: 'Claude Code with your prompt',
       codex: 'Codex with your prompt',
@@ -129,7 +120,6 @@ export const forms = {
     fallbackHelp:
       'Claude for Codex, or Codex for Claude: the same prompt, with its own default model. A card it was working on gets a note of where it stopped, and the other goes on from there.',
     model: 'Model',
-    modelHelp: 'Empty: the agent’s default',
     modelDefault: 'Default',
     modelDefaultHelp: {
       claude: 'The agent’s own, else Claude Code’s',

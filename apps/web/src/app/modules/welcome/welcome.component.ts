@@ -43,11 +43,6 @@ import '@20baht/ui/components/skeleton'
       align-items: center;
       gap: var(--baht-space-2);
     }
-    .muted {
-      margin: 0;
-      color: var(--baht-color-text-muted);
-      font-size: var(--baht-text-sm);
-    }
     .app-logo {
       display: block;
       width: 100%;

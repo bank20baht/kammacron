@@ -1,4 +1,4 @@
-/* @20baht/ui's tokens.css comes first (angular.json); this file only sets the page up. */
+/* The page itself, the greys, and the scenes behind page headers. @20baht/ui's tokens come first (elements.css). */
 
 html,
 body {
@@ -166,11 +166,6 @@ web-board .baht-page-header {
   border-bottom: 0;
   margin-bottom: 0;
 }
-:is(web-review, web-cron, web-run, web-calendar, web-settings, web-project-settings)
-  baht-page-header
-  app-illustration[data-slot='art'] {
-  display: none;
-}
 web-review {
   --page-scene: url('/illustrations/header-review-crayon.webp');
 }
@@ -252,56 +247,32 @@ html[data-baht-theme='dark']
     web-project-settings
   )
   baht-page-header {
-  background-image: var(--page-scene-night);
   background-blend-mode: lighten;
 }
 html[data-baht-theme='dark'] web-review {
-  --page-scene-night: url('/illustrations/header-review-night.webp');
+  --page-scene: url('/illustrations/header-review-night.webp');
 }
 html[data-baht-theme='dark'] web-cron {
-  --page-scene-night: url('/illustrations/header-cron-night.webp');
+  --page-scene: url('/illustrations/header-cron-night.webp');
 }
 html[data-baht-theme='dark'] :is(web-runs, web-run) {
-  --page-scene-night: url('/illustrations/header-runs-night.webp');
+  --page-scene: url('/illustrations/header-runs-night.webp');
 }
 html[data-baht-theme='dark'] web-calendar {
-  --page-scene-night: url('/illustrations/header-calendar-night.webp');
+  --page-scene: url('/illustrations/header-calendar-night.webp');
 }
 html[data-baht-theme='dark'] web-stats {
-  --page-scene-night: url('/illustrations/header-stats-night.webp');
+  --page-scene: url('/illustrations/header-stats-night.webp');
 }
 html[data-baht-theme='dark'] :is(web-settings, web-project-settings) {
-  --page-scene-night: url('/illustrations/header-settings-night.webp');
-}
-@media (max-width: 600px) {
-  html[data-baht-theme='dark']
-    :is(
-      web-review,
-      web-cron,
-      web-runs,
-      web-run,
-      web-sessions,
-      web-calendar,
-      web-stats,
-      web-settings,
-      web-project-settings
-    )
-    baht-page-header:has(.baht-page-header-actions :is(baht-button, baht-split-button, button, a)) {
-    background-image: none;
-  }
+  --page-scene: url('/illustrations/header-settings-night.webp');
 }
 
-/* Public PageHeader art sizing API; compact on technical pages, roomier for onboarding. */
-baht-page-header {
-  --baht-page-header-art-size: 5rem;
-}
+/* Public PageHeader art sizing API: the one header with art is the welcome page's. */
 baht-page-header[size='lg'] {
   --baht-page-header-art-size: 26rem;
 }
 @media (width < 600px) {
-  baht-page-header {
-    --baht-page-header-art-size: 4rem;
-  }
   baht-page-header[size='lg'] {
     --baht-page-header-art-size: 12rem;
   }

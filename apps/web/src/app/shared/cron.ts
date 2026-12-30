@@ -16,9 +16,12 @@ export type CronJobLike = {
 /** Jobs that run this often or more read as one line a day, not a mark per run. */
 export const FREQUENT_MINUTES = 120
 
+/** How many of one local day's times are listed. */
+const TIMES_PER_DAY = 48
+
 /**
  * When a job runs in `[from, to)`: its next time, then every interval. Nothing for a job that
- * is off or has no next time. At most `perDay` of each local day (then on to the next day) and
+ * is off or has no next time. At most `TIMES_PER_DAY` of each local day (then on to the next day) and
  * `cap` in all: a job every 5 minutes over a month is 8640 times, and the calendar needs each
  * day's first few (how often, and that the day has runs). A next time already past counts from now.
  */
@@ -28,7 +31,6 @@ export const occurrences = (
   to: Date,
   now: Date = new Date(),
   cap = 2000,
-  perDay = 48,
 ): Date[] => {
   if (job.off !== null) return []
   if (job.times) {
@@ -48,7 +50,7 @@ export const occurrences = (
       day = key
       inDay = 0
     }
-    if (inDay < perDay) {
+    if (inDay < TIMES_PER_DAY) {
       out.push(new Date(at))
       inDay++
       at += step
@@ -197,13 +199,13 @@ export type RunDay = {
 const FEW_RUNS = 6
 
 /**
- * The busy days of the calendar: a job's day with more than `few` runs, as one summary (how many
+ * The busy days of the calendar: a job's day with more than `FEW_RUNS` runs, as one summary (how many
  * ran, how many failed). Noon of the day names it, so an hour's clock change inside the range
  * cannot move it to the day before.
  */
-export const busyDays = (days: readonly CommandDay[], few = FEW_RUNS): RunDay[] =>
+export const busyDays = (days: readonly CommandDay[]): RunDay[] =>
   days
-    .filter((d) => d.count > few)
+    .filter((d) => d.count > FEW_RUNS)
     .map((d) => ({
       schedule_id: d.schedule_id,
       project_id: d.project_id,

@@ -67,19 +67,16 @@ export class KanbanComponent {
   /** The items of each column, in order. */
   readonly lanes = input.required<Record<string, readonly KanbanItem[]>>()
   readonly selected = input<number | null>(null)
-  /** The board's name for assistive tech; the catalog's `kanban.label` when unset. */
-  readonly label = input<string>()
-  /** What an empty column says; the catalog's `kanban.empty` when unset. */
-  readonly emptyText = input<string>()
-  /** A tile's name for assistive tech and for what is said after a move; `#id` when unset. */
-  readonly itemName = input<(item: KanbanItem) => string>()
+  /** The board's name for assistive tech. */
+  readonly label = input.required<string>()
+  /** A tile's name for assistive tech and for what is said after a move. */
+  readonly itemName = input.required<(item: KanbanItem) => string>()
 
   readonly move = output<KanbanMove>()
   readonly opened = output<number>()
 
   protected readonly tile = contentChild(KanbanTileDirective)
   protected readonly footer = contentChild(KanbanFooterDirective)
-  private dragged: number | null = null
   /** How many tiles each column shows; a column not listed shows `PAGE`. */
   private readonly shown = signal<Record<string, number>>({})
   protected readonly Math = Math
@@ -97,8 +94,7 @@ export class KanbanComponent {
     const kept = [this.selected(), this.moved()].map((id) => lane.findIndex((i) => i.id === id))
     return Math.max(this.limit(column), Math.ceil((Math.max(...kept) + 1) / PAGE) * PAGE)
   }
-  protected readonly name = (item: KanbanItem) =>
-    this.itemName()?.(item) ?? this.t('kanban.item', { id: item.id })
+  protected readonly name = (item: KanbanItem) => this.itemName()(item)
   /** The last keyboard move in words, for a screen reader: the tile's new place is not seen. */
   protected readonly said = signal('')
   /**
@@ -135,7 +131,6 @@ export class KanbanComponent {
   protected readonly over = signal<string | null>(null)
 
   protected dragStart(event: DragEvent, id: number): void {
-    this.dragged = id
     this.dragging.set(id)
     event.dataTransfer?.setData('text/plain', String(id))
     if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
@@ -144,7 +139,7 @@ export class KanbanComponent {
   protected drop(event: DragEvent, to: string, before: number | null): void {
     event.preventDefault()
     event.stopPropagation()
-    const id = this.dragged ?? Number(event.dataTransfer?.getData('text/plain'))
+    const id = this.dragging() ?? Number(event.dataTransfer?.getData('text/plain'))
     this.dragEnd()
     if (!Number.isInteger(id) || id <= 0 || id === before) return
     this.move.emit({ id, to, before })
@@ -156,7 +151,6 @@ export class KanbanComponent {
   }
 
   protected dragEnd(): void {
-    this.dragged = null
     this.dragging.set(null)
     this.over.set(null)
   }

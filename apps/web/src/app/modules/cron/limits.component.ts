@@ -198,7 +198,8 @@ export class UsageLimitsComponent {
    * The weekly pace on the weekly window, while it is on: the same sum the server holds runs by
    * (apps/server/src/services/limits.ts). Null on other windows, when off, or once it has reset.
    */
-  protected quotaPace(agent: 'claude' | 'codex', w: LimitWindow, now = Date.now()): Pace | null {
+  protected quotaPace(agent: 'claude' | 'codex', w: LimitWindow): Pace | null {
+    const now = Date.now()
     const quota = this.limits()?.quota[agent]
     if (!quota?.enabled || w.minutes !== WEEK_MINUTES) return null
     if (!w.resets_at || Date.parse(w.resets_at) <= now) return null
@@ -207,8 +208,8 @@ export class UsageLimitsComponent {
   }
 
   /** The weekly pace's allowance as a tick beside the window's time, while it is on. */
-  protected markers(agent: 'claude' | 'codex', w: LimitWindow, now = Date.now()): MeterMarker[] {
-    const p = this.quotaPace(agent, w, now)
+  protected markers(agent: 'claude' | 'codex', w: LimitWindow): MeterMarker[] {
+    const p = this.quotaPace(agent, w)
     return p
       ? [
           {

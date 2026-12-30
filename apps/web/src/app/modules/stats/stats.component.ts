@@ -174,7 +174,6 @@ export class StatsComponent {
   )
   protected readonly String = String
   protected readonly Number = Number
-  protected readonly cost = cost
   protected readonly weekColumns = computed(() => columnsOf(this.t))
   protected readonly stats = resource({
     params: () => this.weeks(),
